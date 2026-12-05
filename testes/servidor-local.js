@@ -1,0 +1,125 @@
+// Servidor local para testar o app no navegador: serve os arquivos do site e
+// imita o script da planilha com a planilha falsa. Só para testes.
+// Rodar com: node testes/servidor-local.js  (porta 8787)
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { execSync } = require('child_process');
+
+const raiz = path.join(__dirname, '..');
+execSync('node ferramentas/montar-script.js', { cwd: raiz });
+global.Regras = require('../js/regras.js');
+const R = global.Regras;
+const { criarAmbiente } = require('./planilha-falsa.js');
+
+const CHAVE = 'chave de teste local';
+let amb;
+
+function pedir(corpo) { return JSON.parse(amb.contexto.doPost({ postData: { contents: JSON.stringify(corpo) } }).getContent()); }
+
+function semear() {
+  amb = criarAmbiente({ respostasUI: [CHAVE], agora: process.env.AGORA || '2026-12-04T09:00:00' });
+  amb.contexto.preparar();
+  amb.contexto.definirChave();
+  if (process.env.VAZIO) return;
+  const g = 'semente';
+  const L = o => Object.assign({ codigo: R.novoCodigo('L'), tipo: 'despesa', destino: '', fatura: '', deQuem: 'Casal', situacao: 'efetivado', parcela: '', compra: '', recorrencia: '', obs: '', categoria: '' }, o);
+  const ops = [];
+  const ins = (aba, dados) => ops.push({ aba, tipo: 'inserir', chave: dados.codigo || dados.nome, dados, grupo: g });
+  const cfg = pedir({ chave: CHAVE, acao: 'ler', grupos: {} }).abas.configuracoes.linhas;
+  cfg.forEach(l => {
+    if (l.chave === 'data do ponto de partida') ops.push({ aba: 'configuracoes', tipo: 'alterar', chave: l.chave, dados: Object.assign({}, l, { valor: '2026-12-01' }), fp: l._fp, grupo: g });
+    if (l.chave === 'dívida no ponto de partida') ops.push({ aba: 'configuracoes', tipo: 'alterar', chave: l.chave, dados: Object.assign({}, l, { valor: 626.25 }), fp: l._fp, grupo: g });
+  });
+  [['Inter Eduardo', 'conta corrente', 'Eduardo', 6920.10], ['Nubank Geovana', 'conta corrente', 'Geovana', 4712.40], ['Carteira', 'conta corrente', 'Eduardo', 80],
+    ['VR Eduardo', 'VR', 'Eduardo', 150], ['VR Geovana', 'VR', 'Geovana', 210]].forEach(([nome, tipo, dono, s]) =>
+    ins('contas', { nome, tipo, dono, saldoInicial: s, dataSaldo: '2026-12-01', ativa: 'sim' }));
+  ins('cartoes', { nome: 'Nubank Eduardo', dono: 'Eduardo', limite: 12000, fechamento: 28, vencimento: 5, contaPaga: 'Inter Eduardo', ativo: 'sim' });
+  ins('cartoes', { nome: 'C6 Geovana', dono: 'Geovana', limite: 6000, fechamento: 5, vencimento: 12, contaPaga: 'Nubank Geovana', ativo: 'sim' });
+  const rec = (o) => { const r = Object.assign({ codigo: R.novoCodigo('R'), tipo: 'despesa', deQuem: 'Casal', pctE: 50, frequencia: 'mensal', fim: '', valorE: 'fixo', anterior: '', lancadaAte: '', obs: '' }, o); ins('recorrencias', r); return r; };
+  rec({ nome: 'Aluguel', categoria: 'Moradia', conta: 'Inter Eduardo', pctE: 60, inicio: '2026-12-10', valor: 2500 });
+  rec({ nome: 'Internet', categoria: 'Moradia', conta: 'Inter Eduardo', inicio: '2026-12-01', valor: 120 });
+  rec({ nome: 'Luz', categoria: 'Moradia', conta: 'Nubank Geovana', inicio: '2026-12-15', valor: 210, valorE: 'estimado' });
+  const nf = rec({ nome: 'Netflix', categoria: 'Assinaturas', conta: 'Nubank Eduardo', inicio: '2026-12-02', valor: 44.9 });
+  rec({ nome: 'Spotify', categoria: 'Assinaturas', conta: 'C6 Geovana', inicio: '2026-12-08', valor: 34.9 });
+  rec({ nome: 'Salário', tipo: 'receita', categoria: 'Salário', conta: 'Inter Eduardo', deQuem: 'Eduardo', pctE: '', inicio: '2026-12-05', valor: 8000 });
+  rec({ nome: 'Salário', tipo: 'receita', categoria: 'Salário', conta: 'Nubank Geovana', deQuem: 'Geovana', pctE: '', inicio: '2026-12-05', valor: 5800 });
+  const vrE = rec({ nome: 'VR', tipo: 'receita', categoria: 'VR', conta: 'VR Eduardo', deQuem: 'Eduardo', pctE: '', inicio: '2026-12-02', valor: 900 });
+  const vrG = rec({ nome: 'VR', tipo: 'receita', categoria: 'VR', conta: 'VR Geovana', deQuem: 'Geovana', pctE: '', inicio: '2026-12-02', valor: 900 });
+  const lanc = o => { const l = L(o); if (l.tipo === 'despesa' || l.tipo === 'receita') { const dono = ['Nubank Geovana', 'VR Geovana', 'C6 Geovana'].includes(l.conta) ? 'Geovana' : 'Eduardo'; const p = R.partesPadrao(l.valor, l.deQuem, 50, dono); if (l.parteE === undefined) { l.parteE = p.parteE; l.parteG = p.parteG; } } else { l.parteE = ''; l.parteG = ''; } ins('lancamentos', l); return l; };
+  lanc({ data: '2026-12-01', tipo: 'ajuste', nome: 'Ajuste do ponto de partida', valor: 1840.2, conta: 'Nubank Eduardo', fatura: '2026-12', deQuem: '' });
+  lanc({ data: '2026-12-01', tipo: 'ajuste', nome: 'Ajuste do ponto de partida', valor: 828, conta: 'C6 Geovana', fatura: '2026-12', deQuem: '' });
+  lanc({ data: '2026-12-01', tipo: 'ajuste', nome: 'Ajuste do ponto de partida', valor: 870.8, conta: 'Nubank Eduardo', fatura: '2027-01', deQuem: '' });
+  lanc({ data: '2026-12-02', nome: 'VR', tipo: 'receita', categoria: 'VR', valor: 900, conta: 'VR Eduardo', deQuem: 'Eduardo', recorrencia: vrE.codigo });
+  lanc({ data: '2026-12-02', nome: 'VR', tipo: 'receita', categoria: 'VR', valor: 900, conta: 'VR Geovana', deQuem: 'Geovana', recorrencia: vrG.codigo });
+  lanc({ data: '2026-12-02', nome: 'Uber', categoria: 'Transporte', valor: 32.4, conta: 'C6 Geovana', fatura: '2026-12' });
+  lanc({ data: '2026-12-02', nome: 'Mercado do bairro', categoria: 'Alimentação', valor: 563.1, conta: 'VR Eduardo' });
+  lanc({ data: '2026-12-03', nome: 'Acerto (Pix)', tipo: 'acerto', valor: 500, conta: 'Nubank Geovana', destino: 'Inter Eduardo', deQuem: '', categoria: '' });
+  lanc({ data: '2026-12-03', nome: 'iFood', categoria: 'Alimentação', valor: 46.9, conta: 'VR Geovana', deQuem: 'Geovana' });
+  lanc({ data: '2026-12-03', nome: 'Feira', categoria: 'Alimentação', valor: 493.1, conta: 'VR Geovana' });
+  lanc({ data: '2026-12-03', nome: 'Farmácia', categoria: 'Saúde', valor: 87.5, conta: 'Nubank Eduardo', deQuem: 'Eduardo', fatura: '2027-01' });
+  lanc({ data: '2026-12-04', nome: 'Carrefour', categoria: 'Alimentação', valor: 400, conta: 'Inter Eduardo' });
+  const compra = R.novoCodigo('C');
+  R.gerarParcelas({ data: '2026-12-04', valor: 3000, n: 10, cartao: { fechamento: 28, vencimento: 5 }, fracE: 0.5, pagador: 'Eduardo' }).forEach(p =>
+    lanc({ data: p.data, nome: 'Magazine Luiza', categoria: 'Compras', valor: p.valor, parteE: p.parteE, parteG: p.parteG, conta: 'Nubank Eduardo', fatura: p.fatura, parcela: p.parcela, compra, obs: 'TV da sala' }));
+  const r = pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'gravar', ops });
+  if (!r.ok || r.conflitos.length) console.error('Falha ao semear', r);
+  // A rotina do dia cria a Netflix de 02/12 no cartão.
+  pedir({ chave: CHAVE, acao: 'ler', grupos: {} });
+  void nf;
+}
+
+semear();
+
+const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.gs': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
+
+http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  if (req.method === 'POST' && url.pathname === '/exec') {
+    let corpo = '';
+    req.on('data', c => { corpo += c; });
+    req.on('end', () => {
+      const atraso = +(process.env.ATRASO || 300);
+      setTimeout(() => {
+        const out = amb.contexto.doPost({ postData: { contents: corpo } }).getContent();
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+        res.end(out);
+      }, atraso);
+    });
+    return;
+  }
+  if (url.pathname.startsWith('/__teste/')) {
+    let corpo = '';
+    req.on('data', c => { corpo += c; });
+    req.on('end', () => {
+      let out = { ok: true };
+      try {
+        const o = corpo ? JSON.parse(corpo) : {};
+        if (url.pathname === '/__teste/agora') amb.definirAgora(o.agora);
+        if (url.pathname === '/__teste/semear') semear();
+        if (url.pathname === '/__teste/editar') {
+          const aba = amb.aba(o.aba);
+          const linha = o.codigo ? aba.dados.findIndex(r => r[0] === o.codigo) + 1 : o.linha;
+          const col = aba.cabecalho().indexOf(o.coluna) + 1;
+          let v = o.valor;
+          if (o.data) v = amb.contexto.dataLocal(o.valor);
+          amb.editar(o.aba, linha, col, [[v]], o.gatilho !== false);
+          out.linha = linha;
+        }
+        if (url.pathname === '/__teste/apagar-linha') {
+          const aba = amb.aba(o.aba);
+          aba.deleteRow(aba.dados.findIndex(r => r[0] === o.codigo) + 1);
+        }
+        if (url.pathname === '/__teste/planilha') out.abas = Object.fromEntries(amb.planilha.getSheets().map(a => [a.getName(), a.dados.map(r => r.map(v => (v instanceof Date ? v.toISOString() : v)))]));
+      } catch (e) { out = { ok: false, erro: String(e.stack || e) }; }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(out));
+    });
+    return;
+  }
+  let arquivo = path.join(raiz, decodeURIComponent(url.pathname));
+  if (arquivo.endsWith('/')) arquivo += 'index.html';
+  if (!arquivo.startsWith(raiz) || !fs.existsSync(arquivo)) { res.writeHead(404); res.end('não achei'); return; }
+  res.writeHead(200, { 'Content-Type': TIPOS[path.extname(arquivo)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+  fs.createReadStream(arquivo).pipe(res);
+}).listen(+(process.env.PORTA || 8787), () => console.log('Servidor local em http://localhost:' + (process.env.PORTA || 8787)));

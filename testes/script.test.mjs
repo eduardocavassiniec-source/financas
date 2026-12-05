@@ -1,0 +1,349 @@
+// Conferência do script da planilha e da cópia no celular, com uma planilha falsa.
+// Cobre: correção feita à mão, linha com problema, os dois salvando ao mesmo tempo.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'module';
+import { execSync } from 'child_process';
+
+const require = createRequire(import.meta.url);
+execSync('node ferramentas/montar-script.js', { cwd: new URL('..', import.meta.url).pathname });
+globalThis.Regras = require('../js/regras.js');
+const R = globalThis.Regras;
+const { criarAmbiente } = require('./planilha-falsa.js');
+const S = await import('../js/sincronia.js');
+
+const CHAVE = 'Chave De Teste Local';
+
+class Celular {
+  constructor(amb, quem) { this.amb = amb; this.quem = quem; this.estado = S.estadoVazio(); }
+  ler() {
+    const r = this.amb.pedir({ chave: CHAVE, quem: this.quem, acao: 'ler', grupos: S.somasConhecidas(this.estado) });
+    assert.ok(r.ok, r.mensagem);
+    S.aplicarDiferenca(this.estado, r.abas);
+    return r;
+  }
+  fazer(ops) { S.adicionar(this.estado, ops); }
+  enviar() {
+    const lote = S.loteParaEnviar(this.estado);
+    if (!lote.length) return null;
+    const r = this.amb.pedir({ chave: CHAVE, quem: this.quem, acao: 'gravar', ops: lote, grupos: S.somasConhecidas(this.estado) });
+    if (!r.ok) { S.devolverLote(this.estado); return r; }
+    r.conflitosRecebidos = S.concluirEnvio(this.estado, r);
+    return r;
+  }
+  vista() { return S.vista(this.estado); }
+  linha(aba, chave) { return this.vista()[aba].find(l => l[S.CHAVE[aba]] === chave); }
+  ctx(hoje) { return R.criarContexto(S.abasParaRegras(this.vista()), hoje); }
+}
+
+function montar() {
+  const amb = criarAmbiente({ respostasUI: [CHAVE], agora: '2026-12-04T10:00:00' });
+  amb.contexto.onOpen();
+  amb.contexto.preparar();
+  amb.contexto.definirChave();
+  const edu = new Celular(amb, 'Eduardo');
+  const geo = new Celular(amb, 'Geovana');
+  edu.ler();
+  const g = R.novoCodigo('G');
+  const cfg = edu.vista().configuracoes;
+  const ponto = cfg.find(l => l.chave === 'data do ponto de partida');
+  edu.fazer([
+    S.opInserir('contas', { nome: 'Inter Eduardo', tipo: 'conta corrente', dono: 'Eduardo', saldoInicial: 5000, dataSaldo: '2026-12-01', ativa: 'sim' }, g),
+    S.opInserir('contas', { nome: 'Nubank Geovana', tipo: 'conta corrente', dono: 'Geovana', saldoInicial: 3000, dataSaldo: '2026-12-01', ativa: 'sim' }, g),
+    S.opInserir('cartoes', { nome: 'Nubank Eduardo', dono: 'Eduardo', limite: 12000, fechamento: 28, vencimento: 5, contaPaga: 'Inter Eduardo', ativo: 'sim' }, g),
+    S.opInserir('cartoes', { nome: 'C6 Geovana', dono: 'Geovana', limite: 6000, fechamento: 5, vencimento: 12, contaPaga: 'Nubank Geovana', ativo: 'sim' }, g),
+    S.opAlterar(edu.estado, 'configuracoes', ponto.chave, Object.assign({}, ponto, { valor: '2026-12-01' }), g)
+  ]);
+  const r = edu.enviar();
+  assert.deepEqual(r.conflitos, []);
+  geo.ler();
+  return { amb, edu, geo };
+}
+
+function despesa(o) {
+  return Object.assign({
+    codigo: R.novoCodigo('L'), data: '2026-12-04', tipo: 'despesa', nome: 'Carrefour', categoria: 'Alimentação', valor: 400,
+    conta: 'Inter Eduardo', destino: '', fatura: '', deQuem: 'Casal', parteE: 200, parteG: 200, situacao: 'efetivado',
+    parcela: '', compra: '', recorrencia: '', obs: ''
+  }, o);
+}
+
+const col = (amb, aba, nome) => amb.aba(aba).cabecalho().indexOf(nome) + 1;
+const linhaDoCodigo = (amb, aba, codigo) => amb.aba(aba).dados.findIndex(r => r[0] === codigo) + 1;
+
+test('preparar cria as abas, os cabeçalhos, as listas e os gatilhos', () => {
+  const amb = criarAmbiente({ respostasUI: [CHAVE] });
+  amb.contexto.preparar();
+  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'configurações']);
+  assert.equal(amb.aba('lançamentos').cabecalho().length, 21);
+  assert.equal(amb.aba('recorrências').cabecalho()[13], 'lançada até');
+  assert.equal(amb.aba('categorias').getLastRow(), 10);
+  assert.equal(amb.aba('configurações').getLastRow(), 4);
+  assert.deepEqual(amb.gatilhos.map(g => g.getHandlerFunction()).sort(), ['aoEditar', 'rotinaDiaria']);
+  assert.ok(amb.aba('lançamentos').regras.length === 1);
+  // Rodar de novo não duplica nada.
+  amb.contexto.preparar();
+  assert.equal(amb.aba('categorias').getLastRow(), 10);
+  assert.equal(amb.gatilhos.length, 2);
+});
+
+test('sem a chave do casal, o script recusa', () => {
+  const amb = criarAmbiente({ respostasUI: [CHAVE] });
+  amb.contexto.preparar();
+  let r = amb.pedir({ chave: 'qualquer', acao: 'ler' });
+  assert.equal(r.erro, 'chave');
+  assert.match(r.mensagem, /ainda não foi definida/);
+  amb.contexto.definirChave();
+  r = amb.pedir({ chave: 'errada', acao: 'ler' });
+  assert.equal(r.erro, 'chave');
+  // A chave aceita maiúsculas, acentos e espaços a mais.
+  r = amb.pedir({ chave: '  chave  de teste LOCAL ', acao: 'ler' });
+  assert.equal(r.ok, true);
+});
+
+test('caso 9: os dois salvando ao mesmo tempo não se sobrescrevem', () => {
+  const { amb, edu, geo } = montar();
+  const a = despesa({ nome: 'Carrefour' });
+  const b = despesa({ nome: 'Uber', categoria: 'Transporte', conta: 'C6 Geovana', valor: 32.4, parteE: 16.2, parteG: 16.2 });
+  edu.fazer([S.opInserir('lancamentos', a, 'g1')]);
+  geo.fazer([S.opInserir('lancamentos', b, 'g2')]);
+  edu.enviar();
+  geo.enviar();
+  edu.ler();
+  assert.ok(edu.linha('lancamentos', a.codigo));
+  assert.ok(edu.linha('lancamentos', b.codigo));
+  assert.equal(amb.aba('lançamentos').getLastRow(), 3);
+  // A Geovana recebe a fatura do C6 preenchida pelo script.
+  assert.equal(geo.linha('lancamentos', b.codigo).fatura, '2026-12');
+  assert.equal(geo.linha('lancamentos', b.codigo).criadoPor, 'Geovana');
+
+  // Os dois mudam a mesma linha: quem chega depois é avisado e não sobrescreve.
+  geo.ler();
+  const vEdu = Object.assign({}, edu.linha('lancamentos', a.codigo), { valor: 450, parteE: 225, parteG: 225 });
+  const vGeo = Object.assign({}, geo.linha('lancamentos', a.codigo), { valor: 380, parteE: 190, parteG: 190 });
+  const c = despesa({ nome: 'Farmácia', categoria: 'Saúde', conta: 'C6 Geovana', valor: 50, parteE: 25, parteG: 25 });
+  edu.fazer([S.opAlterar(edu.estado, 'lancamentos', a.codigo, vEdu, 'g3')]);
+  geo.fazer([S.opAlterar(geo.estado, 'lancamentos', a.codigo, vGeo, 'g4'), S.opInserir('lancamentos', c, 'g5')]);
+  edu.enviar();
+  const r = geo.enviar();
+  assert.equal(r.conflitosRecebidos.length, 1);
+  assert.equal(r.conflitosRecebidos[0].motivo, 'mudou');
+  assert.equal(r.conflitosRecebidos[0].atual.valor, 450);
+  assert.deepEqual(r.aplicados, ['g5']);
+  // A cópia dela já mostra a versão do Eduardo, e a farmácia foi gravada.
+  assert.equal(geo.linha('lancamentos', a.codigo).valor, 450);
+  assert.ok(geo.linha('lancamentos', c.codigo));
+  assert.equal(geo.estado.pendentes.length, 0);
+  assert.equal(amb.aba('lançamentos').getLastRow(), 4);
+});
+
+test('reenvio do mesmo pedido não duplica nem vira conflito', () => {
+  const { amb, edu } = montar();
+  const a = despesa();
+  const op = S.opInserir('lancamentos', a, 'g1');
+  edu.amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'gravar', ops: [op] });
+  const r = edu.amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'gravar', ops: [op] });
+  assert.deepEqual(r.conflitos, []);
+  assert.equal(amb.aba('lançamentos').getLastRow(), 2);
+  edu.ler();
+  const nova = Object.assign({}, edu.linha('lancamentos', a.codigo), { valor: 500, parteE: 250, parteG: 250 });
+  const alt = S.opAlterar(edu.estado, 'lancamentos', a.codigo, nova, 'g2');
+  edu.amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'gravar', ops: [alt] });
+  const r2 = edu.amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'gravar', ops: [alt] });
+  assert.deepEqual(r2.conflitos, []);
+});
+
+test('caso 7: correção feita à mão na planilha entra no app sem quebrar', () => {
+  const { amb, edu, geo } = montar();
+  const a = despesa({ valor: 400, parteE: 240, parteG: 160 });
+  const cartao = despesa({ nome: 'Amazon', categoria: 'Compras', conta: 'Nubank Eduardo', data: '2026-12-20', valor: 100, parteE: 50, parteG: 50, fatura: '2027-01' });
+  edu.fazer([S.opInserir('lancamentos', a, 'g1'), S.opInserir('lancamentos', cartao, 'g1')]);
+  edu.enviar();
+  geo.ler();
+  const lin = linhaDoCodigo(amb, 'lançamentos', a.codigo);
+
+  // Valor mudou à mão: partes na mesma proporção, carimbo do Eduardo.
+  amb.definirAgora('2026-12-04T11:00:00');
+  amb.editar('lançamentos', lin, col(amb, 'lançamentos', 'valor'), [[500]]);
+  geo.ler();
+  let l = geo.linha('lancamentos', a.codigo);
+  assert.equal(l.valor, 500);
+  assert.equal(l.parteE, 300);
+  assert.equal(l.parteG, 200);
+  assert.equal(l.alteradoPor, 'Eduardo');
+  assert.equal(l.alteradoEm, '2026-12-04T11:00:00');
+
+  // "De quem" mudou à mão: partes pela regra de quem é.
+  amb.editar('lançamentos', lin, col(amb, 'lançamentos', 'de quem'), [['Eduardo']]);
+  geo.ler();
+  l = geo.linha('lancamentos', a.codigo);
+  assert.deepEqual([l.parteE, l.parteG], [500, 0]);
+
+  // Data mudou no cartão: a fatura é refeita.
+  const linC = linhaDoCodigo(amb, 'lançamentos', cartao.codigo);
+  amb.editar('lançamentos', linC, col(amb, 'lançamentos', 'data'), [[R.ehData('2026-12-29') && amb.contexto.dataLocal('2026-12-29')]]);
+  geo.ler();
+  assert.equal(geo.linha('lancamentos', cartao.codigo).fatura, '2027-02');
+
+  // Mudança sem o aviso do Google (localizar e substituir, por exemplo) também entra.
+  amb.editar('lançamentos', lin, col(amb, 'lançamentos', 'nome'), [['Carrefour Express']], false);
+  geo.ler();
+  assert.equal(geo.linha('lancamentos', a.codigo).nome, 'Carrefour Express');
+
+  // Linha apagada à mão some dos celulares.
+  amb.aba('lançamentos').deleteRow(linC);
+  geo.ler();
+  assert.equal(geo.linha('lancamentos', cartao.codigo), undefined);
+  assert.ok(geo.linha('lancamentos', a.codigo));
+
+  // Quem mudou a linha no celular depois da correção à mão é avisado.
+  const vGeo = Object.assign({}, edu.linha('lancamentos', a.codigo), { obs: 'mudança antiga' });
+  edu.fazer([S.opAlterar(edu.estado, 'lancamentos', a.codigo, vGeo, 'g9')]);
+  const r = edu.enviar();
+  assert.equal(r.conflitosRecebidos[0].motivo, 'mudou');
+});
+
+test('linha colada sem código, sem partes e sem fatura ganha tudo na próxima leitura', () => {
+  const { amb, edu } = montar();
+  const sh = amb.aba('lançamentos');
+  const cab = sh.cabecalho();
+  const nova = cab.map(() => '');
+  const por = (nome, v) => { nova[cab.indexOf(nome)] = v; };
+  por('data', amb.contexto.dataLocal('2026-12-03'));
+  por('tipo', 'despesa');
+  por('nome', 'Padaria');
+  por('categoria', 'Alimentação');
+  por('valor', 30);
+  por('conta ou cartão', 'Nubank Eduardo');
+  por('de quem', 'Casal');
+  por('parcela', "'2/3");
+  sh.getRange(2, 1, 1, cab.length).setValues([nova]);
+  edu.ler();
+  const l = edu.vista().lancamentos[0];
+  assert.match(l.codigo, /^L[2-9A-HJ-NP-Z]{8}$/);
+  assert.deepEqual([l.parteE, l.parteG], [15, 15]);
+  assert.equal(l.fatura, '2027-01');
+  assert.equal(l.situacao, 'efetivado');
+  assert.equal(l.parcela, '2/3');
+  assert.equal(l.criadoPor, 'Eduardo');
+  // Copiar e colar uma linha: a cópia ganha código novo.
+  amb.editar('lançamentos', 3, 1, [sh.linha(2)]);
+  edu.ler();
+  const cods = edu.vista().lancamentos.map(x => x.codigo);
+  assert.equal(new Set(cods).size, 2);
+});
+
+test('caso 8: linha com problema fica fora das contas até ser corrigida', () => {
+  const { amb, edu } = montar();
+  const a = despesa({ valor: 400, parteE: 200, parteG: 200 });
+  const b = despesa({ nome: 'Uber', categoria: 'Transporte', valor: 40, parteE: 20, parteG: 20 });
+  edu.fazer([S.opInserir('lancamentos', a, 'g1'), S.opInserir('lancamentos', b, 'g1')]);
+  edu.enviar();
+  // Parte digitada errada à mão: a soma não bate.
+  amb.editar('lançamentos', linhaDoCodigo(amb, 'lançamentos', a.codigo), col(amb, 'lançamentos', 'parte Eduardo'), [[150]]);
+  edu.ler();
+  let c = edu.ctx('2026-12-04');
+  assert.equal(c.problemas.length, 1);
+  assert.match(c.problemas[0].motivos[0], /soma das partes/);
+  assert.equal(c.linhas.length, 1);
+  assert.equal(R.divida(c).total, 2000);
+  // Corrigida, volta para as contas.
+  amb.editar('lançamentos', linhaDoCodigo(amb, 'lançamentos', a.codigo), col(amb, 'lançamentos', 'parte Eduardo'), [[200]]);
+  edu.ler();
+  c = edu.ctx('2026-12-04');
+  assert.equal(c.problemas.length, 0);
+  assert.equal(R.divida(c).total, 22000);
+  // O script também lista o problema no menu da planilha.
+  amb.editar('lançamentos', linhaDoCodigo(amb, 'lançamentos', b.codigo), col(amb, 'lançamentos', 'categoria'), [['Mercadinho']]);
+  amb.contexto.verProblemas();
+  assert.match(amb.ui.alertas.at(-1)[1], /categoria "Mercadinho" que não existe/);
+});
+
+test('renomear categoria pelo app ou na planilha troca o nome em todas as linhas', () => {
+  const { amb, edu, geo } = montar();
+  const a = despesa({ categoria: 'Lazer', nome: 'Cinema' });
+  edu.fazer([S.opInserir('lancamentos', a, 'g1')]);
+  edu.enviar();
+  edu.fazer([S.opRenomear(edu.estado, 'categorias', 'Lazer', 'Passeios', 'g2')]);
+  // Antes de enviar, a tela já mostra o nome novo.
+  assert.equal(edu.linha('lancamentos', a.codigo).categoria, 'Passeios');
+  edu.enviar();
+  geo.ler();
+  assert.equal(geo.linha('lancamentos', a.codigo).categoria, 'Passeios');
+  assert.ok(geo.linha('categorias', 'Passeios'));
+  // Na planilha, uma célula.
+  const lin = amb.aba('categorias').dados.findIndex(r => r[0] === 'Passeios') + 1;
+  amb.editar('categorias', lin, 1, [['Lazer e passeios']]);
+  geo.ler();
+  assert.equal(geo.linha('lancamentos', a.codigo).categoria, 'Lazer e passeios');
+});
+
+test('recorrência no cartão: o script cria na data e não recria o que foi apagado', () => {
+  const { amb, edu, geo } = montar();
+  const rec = {
+    codigo: R.novoCodigo('R'), nome: 'Netflix', tipo: 'despesa', categoria: 'Assinaturas', conta: 'Nubank Eduardo',
+    deQuem: 'Casal', pctE: 50, frequencia: 'mensal', inicio: '2026-12-02', fim: '', valor: 44.9, valorE: 'fixo', anterior: '', lancadaAte: '', obs: ''
+  };
+  edu.fazer([S.opInserir('recorrencias', rec, 'g1')]);
+  edu.enviar();
+  // Próxima leitura do dia roda a rotina, que cria a ocorrência de 02/12.
+  geo.ler();
+  let ls = geo.vista().lancamentos.filter(l => l.recorrencia === rec.codigo);
+  assert.equal(ls.length, 1);
+  assert.equal(ls[0].data, '2026-12-02');
+  assert.equal(ls[0].fatura, '2027-01');
+  assert.equal(ls[0].criadoPor, 'automático');
+  assert.equal(geo.linha('recorrencias', rec.codigo).lancadaAte, '2026-12-02');
+  // Apagaram de propósito: no dia seguinte, não volta.
+  amb.aba('lançamentos').deleteRow(linhaDoCodigo(amb, 'lançamentos', ls[0].codigo));
+  amb.definirAgora('2026-12-05T08:00:00');
+  geo.ler();
+  assert.equal(geo.vista().lancamentos.filter(l => l.recorrencia === rec.codigo).length, 0);
+  // Em 02/01 a rotina diária cria a de janeiro.
+  amb.definirAgora('2027-01-02T04:30:00');
+  amb.contexto.rotinaDiaria();
+  geo.ler();
+  ls = geo.vista().lancamentos.filter(l => l.recorrencia === rec.codigo);
+  assert.deepEqual(ls.map(l => l.data), ['2027-01-02']);
+  assert.equal(geo.linha('recorrencias', rec.codigo).lancadaAte, '2027-01-02');
+});
+
+test('sem internet: mudanças seguidas ficam juntas e vão de uma vez', () => {
+  const { amb, edu } = montar();
+  const a = despesa();
+  edu.fazer([S.opInserir('lancamentos', a, 'g1')]);
+  edu.fazer([S.opAlterar(edu.estado, 'lancamentos', a.codigo, Object.assign({}, a, { valor: 410, parteE: 205, parteG: 205 }), 'g2')]);
+  assert.equal(edu.estado.pendentes.length, 1);
+  assert.equal(edu.linha('lancamentos', a.codigo).valor, 410);
+  const b = despesa({ nome: 'Errado' });
+  edu.fazer([S.opInserir('lancamentos', b, 'g3')]);
+  edu.fazer([S.opApagar(edu.estado, 'lancamentos', b.codigo, 'g4')]);
+  assert.equal(edu.estado.pendentes.length, 1);
+  edu.enviar();
+  assert.equal(amb.aba('lançamentos').getLastRow(), 2);
+  assert.equal(edu.linha('lancamentos', a.codigo).valor, 410);
+  // Mudança feita enquanto a anterior estava a caminho não vira conflito.
+  edu.fazer([S.opAlterar(edu.estado, 'lancamentos', a.codigo, Object.assign({}, edu.linha('lancamentos', a.codigo), { valor: 420, parteE: 210, parteG: 210 }), 'g5')]);
+  const lote = S.loteParaEnviar(edu.estado);
+  edu.fazer([S.opAlterar(edu.estado, 'lancamentos', a.codigo, Object.assign({}, edu.linha('lancamentos', a.codigo), { valor: 430, parteE: 215, parteG: 215 }), 'g6')]);
+  const r = amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'gravar', ops: lote, grupos: S.somasConhecidas(edu.estado) });
+  S.concluirEnvio(edu.estado, r);
+  const r2 = edu.enviar();
+  assert.deepEqual(r2.conflitos, []);
+  assert.equal(edu.linha('lancamentos', a.codigo).valor, 430);
+});
+
+test('apagar dados de teste limpa a planilha e os celulares', () => {
+  const { amb, edu, geo } = montar();
+  edu.fazer([S.opInserir('lancamentos', despesa(), 'g1')]);
+  edu.enviar();
+  geo.ler();
+  assert.equal(geo.vista().lancamentos.length, 1);
+  amb.contexto.apagarDadosDeTeste();
+  geo.ler();
+  const v = geo.vista();
+  assert.equal(v.lancamentos.length, 0);
+  assert.equal(v.contas.length, 0);
+  assert.equal(v.categorias.length, 9);
+  assert.equal(v.config.ponto, '');
+});

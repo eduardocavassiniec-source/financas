@@ -1,0 +1,963 @@
+/*
+  Regras do app financeiro do casal.
+
+  O mesmo arquivo roda em três lugares: no app (navegador), no script da
+  planilha (Apps Script) e nos testes. Tudo aqui é cálculo puro: recebe as
+  linhas da planilha e devolve números. Nada é gravado daqui.
+
+  Dinheiro é tratado em centavos (números inteiros) para a soma não errar.
+  Datas são textos no formato aaaa-mm-dd e meses no formato aaaa-mm.
+*/
+var Regras = (function () {
+  'use strict';
+
+  var PESSOAS = ['Eduardo', 'Geovana'];
+  var CASAL = 'Casal';
+  var TIPOS = ['despesa', 'receita', 'transferência', 'acerto', 'pagamento de fatura', 'ajuste'];
+  var SITUACOES = ['efetivado', 'previsto'];
+  var ALFABETO = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  var MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  var MESES_CURTOS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+  // Linhas da aba configurações: o rótulo fica na planilha, o campo é o nome usado no código.
+  var CONFIGS = [
+    { campo: 'divisaoPadrao', rotulo: 'divisão padrão (% do Eduardo)', padrao: 50,
+      explicacao: 'Quanto do valor é do Eduardo quando um gasto é dos dois. 50 quer dizer metade para cada.' },
+    { campo: 'ponto', rotulo: 'data do ponto de partida', padrao: '',
+      explicacao: 'Dia em que vocês trocaram o Balance pelo app. O que aconteceu antes já está nos saldos e na dívida de partida.' },
+    { campo: 'dividaInicial', rotulo: 'dívida no ponto de partida', padrao: 0,
+      explicacao: 'Quanto um devia ao outro nesse dia. Positivo quando a Geovana deve ao Eduardo, negativo quando o Eduardo deve à Geovana.' }
+  ];
+
+  function configDasLinhas(linhas) {
+    var cfg = {};
+    CONFIGS.forEach(function (c) { cfg[c.campo] = c.padrao; });
+    (linhas || []).forEach(function (l) {
+      var rotulo = String(l.chave || '').trim().toLowerCase();
+      CONFIGS.forEach(function (c) {
+        if (c.rotulo === rotulo && l.valor !== '' && l.valor !== null && l.valor !== undefined) cfg[c.campo] = l.valor;
+      });
+    });
+    return cfg;
+  }
+
+  /* ------------------------------------------------------------ números */
+
+  function ehNumero(v) { return typeof v === 'number' && isFinite(v); }
+
+  // Lê número vindo da planilha ou de um campo: aceita 1234.5, "1.234,50" e "1234,5".
+  function num(v, padrao) {
+    if (ehNumero(v)) return v;
+    if (typeof v === 'string') {
+      var s = v.trim().replace(/^R\$\s*/, '');
+      if (/^-?\d{1,3}(\.\d{3})*(,\d+)?$/.test(s) || /^-?\d+(,\d+)?$/.test(s)) {
+        return parseFloat(s.replace(/\./g, '').replace(',', '.'));
+      }
+      if (/^-?\d+(\.\d+)?$/.test(s)) return parseFloat(s);
+    }
+    return padrao;
+  }
+
+  function cent(v) {
+    var n = num(v, 0);
+    return Math.round(n * 100 + (n >= 0 ? 1e-7 : -1e-7));
+  }
+
+  function real(c) { return Math.round(c) / 100; }
+
+  /* -------------------------------------------------------------- datas */
+
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+
+  function ehData(s) {
+    if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    var m = +s.slice(5, 7), d = +s.slice(8, 10);
+    return m >= 1 && m <= 12 && d >= 1 && d <= diasNoMes(+s.slice(0, 4), m);
+  }
+
+  function ehMes(s) { return typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s); }
+
+  function diasNoMes(a, m) { return new Date(Date.UTC(a, m, 0)).getUTCDate(); }
+
+  function montarData(a, m, d) { return a + '-' + pad(m) + '-' + pad(d); }
+
+  function mesDe(data) { return String(data).slice(0, 7); }
+
+  function somaMesesAoMes(mes, n) {
+    var t = (+mes.slice(0, 4)) * 12 + (+mes.slice(5, 7) - 1) + n;
+    var a = Math.floor(t / 12), m = t - a * 12 + 1;
+    return a + '-' + pad(m);
+  }
+
+  // Dia do mês, puxado para o último dia quando o mês não tem aquele dia.
+  function dataNoMes(mes, dia) {
+    var a = +mes.slice(0, 4), m = +mes.slice(5, 7);
+    return montarData(a, m, Math.min(dia, diasNoMes(a, m)));
+  }
+
+  function ultimoDiaDoMes(mes) { return dataNoMes(mes, 31); }
+
+  // Soma meses mantendo o dia original (31/01 mais um mês vira 28/02).
+  function somaMeses(data, n) { return dataNoMes(somaMesesAoMes(mesDe(data), n), +data.slice(8, 10)); }
+
+  function paraUTC(data) { return Date.UTC(+data.slice(0, 4), +data.slice(5, 7) - 1, +data.slice(8, 10)); }
+
+  function somaDias(data, n) {
+    var d = new Date(paraUTC(data) + n * 86400000);
+    return montarData(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+  }
+
+  function difDias(de, ate) { return Math.round((paraUTC(ate) - paraUTC(de)) / 86400000); }
+
+  function maior(a, b) { return a > b ? a : b; }
+  function menor(a, b) { return a < b ? a : b; }
+
+  function nomeDoMes(mes) { return MESES[+mes.slice(5, 7) - 1] + ' de ' + mes.slice(0, 4); }
+  function mesCurto(mes) { return MESES_CURTOS[+mes.slice(5, 7) - 1] + '/' + mes.slice(0, 4); }
+
+  /* ------------------------------------------------------------- códigos */
+
+  function aleatorio() {
+    if (typeof crypto !== 'undefined' && crypto && crypto.getRandomValues) {
+      var a = new Uint32Array(1);
+      crypto.getRandomValues(a);
+      return a[0] / 4294967296;
+    }
+    return Math.random();
+  }
+
+  // Letra do tipo (L lançamento, C compra, R recorrência) e oito caracteres sorteados.
+  function novoCodigo(prefixo) {
+    var s = prefixo;
+    for (var i = 0; i < 8; i++) s += ALFABETO.charAt(Math.floor(aleatorio() * ALFABETO.length));
+    return s;
+  }
+
+  // Impressão digital de uma linha, usada para perceber qualquer mudança.
+  function fnv1a(s) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h >>> 0;
+  }
+
+  function impressao(valores) {
+    var h = fnv1a(JSON.stringify(valores)).toString(16);
+    while (h.length < 8) h = '0' + h;
+    return h;
+  }
+
+  var GRUPOS_LANCAMENTOS = 256;
+
+  function grupoDaChave(aba, chave) {
+    return aba === 'lancamentos' ? fnv1a(String(chave)) % GRUPOS_LANCAMENTOS : 0;
+  }
+
+  function somaDoGrupo(impressoes) {
+    var s = 0;
+    for (var i = 0; i < impressoes.length; i++) s = (s + parseInt(impressoes[i], 16)) % 4294967296;
+    return s.toString(16) + '.' + impressoes.length;
+  }
+
+  /* ------------------------------------------------------------- cartões */
+
+  // A fatura de um mês vence nesse mês. Ela fecha no mesmo mês quando o dia de
+  // fechamento é menor que o de vencimento, e no mês anterior quando é maior.
+  function fechamentoDaFatura(cartao, mes) {
+    var f = +cartao.fechamento, v = +cartao.vencimento;
+    return dataNoMes(f < v ? mes : somaMesesAoMes(mes, -1), f);
+  }
+
+  function vencimentoDaFatura(cartao, mes) { return dataNoMes(mes, +cartao.vencimento); }
+
+  // A fatura de uma compra é a primeira que fecha depois da data dela.
+  // Compra no próprio dia do fechamento vai para a fatura seguinte.
+  function faturaDaData(cartao, data) {
+    var mes = somaMesesAoMes(mesDe(data), -1);
+    for (var i = 0; i < 8; i++) {
+      if (fechamentoDaFatura(cartao, mes) > data) return mes;
+      mes = somaMesesAoMes(mes, 1);
+    }
+    return mes;
+  }
+
+  /* ------------------------------------------------------------- divisão */
+
+  // Parte do Eduardo como fração do valor, pela regra de "de quem".
+  function fracaoPadrao(deQuem, pctPadrao) {
+    if (deQuem === 'Eduardo') return 1;
+    if (deQuem === 'Geovana') return 0;
+    return num(pctPadrao, 50) / 100;
+  }
+
+  // Divide centavos entre os dois. O centavo que sobra fica com quem pagou.
+  function dividir(valorCent, fracE, pagador) {
+    var s = valorCent < 0 ? -1 : 1, a = Math.abs(valorCent);
+    var f = Math.max(0, Math.min(1, fracE));
+    var e = Math.floor(a * f + 1e-6), g = Math.floor(a * (1 - f) + 1e-6);
+    var resto = a - e - g;
+    if (pagador === 'Geovana') g += resto; else e += resto;
+    return { e: s * e, g: s * g };
+  }
+
+  function partesPadrao(valor, deQuem, pctPadrao, pagador) {
+    var p = dividir(cent(valor), fracaoPadrao(deQuem, pctPadrao), pagador);
+    return { parteE: real(p.e), parteG: real(p.g) };
+  }
+
+  // Valor mudou: as partes seguem a mesma proporção de antes.
+  function partesProporcionais(valor, parteEAntes, parteGAntes, deQuem, pctPadrao, pagador) {
+    var e = cent(parteEAntes), g = cent(parteGAntes);
+    var frac = (e + g) !== 0 ? e / (e + g) : fracaoPadrao(deQuem, pctPadrao);
+    var p = dividir(cent(valor), frac, pagador);
+    return { parteE: real(p.e), parteG: real(p.g) };
+  }
+
+  /* ------------------------------------------------------------ parcelas */
+
+  // Uma linha por parcela: a data é a da compra mais um mês por parcela, e cada
+  // parcela cai na fatura seguinte à da anterior. O centavo que sobra da divisão
+  // do valor vai para a primeira parcela.
+  function gerarParcelas(o) {
+    var n = Math.max(1, Math.floor(o.n || 1));
+    var total = cent(o.valor);
+    var base = total >= 0 ? Math.floor(total / n) : -Math.floor(-total / n);
+    var resto = total - base * n;
+    var fat1 = o.cartao ? faturaDaData(o.cartao, o.data) : '';
+    var res = [];
+    for (var k = 0; k < n; k++) {
+      var v = base + (k === 0 ? resto : 0);
+      var p = dividir(v, o.fracE, o.pagador);
+      res.push({
+        data: somaMeses(o.data, k),
+        fatura: fat1 ? somaMesesAoMes(fat1, k) : '',
+        valor: real(v),
+        parteE: real(p.e),
+        parteG: real(p.g),
+        parcela: n > 1 ? (k + 1) + '/' + n : ''
+      });
+    }
+    return res;
+  }
+
+  /* -------------------------------------------------------- recorrências */
+
+  // Datas em que a recorrência acontece entre "de" e "ate", inclusive.
+  function ocorrencias(rec, de, ate) {
+    if (!ehData(rec.inicio)) return [];
+    var dia = +rec.inicio.slice(8, 10);
+    var fim = ehData(rec.fim) ? rec.fim : '9999-12-31';
+    var limite = menor(ate, fim);
+    var inicio = maior(rec.inicio, de);
+    var res = [], d, mes;
+    if (inicio > limite) return res;
+    if (rec.frequencia === 'anual') {
+      var mm = rec.inicio.slice(5, 7);
+      for (var a = +inicio.slice(0, 4) - 1; a <= +limite.slice(0, 4); a++) {
+        d = dataNoMes(a + '-' + mm, dia);
+        if (d >= inicio && d <= limite) res.push(d);
+      }
+      return res;
+    }
+    mes = somaMesesAoMes(mesDe(inicio), -1);
+    for (var i = 0; i < 2400; i++) {
+      d = dataNoMes(mes, dia);
+      if (d > limite) break;
+      if (d >= inicio) res.push(d);
+      mes = somaMesesAoMes(mes, 1);
+    }
+    return res;
+  }
+
+  // Período de uma ocorrência: o mês, na mensal, e o ano, na anual.
+  function periodo(rec, data) { return rec.frequencia === 'anual' ? data.slice(0, 4) : mesDe(data); }
+
+  // A regra e as anteriores que ela substituiu, para a média não recomeçar.
+  function cadeia(rec, porCodigo) {
+    var codigos = [rec.codigo], r = rec;
+    for (var i = 0; i < 50 && r && r.anterior; i++) {
+      if (codigos.indexOf(r.anterior) >= 0) break;
+      codigos.push(r.anterior);
+      r = porCodigo[r.anterior];
+    }
+    return codigos;
+  }
+
+  /* ----------------------------------------------------------- validação */
+
+  function vazio(v) { return v === undefined || v === null || v === ''; }
+
+  function problemasDoLancamento(l, ctx) {
+    var p = [];
+    if (!ehData(l.data)) p.push('data vazia ou inválida');
+    if (TIPOS.indexOf(l.tipo) < 0) p.push('tipo vazio ou desconhecido');
+    if (!ehNumero(l.valor)) p.push('valor que não é número');
+    var conta = buscarContaOuCartao(ctx, l.conta);
+    if (vazio(l.conta)) p.push('sem conta ou cartão');
+    else if (!conta) p.push('conta ou cartão "' + l.conta + '" que não existe');
+    var dm = l.tipo === 'despesa' || l.tipo === 'receita';
+    if (dm) {
+      var cat = ctx.categorias[l.categoria];
+      if (vazio(l.categoria)) p.push('sem categoria');
+      else if (!cat) p.push('categoria "' + l.categoria + '" que não existe');
+      else if (cat.tipo !== l.tipo) p.push('categoria de ' + cat.tipo + ' num lançamento de ' + l.tipo);
+      if (l.deQuem !== CASAL && PESSOAS.indexOf(l.deQuem) < 0) p.push('"de quem" vazio ou desconhecido');
+      if (!ehNumero(l.parteE) || !ehNumero(l.parteG)) p.push('partes vazias ou que não são número');
+      else if (ehNumero(l.valor) && cent(l.parteE) + cent(l.parteG) !== cent(l.valor)) p.push('soma das partes diferente do valor');
+      else if (l.deQuem === 'Eduardo' && cent(l.parteG) !== 0) p.push('é do Eduardo, mas a Geovana tem parte');
+      else if (l.deQuem === 'Geovana' && cent(l.parteE) !== 0) p.push('é da Geovana, mas o Eduardo tem parte');
+      if (l.tipo === 'receita' && conta && conta.ehCartao) p.push('receita num cartão');
+    }
+    if (l.tipo === 'transferência' || l.tipo === 'acerto' || l.tipo === 'pagamento de fatura') {
+      var dest = buscarContaOuCartao(ctx, l.destino);
+      if (vazio(l.destino)) p.push('sem destino');
+      else if (!dest) p.push('destino "' + l.destino + '" que não existe');
+      if (conta && conta.ehCartao) p.push(l.tipo + ' saindo de um cartão');
+      if (conta && dest) {
+        if (l.tipo === 'pagamento de fatura') {
+          if (!dest.ehCartao) p.push('o destino do pagamento não é um cartão');
+          else if (conta.dono !== dest.dono) p.push('conta de uma pessoa pagando o cartão da outra (use um acerto antes)');
+          if (!ehMes(l.fatura)) p.push('sem o mês da fatura paga');
+        } else {
+          if (dest.ehCartao) p.push(l.tipo + ' para um cartão');
+          else if (l.tipo === 'transferência' && conta.dono !== dest.dono) p.push('transferência entre os dois (use acerto)');
+          else if (l.tipo === 'acerto' && conta.dono === dest.dono) p.push('acerto entre contas da mesma pessoa (use transferência)');
+        }
+      }
+    }
+    if (conta && conta.ehCartao) {
+      if (!ehMes(l.fatura)) p.push('sem o mês da fatura');
+      if (l.situacao === 'previsto') p.push('previsto num cartão');
+    }
+    if (SITUACOES.indexOf(l.situacao) < 0) p.push('situação vazia ou desconhecida');
+    if (!vazio(l.parcela) && !/^\d+\/\d+$/.test(String(l.parcela))) p.push('parcela fora do formato 3/10');
+    return p;
+  }
+
+  function problemasDaRecorrencia(r, ctx) {
+    var p = [];
+    if (vazio(r.nome)) p.push('sem nome');
+    if (r.tipo !== 'despesa' && r.tipo !== 'receita') p.push('tipo diferente de despesa ou receita');
+    var cat = ctx.categorias[r.categoria];
+    if (vazio(r.categoria)) p.push('sem categoria');
+    else if (!cat) p.push('categoria "' + r.categoria + '" que não existe');
+    else if (cat.tipo !== r.tipo) p.push('categoria de ' + cat.tipo + ' numa recorrência de ' + r.tipo);
+    var conta = buscarContaOuCartao(ctx, r.conta);
+    if (vazio(r.conta)) p.push('sem conta ou cartão');
+    else if (!conta) p.push('conta ou cartão "' + r.conta + '" que não existe');
+    else if (conta.ehCartao && r.tipo === 'receita') p.push('receita num cartão');
+    if (r.deQuem !== CASAL && PESSOAS.indexOf(r.deQuem) < 0) p.push('"de quem" vazio ou desconhecido');
+    if (r.deQuem === CASAL && !vazio(r.pctE) && (!ehNumero(r.pctE) || r.pctE < 0 || r.pctE > 100)) p.push('% Eduardo fora de 0 a 100');
+    if (r.frequencia !== 'mensal' && r.frequencia !== 'anual') p.push('frequência diferente de mensal ou anual');
+    if (!ehData(r.inicio)) p.push('início vazio ou inválido');
+    if (!vazio(r.fim) && !ehData(r.fim)) p.push('fim inválido');
+    if (!ehNumero(r.valor)) p.push('valor que não é número');
+    if (r.valorE !== 'fixo' && r.valorE !== 'estimado') p.push('"valor é" diferente de fixo ou estimado');
+    if (!vazio(r.lancadaAte) && !ehData(r.lancadaAte)) p.push('"lançada até" inválida');
+    return p;
+  }
+
+  function problemasDaConta(c) {
+    var p = [];
+    if (vazio(c.nome)) p.push('sem nome');
+    if (c.tipo !== 'conta corrente' && c.tipo !== 'VR') p.push('tipo diferente de conta corrente ou VR');
+    if (PESSOAS.indexOf(c.dono) < 0) p.push('dono vazio ou desconhecido');
+    if (!ehNumero(c.saldoInicial)) p.push('saldo inicial que não é número');
+    if (!ehData(c.dataSaldo)) p.push('data do saldo inicial vazia ou inválida');
+    return p;
+  }
+
+  function problemasDoCartao(c, ctx) {
+    var p = [];
+    if (vazio(c.nome)) p.push('sem nome');
+    if (PESSOAS.indexOf(c.dono) < 0) p.push('dono vazio ou desconhecido');
+    if (!ehNumero(c.limite)) p.push('limite que não é número');
+    if (!ehNumero(c.fechamento) || c.fechamento < 1 || c.fechamento > 31 || c.fechamento % 1) p.push('dia de fechamento fora de 1 a 31');
+    if (!ehNumero(c.vencimento) || c.vencimento < 1 || c.vencimento > 31 || c.vencimento % 1) p.push('dia de vencimento fora de 1 a 31');
+    if (!vazio(c.contaPaga) && ctx && !ctx.contas[c.contaPaga]) p.push('conta que paga "' + c.contaPaga + '" que não existe');
+    return p;
+  }
+
+  function problemasDaCategoria(c) {
+    var p = [];
+    if (vazio(c.nome)) p.push('sem nome');
+    if (c.tipo !== 'despesa' && c.tipo !== 'receita') p.push('tipo diferente de despesa ou receita');
+    return p;
+  }
+
+  /* ------------------------------------------------------------ contexto */
+
+  function buscarContaOuCartao(ctx, nome) {
+    if (vazio(nome)) return null;
+    return ctx.contas[nome] || ctx.cartoes[nome] || null;
+  }
+
+  function texto(v) { return vazio(v) ? '' : String(v).trim(); }
+
+  function adicionar(mapa, chave, item) { (mapa[chave] = mapa[chave] || []).push(item); }
+
+  // Monta tudo o que as contas precisam a partir das abas da planilha.
+  function criarContexto(abas, hoje) {
+    var ctx = {
+      hoje: hoje, problemas: [], contas: {}, cartoes: {}, categorias: {},
+      listaContas: [], listaCartoes: [], listaCategorias: [],
+      recs: [], recsPorCodigo: {}, todasRecs: [],
+      todas: [], linhas: [], comProblema: [],
+      porRecTodas: {}, porRecValidas: {}, porConta: {}, porCartaoFatura: {}, pagamentos: {},
+      _estimado: {}
+    };
+    var cfg = abas.config || {};
+    ctx.config = {
+      divisaoPadrao: num(cfg.divisaoPadrao, 50),
+      ponto: ehData(cfg.ponto) ? cfg.ponto : '',
+      dividaInicial: num(cfg.dividaInicial, 0)
+    };
+
+    (abas.categorias || []).forEach(function (c) {
+      var nome = texto(c.nome), p = problemasDaCategoria(c);
+      if (p.length) ctx.problemas.push({ aba: 'categorias', chave: nome, linha: c._linha, motivos: p });
+      if (!nome || ctx.categorias[nome]) return;
+      var cat = { nome: nome, tipo: c.tipo === 'receita' ? 'receita' : 'despesa', ativa: c.ativa !== 'não' };
+      ctx.categorias[nome] = cat;
+      ctx.listaCategorias.push(cat);
+    });
+
+    (abas.contas || []).forEach(function (c) {
+      var nome = texto(c.nome), p = problemasDaConta(c);
+      if (p.length) ctx.problemas.push({ aba: 'contas', chave: nome, linha: c._linha, motivos: p });
+      if (!nome || ctx.contas[nome]) return;
+      var conta = {
+        nome: nome, tipo: c.tipo === 'VR' ? 'VR' : 'conta corrente', ehVR: c.tipo === 'VR', ehCartao: false,
+        dono: PESSOAS.indexOf(c.dono) >= 0 ? c.dono : 'Eduardo',
+        saldoInicial: cent(num(c.saldoInicial, 0)),
+        dataSaldo: ehData(c.dataSaldo) ? c.dataSaldo : (ctx.config.ponto || '0000-01-01'),
+        ativa: c.ativa !== 'não'
+      };
+      ctx.contas[nome] = conta;
+      ctx.listaContas.push(conta);
+    });
+
+    (abas.cartoes || []).forEach(function (c) {
+      var nome = texto(c.nome), p = problemasDoCartao(c, ctx);
+      if (nome && ctx.contas[nome]) p.push('mesmo nome de uma conta');
+      if (p.length) ctx.problemas.push({ aba: 'cartoes', chave: nome, linha: c._linha, motivos: p });
+      if (!nome || ctx.cartoes[nome] || ctx.contas[nome]) return;
+      var cartao = {
+        nome: nome, ehCartao: true, ehVR: false,
+        dono: PESSOAS.indexOf(c.dono) >= 0 ? c.dono : 'Eduardo',
+        limite: cent(num(c.limite, 0)),
+        fechamento: Math.min(31, Math.max(1, Math.floor(num(c.fechamento, 1)))),
+        vencimento: Math.min(31, Math.max(1, Math.floor(num(c.vencimento, 10)))),
+        contaPaga: texto(c.contaPaga),
+        ativo: c.ativo !== 'não'
+      };
+      ctx.cartoes[nome] = cartao;
+      ctx.listaCartoes.push(cartao);
+    });
+
+    (abas.recorrencias || []).forEach(function (r) {
+      var rec = {
+        codigo: texto(r.codigo), nome: texto(r.nome), tipo: r.tipo, categoria: texto(r.categoria),
+        conta: texto(r.conta), deQuem: r.deQuem, pctE: r.pctE, frequencia: r.frequencia,
+        inicio: r.inicio, fim: r.fim, valor: r.valor, valorE: r.valorE, anterior: texto(r.anterior),
+        lancadaAte: r.lancadaAte, obs: texto(r.obs), _linha: r._linha, _bruta: r
+      };
+      ctx.todasRecs.push(rec);
+      if (rec.codigo) ctx.recsPorCodigo[rec.codigo] = rec;
+      var p = problemasDaRecorrencia(rec, ctx);
+      if (!rec.codigo) p.push('sem código');
+      if (p.length) {
+        rec.motivos = p;
+        ctx.problemas.push({ aba: 'recorrencias', chave: rec.codigo, linha: r._linha, motivos: p, nome: rec.nome });
+        return;
+      }
+      rec._conta = buscarContaOuCartao(ctx, rec.conta);
+      rec._ehCartao = !!rec._conta.ehCartao;
+      rec._dono = rec._conta.dono;
+      rec._fracE = rec.deQuem === CASAL ? (vazio(rec.pctE) ? ctx.config.divisaoPadrao : rec.pctE) / 100 : fracaoPadrao(rec.deQuem);
+      ctx.recs.push(rec);
+    });
+
+    (abas.lancamentos || []).forEach(function (b) {
+      var l = {
+        codigo: texto(b.codigo), data: b.data, tipo: b.tipo, nome: texto(b.nome), categoria: texto(b.categoria),
+        valor: b.valor, conta: texto(b.conta), destino: texto(b.destino), fatura: b.fatura, deQuem: b.deQuem,
+        parteE: b.parteE, parteG: b.parteG, situacao: b.situacao, parcela: texto(b.parcela), compra: texto(b.compra),
+        recorrencia: texto(b.recorrencia), obs: texto(b.obs), criadoPor: b.criadoPor, criadoEm: b.criadoEm,
+        alteradoPor: b.alteradoPor, alteradoEm: b.alteradoEm, _linha: b._linha, _bruta: b
+      };
+      ctx.todas.push(l);
+      if (l.recorrencia && ehData(l.data)) adicionar(ctx.porRecTodas, l.recorrencia, l);
+      var p = problemasDoLancamento(l, ctx);
+      if (!l.codigo) p.push('sem código');
+      if (p.length) {
+        l.motivos = p;
+        ctx.comProblema.push(l);
+        ctx.problemas.push({ aba: 'lancamentos', chave: l.codigo, linha: b._linha, motivos: p, nome: l.nome, data: l.data });
+        return;
+      }
+      prepararItem(ctx, l);
+      ctx.linhas.push(l);
+      if (l.recorrencia) adicionar(ctx.porRecValidas, l.recorrencia, l);
+      adicionar(ctx.porConta, l.conta, l);
+      if (l.destino && l.destino !== l.conta) adicionar(ctx.porConta, l.destino, l);
+      if (l._ehCartao && (l.tipo === 'despesa' || l.tipo === 'ajuste') && !(ctx.config.ponto && l.data < ctx.config.ponto)) {
+        ctx.porCartaoFatura[l.conta] = ctx.porCartaoFatura[l.conta] || {};
+        adicionar(ctx.porCartaoFatura[l.conta], l.fatura, l);
+      }
+      if (l.tipo === 'pagamento de fatura' && !(ctx.config.ponto && l.data < ctx.config.ponto)) {
+        ctx.pagamentos[l.destino] = ctx.pagamentos[l.destino] || {};
+        adicionar(ctx.pagamentos[l.destino], l.fatura, l);
+      }
+    });
+    return ctx;
+  }
+
+  function prepararItem(ctx, l) {
+    l._conta = buscarContaOuCartao(ctx, l.conta);
+    l._destino = buscarContaOuCartao(ctx, l.destino);
+    l._dono = l._conta ? l._conta.dono : '';
+    l._destDono = l._destino ? l._destino.dono : '';
+    l._ehCartao = !!(l._conta && l._conta.ehCartao);
+    l._ehVR = !!(l._conta && l._conta.ehVR);
+    l._c = cent(l.valor);
+    var dm = l.tipo === 'despesa' || l.tipo === 'receita';
+    l._e = dm ? cent(l.parteE) : 0;
+    l._g = dm ? cent(l.parteG) : 0;
+    return l;
+  }
+
+  /* --------------------------------------------- ocorrências calculadas */
+
+  function linhaEfetivada(l) { return l.situacao === 'efetivado'; }
+
+  // Média simples dos valores confirmados nos últimos 12 meses, contando os da
+  // regra anterior. Antes da primeira confirmação vale o valor digitado.
+  function valorEstimado(ctx, rec) {
+    if (ctx._estimado[rec.codigo] !== undefined) return ctx._estimado[rec.codigo];
+    var v = cent(rec.valor);
+    if (rec.valorE === 'estimado') {
+      var desde = somaMeses(ctx.hoje, -12), soma = 0, n = 0;
+      cadeia(rec, ctx.recsPorCodigo).forEach(function (cod) {
+        (ctx.porRecValidas[cod] || []).forEach(function (l) {
+          if (l.data > desde && l.data <= ctx.hoje && (l._ehCartao || linhaEfetivada(l))) { soma += l._c; n++; }
+        });
+      });
+      if (n) v = Math.round(soma / n);
+    }
+    ctx._estimado[rec.codigo] = v;
+    return v;
+  }
+
+  function temLinhaNoPeriodo(ctx, rec, per) {
+    var ls = ctx.porRecTodas[rec.codigo] || [];
+    for (var i = 0; i < ls.length; i++) if (periodo(rec, ls[i].data) === per) return true;
+    return false;
+  }
+
+  // Ocorrências das recorrências que ainda não viraram linha, entre "de" e "ate".
+  // Antes do ponto de partida nada é calculado: já está nos números de partida.
+  function ocorrenciasVirtuais(ctx, de, ate, filtro) {
+    var res = [];
+    ctx.recs.forEach(function (rec) {
+      if (filtro && !filtro(rec)) return;
+      var desde = de;
+      if (ctx.config.ponto) desde = maior(desde, ctx.config.ponto);
+      if (rec._ehCartao && ehData(rec.lancadaAte)) desde = maior(desde, somaDias(rec.lancadaAte, 1));
+      if (!rec._ehCartao && rec._conta.dataSaldo) desde = maior(desde, rec._conta.dataSaldo);
+      ocorrencias(rec, desde, ate).forEach(function (d) {
+        if (temLinhaNoPeriodo(ctx, rec, periodo(rec, d))) return;
+        var v = valorEstimado(ctx, rec);
+        var p = dividir(v, rec._fracE, rec._dono);
+        var item = {
+          virtual: true, codigo: '~' + rec.codigo + '~' + d, recorrencia: rec.codigo, data: d,
+          tipo: rec.tipo, nome: rec.nome, categoria: rec.categoria, valor: real(v), conta: rec.conta,
+          destino: '', deQuem: rec.deQuem, parteE: real(p.e), parteG: real(p.g),
+          situacao: rec._ehCartao ? 'efetivado' : 'previsto', parcela: '', compra: '', obs: rec.obs,
+          fatura: rec._ehCartao ? faturaDaData(rec._conta, d) : '', estimado: rec.valorE === 'estimado', _rec: rec
+        };
+        res.push(prepararItem(ctx, item));
+      });
+    });
+    return res;
+  }
+
+  // Efetivado: já aconteceu. Previsto: ainda vai acontecer ou espera confirmação.
+  function statusDoItem(item, hoje) {
+    if (item._ehCartao) return item.data <= hoje ? 'efetivado' : 'previsto';
+    if (item.situacao === 'previsto') return 'previsto';
+    return item.data <= hoje ? 'efetivado' : 'previsto';
+  }
+
+  function itensDoMes(ctx, mes) {
+    var ini = mes + '-01', fim = ultimoDiaDoMes(mes);
+    var res = ctx.linhas.filter(function (l) { return l.data >= ini && l.data <= fim; });
+    return res.concat(ocorrenciasVirtuais(ctx, ini, fim));
+  }
+
+  /* --------------------------------------------------------- visão do mês */
+
+  // Quanto do item conta para a visão: o valor inteiro no casal, a parte da pessoa no individual.
+  function quantoConta(item, visao) {
+    if (visao === 'Eduardo') return item._e;
+    if (visao === 'Geovana') return item._g;
+    return item._c;
+  }
+
+  function somador() { return { efetivado: 0, previsto: 0, total: 0 }; }
+  function somar(s, status, v) { s[status] += v; s.total += v; }
+
+  function resumoDoMes(ctx, mes, visao) {
+    var r = { mes: mes, receitas: somador(), gastos: somador(), gastosVR: somador(), creditosVR: somador(), sobra: somador(), categorias: [] };
+    var cats = {};
+    itensDoMes(ctx, mes).forEach(function (it) {
+      if (it.tipo !== 'despesa' && it.tipo !== 'receita') return;
+      var v = quantoConta(it, visao);
+      if (!v) return;
+      var st = statusDoItem(it, ctx.hoje);
+      if (it.tipo === 'despesa') {
+        somar(r.gastos, st, v);
+        if (it._ehVR) somar(r.gastosVR, st, v);
+        var c = cats[it.categoria] = cats[it.categoria] || { nome: it.categoria, efetivado: 0, previsto: 0, total: 0, nomes: {} };
+        somar(c, st, v);
+        var n = c.nomes[it.nome] = c.nomes[it.nome] || { nome: it.nome, efetivado: 0, previsto: 0, total: 0, itens: [] };
+        somar(n, st, v);
+        n.itens.push(it);
+      } else if (it._ehVR) {
+        somar(r.creditosVR, st, v);
+      } else {
+        somar(r.receitas, st, v);
+      }
+    });
+    ['efetivado', 'previsto', 'total'].forEach(function (k) {
+      r.sobra[k] = r.receitas[k] - (r.gastos[k] - r.gastosVR[k]);
+    });
+    r.categorias = Object.keys(cats).map(function (k) {
+      var c = cats[k];
+      c.nomes = Object.keys(c.nomes).map(function (n) { return c.nomes[n]; }).sort(function (a, b) { return b.total - a.total; });
+      return c;
+    }).sort(function (a, b) { return b.total - a.total; });
+    return r;
+  }
+
+  /* -------------------------------------------------------------- faturas */
+
+  function faturaDoCartao(ctx, nome, mes) {
+    var cartao = ctx.cartoes[nome];
+    var reais = ((ctx.porCartaoFatura[nome] || {})[mes] || []).slice();
+    var ini = fechamentoDaFatura(cartao, somaMesesAoMes(mes, -1));
+    var fimFech = fechamentoDaFatura(cartao, mes);
+    var virt = ocorrenciasVirtuais(ctx, ini, somaDias(fimFech, -1), function (rec) { return rec.conta === nome; })
+      .filter(function (v) { return v.fatura === mes; });
+    var pagamentos = ((ctx.pagamentos[nome] || {})[mes] || []).slice();
+    var totalReal = 0, total = 0, pago = 0;
+    reais.forEach(function (l) { totalReal += l._c; });
+    total = totalReal;
+    virt.forEach(function (v) { total += v._c; });
+    pagamentos.forEach(function (p) { pago += p._c; });
+    var venc = vencimentoDaFatura(cartao, mes);
+    var estado = ctx.hoje < fimFech ? 'aberta' : ((total <= 0 || pago >= total) ? 'paga' : 'fechada');
+    var itens = reais.concat(virt).sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+    return {
+      cartao: cartao, mes: mes, itens: itens, pagamentos: pagamentos, total: total, totalReal: totalReal,
+      pago: pago, restante: Math.max(0, total - pago), fechamento: fimFech, vencimento: venc,
+      estado: estado, vencida: estado === 'fechada' && ctx.hoje > venc
+    };
+  }
+
+  // Fatura aberta hoje e, se houver, a anterior ainda não paga.
+  function faturaEmDestaque(ctx, nome) {
+    var cartao = ctx.cartoes[nome];
+    var aberta = faturaDaData(cartao, ctx.hoje);
+    for (var k = 3; k >= 1; k--) {
+      var mes = somaMesesAoMes(aberta, -k);
+      if (faturaDoCartao(ctx, nome, mes).estado === 'fechada') return mes;
+    }
+    return aberta;
+  }
+
+  // Limite menos tudo o que está lançado e ainda não foi pago, parcelas futuras
+  // incluídas. Recorrências futuras não descontam, como no banco.
+  function limiteDisponivel(ctx, nome) {
+    var cartao = ctx.cartoes[nome];
+    var porFatura = ctx.porCartaoFatura[nome] || {}, pags = ctx.pagamentos[nome] || {};
+    var meses = {}, usado = 0;
+    Object.keys(porFatura).forEach(function (m) { meses[m] = true; });
+    Object.keys(pags).forEach(function (m) { meses[m] = true; });
+    Object.keys(meses).forEach(function (m) {
+      var t = 0, p = 0;
+      (porFatura[m] || []).forEach(function (l) { t += l._c; });
+      (pags[m] || []).forEach(function (l) { p += l._c; });
+      if (t - p > 0) usado += t - p;
+    });
+    return { limite: cartao.limite, usado: usado, disponivel: cartao.limite - usado };
+  }
+
+  /* --------------------------------------------------------------- saldos */
+
+  // Quanto um lançamento muda o saldo da conta.
+  function efeito(l, nome) {
+    var v = l._c;
+    switch (l.tipo) {
+      case 'despesa': return l.conta === nome ? -v : 0;
+      case 'receita': return l.conta === nome ? v : 0;
+      case 'transferência':
+      case 'acerto': return (l.conta === nome ? -v : 0) + (l.destino === nome ? v : 0);
+      case 'pagamento de fatura': return l.conta === nome ? -v : 0;
+      case 'ajuste': return l.conta === nome ? v : 0;
+    }
+    return 0;
+  }
+
+  // Saldo inicial mais tudo o que foi efetivado na conta desde a data desse saldo.
+  function saldoDaConta(ctx, nome, ate) {
+    var conta = ctx.contas[nome];
+    if (!conta) return 0;
+    if (conta.ehVR) return saldoVR(ctx, nome, ate).saldo;
+    var s = conta.saldoInicial;
+    (ctx.porConta[nome] || []).forEach(function (l) {
+      if (l.data < conta.dataSaldo || l.data > ate || !linhaEfetivada(l)) return;
+      s += efeito(l, nome);
+    });
+    return s;
+  }
+
+  // VR: o último crédito confirmado menos o que foi gasto com ele desde então.
+  // Na data do crédito a sobra zera, e a sobra que some não conta como gasto.
+  function saldoVR(ctx, nome, ate) {
+    ate = ate || ctx.hoje;
+    var conta = ctx.contas[nome], ls = ctx.porConta[nome] || [], credito = null;
+    ls.forEach(function (l) {
+      if (l.tipo === 'receita' && l.conta === nome && linhaEfetivada(l) && l.data <= ate && l.data >= conta.dataSaldo) {
+        if (!credito || l.data > credito.data) credito = l;
+      }
+    });
+    var base = credito ? credito._c : conta.saldoInicial;
+    var desde = credito ? credito.data : conta.dataSaldo;
+    var s = base;
+    ls.forEach(function (l) {
+      if (l === credito || l.data < desde || l.data > ate || !linhaEfetivada(l)) return;
+      s += efeito(l, nome);
+    });
+    return { saldo: s, credito: base, dataCredito: desde };
+  }
+
+  // Próximo crédito do VR, que é quando a sobra zera.
+  function proximoCreditoVR(ctx, nome) {
+    var ate = somaDias(ctx.hoje, 400), melhor = null;
+    ocorrenciasVirtuais(ctx, somaDias(ctx.hoje, 1), ate, function (rec) { return rec.conta === nome && rec.tipo === 'receita'; })
+      .forEach(function (v) { if (!melhor || v.data < melhor.data) melhor = v; });
+    (ctx.porConta[nome] || []).forEach(function (l) {
+      if (l.tipo === 'receita' && l.conta === nome && l.data > ctx.hoje && (!melhor || l.data < melhor.data)) melhor = l;
+    });
+    return melhor ? { data: melhor.data, valor: melhor._c } : null;
+  }
+
+  // Lançamentos na conta esperando confirmação: linhas previstas e ocorrências
+  // calculadas das recorrências da conta.
+  function pendentes(ctx, de, ate, filtroConta) {
+    var desde = ctx.config.ponto ? maior(de, ctx.config.ponto) : de;
+    var res = ctx.linhas.filter(function (l) {
+      return !l._ehCartao && l.situacao === 'previsto' && l.data >= desde && l.data <= ate &&
+        (!filtroConta || filtroConta(l.conta) || filtroConta(l.destino));
+    });
+    var virt = ocorrenciasVirtuais(ctx, desde, ate, function (rec) {
+      return !rec._ehCartao && (!filtroConta || filtroConta(rec.conta));
+    });
+    return res.concat(virt).sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+  }
+
+  // Previsto para o fim do mês: o saldo de hoje mais os previstos do mês e
+  // menos as faturas que vencem no mês, tiradas da conta que costuma pagar.
+  function saldoFimDoMes(ctx, nome) {
+    var conta = ctx.contas[nome], hoje = ctx.hoje, mes = mesDe(hoje), fim = ultimoDiaDoMes(mes);
+    if (conta.ehVR) {
+      var prox = proximoCreditoVR(ctx, nome);
+      if (prox && prox.data <= fim) return prox.valor;
+      return saldoVR(ctx, nome, hoje).saldo;
+    }
+    var s = saldoDaConta(ctx, nome, hoje);
+    (ctx.porConta[nome] || []).forEach(function (l) {
+      if (l.data < conta.dataSaldo || l.data > fim) return;
+      if (l.situacao === 'efetivado' && l.data > hoje) s += efeito(l, nome);
+    });
+    pendentes(ctx, conta.dataSaldo, fim, function (n) { return n === nome; }).forEach(function (it) { s += efeito(it, nome); });
+    ctx.listaCartoes.forEach(function (c) {
+      if (c.contaPaga !== nome) return;
+      var meses = {};
+      Object.keys(ctx.porCartaoFatura[c.nome] || {}).forEach(function (m) { meses[m] = true; });
+      meses[mes] = true;
+      Object.keys(meses).forEach(function (m) {
+        if (m > mes) return;
+        var f = faturaDoCartao(ctx, c.nome, m);
+        s -= f.restante;
+      });
+    });
+    return s;
+  }
+
+  /* ------------------------------------------------------ quem deve a quem */
+
+  // Positivo: a Geovana passa a dever mais ao Eduardo.
+  function deltaDivida(item) {
+    if (item.tipo === 'despesa') {
+      if (item._dono === 'Eduardo') return item._g;
+      if (item._dono === 'Geovana') return -item._e;
+    }
+    if (item.tipo === 'receita') {
+      if (item._dono === 'Eduardo') return -item._g;
+      if (item._dono === 'Geovana') return item._e;
+    }
+    if (item.tipo === 'acerto') {
+      if (item._dono === 'Geovana' && item._destDono === 'Eduardo') return -item._c;
+      if (item._dono === 'Eduardo' && item._destDono === 'Geovana') return item._c;
+    }
+    return 0;
+  }
+
+  function divida(ctx) {
+    var hoje = ctx.hoje, ponto = ctx.config.ponto, inicial = cent(ctx.config.dividaInicial);
+    var total = inicial, itens = [];
+    function considerar(it) {
+      var d = deltaDivida(it);
+      if (d) { total += d; itens.push({ item: it, delta: d }); }
+    }
+    ctx.linhas.forEach(function (l) {
+      if ((ponto && l.data < ponto) || l.data > hoje) return;
+      if (!l._ehCartao && !linhaEfetivada(l)) return;
+      considerar(l);
+    });
+    ocorrenciasVirtuais(ctx, ponto || '0000-01-01', hoje, function (rec) { return rec._ehCartao; }).forEach(considerar);
+    itens.sort(function (a, b) {
+      if (a.item.data !== b.item.data) return a.item.data < b.item.data ? 1 : -1;
+      return String(a.item.criadoEm || '') < String(b.item.criadoEm || '') ? 1 : -1;
+    });
+    return { total: total, inicial: inicial, ponto: ponto, itens: itens };
+  }
+
+  /* --------------------------------------------------------------- avisos */
+
+  function quando(hoje, data) {
+    var d = difDias(hoje, data);
+    if (d === 0) return 'hoje';
+    if (d === 1) return 'amanhã';
+    return 'em ' + d + ' dias';
+  }
+
+  function dataCurta(data) { return data.slice(8, 10) + '/' + data.slice(5, 7); }
+
+  // pessoa vazia: avisos do casal. Com pessoa: só o que é das contas e cartões dela.
+  function avisos(ctx, pessoa) {
+    var hoje = ctx.hoje, lim = somaDias(hoje, 3), res = [];
+    function minha(dono) { return !pessoa || dono === pessoa; }
+    pendentes(ctx, '0000-01-01', lim).forEach(function (it) {
+      if (!minha(it._dono)) return;
+      if (it.data < hoje) {
+        res.push({ tipo: 'atrasado', destaque: it.nome, texto: 'passou da data sem confirmação', valor: it._c, item: it, ordem: 0 });
+      } else if (it.tipo === 'despesa') {
+        res.push({ tipo: 'vence', destaque: it.nome, texto: 'vence ' + quando(hoje, it.data), valor: it._c, item: it, ordem: 2 });
+      }
+    });
+    ctx.listaCartoes.forEach(function (c) {
+      if (!c.ativo || !minha(c.dono)) return;
+      var aberta = faturaDaData(c, hoje);
+      var fa = faturaDoCartao(ctx, c.nome, aberta);
+      if (fa.fechamento <= lim && fa.total > 0) {
+        res.push({ tipo: 'fecha', destaque: 'Fatura ' + c.nome, texto: 'fecha ' + quando(hoje, fa.fechamento), valor: fa.total, cartao: c.nome, mes: aberta, ordem: 3 });
+      }
+      for (var k = 3; k >= 1; k--) {
+        var f = faturaDoCartao(ctx, c.nome, somaMesesAoMes(aberta, -k));
+        if (f.estado !== 'fechada') continue;
+        if (f.vencimento < hoje) {
+          res.push({ tipo: 'fatura-vencida', destaque: 'Fatura ' + c.nome, texto: 'venceu em ' + dataCurta(f.vencimento) + ' e não foi paga', valor: f.restante, cartao: c.nome, mes: f.mes, ordem: 0 });
+        } else if (f.vencimento <= lim) {
+          res.push({ tipo: 'fatura-vence', destaque: 'Fatura ' + c.nome, texto: 'vence ' + quando(hoje, f.vencimento), valor: f.restante, cartao: c.nome, mes: f.mes, ordem: 1 });
+        }
+      }
+    });
+    return res.sort(function (a, b) { return a.ordem - b.ordem; });
+  }
+
+  // O que falta pagar e receber no mês. No mês atual entram também os atrasados.
+  function faltaPagarReceber(ctx, mes) {
+    var de = mes === mesDe(ctx.hoje) ? '0000-01-01' : mes + '-01';
+    return pendentes(ctx, de, ultimoDiaDoMes(mes));
+  }
+
+  /* ---------------------------------------------------------- lançamentos */
+
+  function lancamentosDoMes(ctx, mes, filtros, pessoa) {
+    filtros = filtros || {};
+    var ini = mes + '-01', fim = ultimoDiaDoMes(mes);
+    var itens = itensDoMes(ctx, mes).concat(ctx.comProblema.filter(function (l) {
+      return ehData(l.data) ? (l.data >= ini && l.data <= fim) : false;
+    }));
+    return itens.filter(function (it) {
+      if (filtros.categoria && it.categoria !== filtros.categoria) return false;
+      if (filtros.nome && it.nome !== filtros.nome) return false;
+      if (filtros.pessoa && it.deQuem !== filtros.pessoa) return false;
+      if (filtros.conta && it.conta !== filtros.conta && it.destino !== filtros.conta) return false;
+      if (pessoa && !it.motivos) {
+        var dm = it.tipo === 'despesa' || it.tipo === 'receita';
+        var parte = pessoa === 'Eduardo' ? it._e : it._g;
+        if (!(dm && parte) && it._dono !== pessoa && it._destDono !== pessoa) return false;
+      }
+      return true;
+    });
+  }
+
+  /* --------------------------------------------------------------- nomes */
+
+  function nomesSugeridos(ctx) {
+    var cont = {};
+    ctx.todas.forEach(function (l) {
+      if (!l.nome) return;
+      var k = l.nome;
+      cont[k] = (cont[k] || 0) + 1;
+    });
+    return Object.keys(cont).map(function (k) { return { nome: k, vezes: cont[k] }; })
+      .sort(function (a, b) { return b.vezes - a.vezes || a.nome.localeCompare(b.nome, 'pt-BR'); });
+  }
+
+  // Categoria, conta e "de quem" da última vez que essa pessoa usou o nome.
+  function ultimoUso(ctx, nome, pessoa) {
+    var alvo = String(nome || '').trim().toLowerCase(), melhor = null, melhorQualquer = null;
+    function chave(l) { return String(l.criadoEm || '') + '|' + String(l.data || ''); }
+    ctx.linhas.forEach(function (l) {
+      if (l.nome.toLowerCase() !== alvo || (l.tipo !== 'despesa' && l.tipo !== 'receita')) return;
+      if (!melhorQualquer || chave(l) > chave(melhorQualquer)) melhorQualquer = l;
+      if (l.criadoPor === pessoa && (!melhor || chave(l) > chave(melhor))) melhor = l;
+    });
+    var l = melhor || melhorQualquer;
+    if (!l) return null;
+    var frac = (l._e + l._g) !== 0 ? l._e / (l._e + l._g) : 0.5;
+    return { nome: l.nome, tipo: l.tipo, categoria: l.categoria, conta: l.conta, deQuem: l.deQuem, fracE: frac };
+  }
+
+  return {
+    PESSOAS: PESSOAS, CASAL: CASAL, TIPOS: TIPOS, SITUACOES: SITUACOES, ALFABETO: ALFABETO,
+    MESES: MESES, MESES_CURTOS: MESES_CURTOS, GRUPOS_LANCAMENTOS: GRUPOS_LANCAMENTOS,
+    CONFIGS: CONFIGS, configDasLinhas: configDasLinhas, temLinhaNoPeriodo: temLinhaNoPeriodo,
+    ehNumero: ehNumero, num: num, cent: cent, real: real,
+    pad: pad, ehData: ehData, ehMes: ehMes, diasNoMes: diasNoMes, mesDe: mesDe, somaMesesAoMes: somaMesesAoMes,
+    dataNoMes: dataNoMes, ultimoDiaDoMes: ultimoDiaDoMes, somaMeses: somaMeses, somaDias: somaDias,
+    difDias: difDias, maior: maior, menor: menor, nomeDoMes: nomeDoMes, mesCurto: mesCurto, dataCurta: dataCurta,
+    novoCodigo: novoCodigo, fnv1a: fnv1a, impressao: impressao, grupoDaChave: grupoDaChave, somaDoGrupo: somaDoGrupo,
+    fechamentoDaFatura: fechamentoDaFatura, vencimentoDaFatura: vencimentoDaFatura, faturaDaData: faturaDaData,
+    fracaoPadrao: fracaoPadrao, dividir: dividir, partesPadrao: partesPadrao, partesProporcionais: partesProporcionais,
+    gerarParcelas: gerarParcelas, ocorrencias: ocorrencias, periodo: periodo, cadeia: cadeia,
+    problemasDoLancamento: problemasDoLancamento, problemasDaRecorrencia: problemasDaRecorrencia,
+    problemasDaConta: problemasDaConta, problemasDoCartao: problemasDoCartao, problemasDaCategoria: problemasDaCategoria,
+    buscarContaOuCartao: buscarContaOuCartao, criarContexto: criarContexto, valorEstimado: valorEstimado,
+    ocorrenciasVirtuais: ocorrenciasVirtuais, statusDoItem: statusDoItem, itensDoMes: itensDoMes,
+    quantoConta: quantoConta, resumoDoMes: resumoDoMes, faturaDoCartao: faturaDoCartao, faturaEmDestaque: faturaEmDestaque,
+    limiteDisponivel: limiteDisponivel, efeito: efeito, saldoDaConta: saldoDaConta, saldoVR: saldoVR,
+    proximoCreditoVR: proximoCreditoVR, pendentes: pendentes, saldoFimDoMes: saldoFimDoMes,
+    deltaDivida: deltaDivida, divida: divida, avisos: avisos, quando: quando, faltaPagarReceber: faltaPagarReceber,
+    lancamentosDoMes: lancamentosDoMes, nomesSugeridos: nomesSugeridos, ultimoUso: ultimoUso
+  };
+})();
+
+if (typeof module !== 'undefined' && module.exports) { module.exports = Regras; }
