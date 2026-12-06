@@ -1,9 +1,10 @@
 // Lançamentos do mês, por dia, com filtros. Os previstos ficam num grupo próprio.
 
 import { R, esc, moeda, ICONE, rotuloDoDia } from '../formato.js';
-import { linhaMesVisao, itemLista, listaDeContas } from './comum.js';
+import { linhaMesVisao, itemLista, listaDeContas, notaAntesDoPonto } from './comum.js';
 
-const FILTROS = [['categoria', 'Categoria'], ['nome', 'Nome'], ['pessoa', 'Pessoa'], ['conta', 'Conta ou cartão']];
+// Chave, nome no botão (curto, para os quatro caberem a partir de 360) e nome na folha.
+const FILTROS = [['categoria', 'Categoria', 'categoria'], ['nome', 'Nome', 'nome'], ['pessoa', 'Pessoa', 'pessoa'], ['conta', 'Conta', 'conta ou cartão']];
 
 function chips(app) {
   return `<div class="chips" role="group" aria-label="Filtros">${FILTROS.map(([k, t]) => {
@@ -43,6 +44,7 @@ export function render(app) {
   return `<div class="tela">
     <header class="cabeca"><h1>Lançamentos</h1>${linhaMesVisao(app)}${chips(app)}</header>
     ${app.linhaSituacao()}
+    ${notaAntesDoPonto(app)}
     <p class="lbl" style="padding-left:4px">${n === 1 ? '1 lançamento' : n + ' lançamentos'} no mês, ${moeda(gastos)} em gastos</p>
     ${corpo}
   </div>`;
@@ -58,9 +60,9 @@ export const acoes = {
     if (chave === 'nome') opcoes = R.nomesSugeridos(ctx).map(n => n.nome);
     if (chave === 'pessoa') opcoes = ['Casal', 'Eduardo', 'Geovana'];
     if (chave === 'conta') opcoes = listaDeContas(app).map(c => c.valor);
-    const titulo = FILTROS.find(f => f[0] === chave)[1];
+    const titulo = FILTROS.find(f => f[0] === chave)[2];
     app.abrirFolha({
-      html: `<h2>Filtrar por ${titulo.toLowerCase()}</h2>${chave === 'nome' ? '<input class="entrada" data-folha="busca" placeholder="Buscar nome" autocomplete="off">' : ''}
+      html: `<h2>Filtrar por ${titulo}</h2>${chave === 'nome' ? '<input class="entrada" data-folha="busca" placeholder="Buscar nome" autocomplete="off">' : ''}
         <div data-folha="lista">${opcoes.map(o => `<button class="opcao" data-acao="escolher" data-valor="${esc(o)}"><span>${esc(o)}</span></button>`).join('')}</div>`,
       aoMontar: el => {
         const b = el.querySelector('[data-folha="busca"]');

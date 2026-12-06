@@ -1,6 +1,6 @@
 // Pedaços de tela usados em mais de um lugar.
 
-import { R, esc, moeda, ICONE, nomeMes, mesCurto, rotuloDeQuem, dataCurta } from '../formato.js';
+import { R, esc, moeda, ICONE, nomeMes, mesCurto, rotuloDeQuem, dataCurta, dataBR } from '../formato.js';
 
 export function seletorVisao(app, mini = false) {
   return `<div class="seg${mini ? ' mini' : ''}" role="group" aria-label="Visão">
@@ -27,6 +27,14 @@ export function navegacaoMes(app, compacto = false) {
     <p>${esc(nome)}</p>
     <button class="icone-botao" data-acao="mes" data-delta="1" aria-label="Próximo mês">${ICONE.avancar}</button>
   </div>`;
+}
+
+// Mês inteiro antes do ponto de partida: os números ficaram no Balance, e o app
+// só tem as parcelas antigas lançadas no começo.
+export function notaAntesDoPonto(app) {
+  const ponto = app.ctx.config.ponto;
+  if (!ponto || app.mes >= ponto.slice(0, 7)) return '';
+  return `<p class="nota-ponto">O app começa em ${esc(dataBR(ponto))}, no ponto de partida. Antes disso, só aparecem as parcelas de compras antigas, e o resto ficou no Balance.</p>`;
 }
 
 export function topoVolta(titulo, padrao = 'inicio', direita = '') {

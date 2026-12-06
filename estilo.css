@@ -179,10 +179,13 @@ body.branco, body.branco #app { background: var(--cartao); }
 .ponto.livre { background: var(--cinza-2); }
 .ponto.passa { background: var(--erro-barra); }
 .num.negativo { color: var(--erro-texto); }
+.sem-quebra { white-space: nowrap; }
 
 /* Gastos por categoria */
 .cat { display: grid; grid-template-columns: 100px minmax(0, 1fr) 96px; gap: 10px; align-items: center; min-height: 40px; border: 0; background: transparent; padding: 0; text-align: left; font-size: 14px; width: 100%; }
 .cat .barra-dupla { height: 8px; }
+.legenda-cat { display: flex; gap: 14px; font-size: 13px; color: var(--texto-2); }
+.nota-ponto { font-size: 14px; color: var(--texto-2); background: var(--cartao); border-radius: 16px; padding: 12px 16px; }
 
 /* Listas e itens */
 .grupo { display: flex; flex-direction: column; gap: 6px; }
@@ -224,11 +227,11 @@ body.branco, body.branco #app { background: var(--cartao); }
 .rodape-fixo > div { max-width: 448px; margin: 0 auto; }
 
 /* Chips de filtro */
-.chips { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.chips { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; margin: 0 -16px; padding: 0 16px 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .chips::-webkit-scrollbar { display: none; }
-.chip { flex-shrink: 0; height: 40px; padding: 0 10px 0 14px; border-radius: 999px; border: 1.5px solid var(--linha); background: var(--cartao); font-size: 14px; font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
+.chip { flex-shrink: 0; height: 40px; padding: 0 7px 0 11px; border-radius: 999px; border: 1.5px solid var(--linha); background: var(--cartao); font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; gap: 2px; }
 .chip.ativo { border-color: var(--verde); background: var(--verde); color: var(--sobre-verde); }
-.chip svg { width: 16px; height: 16px; }
+.chip svg { width: 13px; height: 13px; }
 
 /* Formulário */
 .form { background: var(--fundo); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column; }
@@ -352,6 +355,8 @@ body.branco, body.branco #app { background: var(--cartao); }
 .titulo-visao { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .seg.mini { flex-shrink: 0; width: 124px; padding: 3px; border-radius: 10px; }
 .seg.mini button { height: 32px; font-size: 13px; border-radius: 8px; }
+/* Tela estreita: setas mais justas, para "Novembro 2026" caber inteiro. */
+@media (max-width: 374px) { .mes-visao .mes-nav .icone-botao { width: 36px; } }
 
 /* Atualizando: o círculo que acompanha o dedo e gira */
 @keyframes girar { to { transform: rotate(360deg); } }

@@ -1,7 +1,7 @@
 // Ações que aparecem em várias telas: abrir um lançamento, confirmar um
 // previsto, pagar e ajustar fatura, ajustar saldo.
 
-import { R, esc, moeda, dataBR, dataCurta, mesCurto, lerNumero } from './formato.js';
+import { R, esc, moeda, dataBR, dataCurta, mesCurto, nomeMes, lerNumero, rotuloData } from './formato.js';
 import * as Lancar from './telas/lancar.js';
 import { listaDeContas, opcoesSelect } from './telas/comum.js';
 
@@ -106,42 +106,81 @@ function encerrar(app, it) {
 
 /* ------------------------------------------------------- confirmar previsto */
 
+// A regra de onde o previsto veio, se ele veio de uma recorrência.
+function regraDoItem(app, it) {
+  return it._rec || (it.recorrencia ? app.ctx.recsPorCodigo[it.recorrencia] : null) || null;
+}
+
+// A data da confirmação diz quando o dinheiro saiu ou entrou. Confirmar antes do
+// vencimento quer dizer que já aconteceu: vale hoje. Numa recorrência, a data
+// fica no mês dela (no ano, na anual), senão aquele mês voltaria a ficar pendente.
+export function dataDaConfirmacao(app, it) {
+  if (it.data <= app.hoje) return it.data;
+  const rec = regraDoItem(app, it);
+  if (rec && R.periodo(rec, app.hoje) !== R.periodo(rec, it.data)) return it.data;
+  return app.hoje;
+}
+
 export function confirmar(app, it) {
   const valorInicial = (R.cent(it.valor) / 100).toFixed(2).replace('.', ',');
+  const rec = regraDoItem(app, it);
+  const recebe = it.tipo === 'receita';
+  let data = dataDaConfirmacao(app, it);
+  const quando = recebe ? (it.data < app.hoje ? 'era para ' : 'recebe ') : (it.data < app.hoje ? 'venceu ' : 'vence ');
+  const ajuda = () => quando + dataCurta(it.data);
   app.abrirFolha({
     manter: true,
-    html: `<div><h2>${it.tipo === 'receita' ? 'Confirmar que recebeu' : 'Confirmar que pagou'}</h2>
-      <p class="lbl">${esc(it.nome)} · ${esc(it.conta)} · ${dataBR(it.data)}${it.estimado ? ' · valor estimado pela média' : ''}</p></div>
+    html: `<div><h2>${recebe ? 'Confirmar que recebeu' : 'Confirmar que pagou'}</h2>
+      <p class="lbl">${esc(it.nome)} · ${esc(it.conta)}${it.estimado ? ' · valor estimado pela média' : ''}</p></div>
       <label class="campo-coluna" style="padding:0"><span class="lbl">Valor de verdade</span>
       <input class="entrada num" inputmode="decimal" data-folha="valor" value="${esc(valorInicial)}"></label>
+      <div class="form"><label class="campo"><span class="rot">${recebe ? 'Quando entrou' : 'Quando saiu'}</span>
+        <span class="val"><span data-folha="data-texto">${esc(rotuloData(data, app.hoje))}</span><span class="ajuda" data-folha="data-ajuda">${esc(ajuda())}</span></span>
+        <input class="sobre" type="date" data-folha="data" value="${esc(data)}" aria-label="${recebe ? 'Quando entrou' : 'Quando saiu'}"></label></div>
       <p class="erro-texto" data-folha="erro"></p>
       <button class="botao" data-acao="sim">Confirmar</button>`,
-    aoMontar: el => { const i = el.querySelector('[data-folha="valor"]'); i.focus(); i.select(); },
+    aoMontar: el => {
+      const i = el.querySelector('[data-folha="valor"]'); i.focus(); i.select();
+      el.querySelector('[data-folha="data"]').addEventListener('change', ev => {
+        if (!R.ehData(ev.target.value)) return;
+        data = ev.target.value;
+        el.querySelector('[data-folha="data-texto"]').textContent = rotuloData(data, app.hoje);
+        el.querySelector('[data-folha="data-ajuda"]').textContent = ajuda();
+        el.querySelector('[data-folha="erro"]').textContent = '';
+      });
+    },
     acoes: {
       sim: (alvo, ev, el) => {
         const n = lerNumero(el.querySelector('[data-folha="valor"]').value);
-        if (n === null || n < 0) { el.querySelector('[data-folha="erro"]').textContent = 'Digite o valor, por exemplo 120,50.'; return; }
+        const erro = el.querySelector('[data-folha="erro"]');
+        if (n === null || n < 0) { erro.textContent = 'Digite o valor, por exemplo 120,50.'; return; }
+        if (!R.ehData(data)) { erro.textContent = 'Escolha a data.'; return; }
+        if (rec && R.periodo(rec, data) !== R.periodo(rec, it.data)) {
+          erro.textContent = 'Escolha uma data em ' + (rec.frequencia === 'anual' ? it.data.slice(0, 4) : nomeMes(R.mesDe(it.data)).toLowerCase()) + ', que é quando esta recorrência cai.';
+          return;
+        }
         app.fecharFolha();
-        app.salvar(opsDeConfirmacao(app, it, R.cent(n)), 'Confirmado');
+        app.salvar(opsDeConfirmacao(app, it, R.cent(n), data), 'Confirmado');
       }
     }
   });
 }
 
-export function opsDeConfirmacao(app, it, valorCent) {
+export function opsDeConfirmacao(app, it, valorCent, data) {
   const g = app.grupo();
   const pagador = it._dono;
+  const quando = R.ehData(data) ? data : it.data;
   if (it.virtual) {
     const rec = it._rec;
     const p = R.dividir(valorCent, rec._fracE, pagador);
     return [{ aba: 'lancamentos', tipo: 'inserir', chave: '', grupo: g, dados: linha({
-      codigo: R.novoCodigo('L'), data: it.data, tipo: it.tipo, nome: it.nome, categoria: it.categoria, valor: R.real(valorCent),
+      codigo: R.novoCodigo('L'), data: quando, tipo: it.tipo, nome: it.nome, categoria: it.categoria, valor: R.real(valorCent),
       conta: it.conta, deQuem: it.deQuem, parteE: R.real(p.e), parteG: R.real(p.g), situacao: 'efetivado', recorrencia: rec.codigo,
       fatura: it._ehCartao ? it.fatura : ''
     }) }].map(o => Object.assign(o, { chave: o.dados.codigo }));
   }
   const p = R.partesProporcionais(R.real(valorCent), it.parteE, it.parteG, it.deQuem, app.ctx.config.divisaoPadrao, pagador);
-  const dados = Object.assign({}, it._bruta, { valor: R.real(valorCent), situacao: 'efetivado' });
+  const dados = Object.assign({}, it._bruta, { valor: R.real(valorCent), situacao: 'efetivado', data: quando });
   if (it.tipo === 'despesa' || it.tipo === 'receita') { dados.parteE = p.parteE; dados.parteG = p.parteG; }
   return [{ aba: 'lancamentos', tipo: 'alterar', chave: it.codigo, dados: linha(dados), fp: it._bruta._fp || '', grupo: g }];
 }
@@ -276,7 +315,7 @@ export function itensDaFatura(app, nome, mes) {
   const linhas = f.itens.map(it => `<button class="opcao" data-acao="abrir" data-codigo="${esc(it.codigo)}">
       <span><span class="forte">${esc(it.nome)}</span>${it.parcela ? ' <span class="tag">' + esc(it.parcela) + '</span>' : ''}${it.virtual ? ' <span class="tag">recorrência</span>' : ''}<br><span class="lbl">${dataCurta(it.data)} · ${esc(it.categoria || it.tipo)}</span></span>
       <span class="num">${moeda(it._c)}</span></button>`).join('');
-  const pags = f.pagamentos.map(p => `<div class="opcao"><span>Pagamento em ${dataCurta(p.data)}<br><span class="lbl">${esc(p.conta)}</span></span><span class="num">-${moeda(p._c)}</span></div>`).join('');
+  const pags = f.pagamentos.map(p => `<button class="opcao" data-acao="abrir" data-codigo="${esc(p.codigo)}"><span>Pagamento em ${dataCurta(p.data)}<br><span class="lbl">${esc(p.conta)}</span></span><span class="num">-${moeda(p._c)}</span></button>`).join('');
   app.abrirFolha({
     html: `<div><h2>Fatura de ${mesCurto(mes)}</h2><p class="lbl">${esc(nome)} · fecha ${dataBR(f.fechamento)} · vence ${dataBR(f.vencimento)}</p></div>
       <div>${linhas || '<p class="vazio">Nada nesta fatura.</p>'}${pags}</div>

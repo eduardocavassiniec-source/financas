@@ -99,6 +99,16 @@ export function render(app) {
   </div>`;
 }
 
+// Vindo de um aviso de fatura: a tela abre já no cartão do aviso.
+export function aoMontar(app, raiz) {
+  const nome = app.rolarAteCartao;
+  if (!nome) return;
+  app.rolarAteCartao = null;
+  const alvo = Array.from(raiz.querySelectorAll('section.cartao[aria-label]')).find(s => s.getAttribute('aria-label') === nome);
+  if (alvo) window.scrollTo(0, Math.max(0, alvo.getBoundingClientRect().top + window.scrollY - 12));
+  else window.scrollTo(0, 0);
+}
+
 export const acoes = {
   'ver-conta'(app, alvo) { app.filtros = { conta: alvo.dataset.nome }; app.ir('lancamentos'); },
   transferir(app) { Lancar.novo(app, { tipo: 'transferência' }); },

@@ -196,11 +196,21 @@ export const acoes = {
   dequem(app, alvo) { app.formRec.deQuem = alvo.dataset.valor; app.formRec.mexeuDeQuem = true; app.redesenhar(); },
   freq(app, alvo) { app.formRec.frequencia = alvo.dataset.valor; app.redesenhar(); },
   'sem-fim'(app) { app.formRec.fim = ''; app.redesenhar(); },
+  // Encerrar pede confirmação, como no lançamento previsto.
   encerrar(app) {
     const f = app.formRec, b = f.original._bruta || f.original;
-    app.salvar([{ aba: 'recorrencias', tipo: 'alterar', chave: f.codigo, dados: Object.assign({}, b, { fim: app.hoje }), fp: b._fp || '', grupo: app.grupo() }], 'Recorrência encerrada');
-    app.formRec = null;
-    app.voltar('recorrencias');
+    app.abrirFolha({
+      html: `<h2>Encerrar ${esc(b.nome || 'a recorrência')} hoje?</h2><p class="explica">Ela para de aparecer depois de hoje, ${dataBR(app.hoje)}. O que já foi lançado fica como está.</p>
+        <div class="botoes"><button class="botao-borda" data-acao="fechar-folha">Cancelar</button><button class="botao medio" data-acao="sim">Encerrar</button></div>`,
+      acoes: {
+        sim: () => {
+          app.fecharFolha();
+          app.salvar([{ aba: 'recorrencias', tipo: 'alterar', chave: f.codigo, dados: Object.assign({}, b, { fim: app.hoje }), fp: b._fp || '', grupo: app.grupo() }], 'Recorrência encerrada');
+          app.formRec = null;
+          app.voltar('recorrencias');
+        }
+      }
+    });
   },
   salvar(app) {
     const f = app.formRec;

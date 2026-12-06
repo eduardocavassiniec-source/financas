@@ -41,6 +41,9 @@ Coluna nova e gatilho novo não pedem nada no menu: na primeira conversa com o a
 
 - Segue o tema do celular: claro ou escuro, sem botão para trocar.
 - No Resumo do mês, a barra de Gastos é medida contra as receitas do mês: o verde cheio já saiu, o verde claro está previsto e o cinza é o que entrou sem gasto previsto ("livre"). O VR conta dos dois lados. Ao lado de Gastos aparece quanto das receitas já está ocupado (por exemplo "30% das receitas"). A partir de 90% fica amarelo e, no mês atual, entra um aviso no topo; acima de 100%, o pedaço que passa fica vermelho e o aviso diz quanto passou. Os avisos só aparecem no mês atual.
+- Em Gastos por categoria, a legenda embaixo do título mostra só o que aparece nas barras do mês: efetivado, previsto ou os dois.
+- Confirmar um previsto antes do vencimento grava a data de hoje, porque o dinheiro já saiu ou entrou; a folha de confirmar mostra a data e deixa mudar. Numa recorrência, a data fica no mês dela (no ano, na anual), senão aquele mês voltaria a ficar pendente.
+- Aviso de fatura no Início abre Contas já no cartão do aviso.
 - Com o app aberto na virada do mês, quem olhava o mês de hoje passa para o mês novo ao voltar ao app.
 - Puxar a tela para baixo atualiza: aparece um círculo no topo e o resto da tela fica apagado até a planilha responder. A atualização automática mostra só um círculo pequeno, e só se demorar.
 - No Android, segurar o ícone do app mostra o atalho Lançar, que abre direto no valor. O atalho pode levar até um dia para aparecer depois da instalação.
@@ -65,6 +68,7 @@ Coluna nova e gatilho novo não pedem nada no menu: na primeira conversa com o a
 - Conferência pelas telas com dois celulares: `python3 testes/conferencia.py`, com o servidor local rodando.
 - Segunda rodada (VR em barra, desfazer, entra sozinha, caminho rápido): `python3 testes/rodada2.py`, com o servidor local rodando.
 - Quarta rodada (barra contra as receitas, "entra sozinha" nas mudanças de recorrência, ajustes de fatura e de saldo, virada do mês, telas de 360 pontos): `python3 testes/rodada4.py`, com o servidor local rodando.
+- Quinta rodada (legenda das categorias, data na confirmação, sugestões de nome, perguntar antes de sair e de encerrar, conta em falta pagar, filtros e mês em 360, pagamento na folha da fatura, aviso que leva ao cartão, meses antes do ponto de partida): `python3 testes/rodada5.py`, com o servidor local rodando.
 - Terceira rodada (tela compacta, círculo de atualizar, tema escuro, folhas que fecham arrastando, erro no próprio campo, atalhos da divisão, boas-vindas, atalho do ícone): `python3 testes/rodada3.py`, com o servidor local rodando.
 - Ponto de partida numa planilha vazia: `VAZIO=1 PORTA=8788 node testes/servidor-local.js` e `python3 testes/ponto.py`.
 

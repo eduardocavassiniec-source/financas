@@ -2,7 +2,7 @@
 // categorias e o que falta pagar e receber.
 
 import { R, esc, moeda, ICONE, dataCurta, nomeMes, mesCurto } from '../formato.js';
-import { linhaMesVisao, barraVR, classeTabela } from './comum.js';
+import { linhaMesVisao, barraVR, classeTabela, notaAntesDoPonto } from './comum.js';
 import * as Acoes from '../acoes.js';
 
 export function textoDivida(app, total) {
@@ -103,7 +103,9 @@ function avisos(app, r) {
     : '';
   if (!lista.length && !doMes) return '';
   return `<section class="avisos" aria-label="Avisos">${doMes}${lista.map(a => {
-    const alvo = a.item ? `data-acao="abrir-item" data-codigo="${esc(a.item.codigo)}"` : `data-acao="ir" data-rota="contas"`;
+    // Aviso de fatura leva até o cartão dele, já na fatura do aviso.
+    const alvo = a.item ? `data-acao="abrir-item" data-codigo="${esc(a.item.codigo)}"`
+      : a.cartao ? `data-acao="ver-cartao" data-cartao="${esc(a.cartao)}" data-mes="${esc(a.mes)}"` : `data-acao="ir" data-rota="contas"`;
     return `<button class="aviso" ${alvo}>${ICONE.alerta}<span><strong>${esc(a.destaque)}</strong> ${esc(a.texto)}: <span class="num">${moeda(a.valor)}</span></span></button>`;
   }).join('')}</section>`;
 }
@@ -162,11 +164,23 @@ function resumo(app, r) {
   </section>`;
 }
 
+// Legenda das barras: só o que aparece nelas neste mês (num mês passado, sem
+// nada previsto, fica só o efetivado; num futuro, só o previsto).
+function legendaCategorias(r) {
+  const partes = [];
+  if (r.categorias.some(c => c.efetivado > 0)) partes.push('<span><span class="ponto ef"></span>efetivado</span>');
+  if (r.categorias.some(c => c.previsto > 0)) partes.push('<span><span class="ponto pr"></span>previsto</span>');
+  return partes.length ? `<p class="legenda-cat">${partes.join('')}</p>` : '';
+}
+
 function categorias(app, r) {
   if (!r.categorias.length) return `<section class="cartao"><h2>Gastos por categoria</h2><p class="vazio">Nenhum gasto neste mês ainda.</p></section>`;
   const maximo = r.categorias[0].total;
   return `<section class="cartao" aria-label="Gastos por categoria">
-    <div class="linha"><h2>Gastos por categoria</h2><p class="lbl dica-larga">toque para ver por nome</p></div>
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <div class="linha"><h2>Gastos por categoria</h2><p class="lbl dica-larga">toque para ver por nome</p></div>
+      ${legendaCategorias(r)}
+    </div>
     <div style="display:flex;flex-direction:column;gap:2px">${r.categorias.map(c => `
       <button class="cat" data-acao="categoria" data-nome="${esc(c.nome)}"><span>${esc(c.nome)}</span>${barra(c.efetivado, c.previsto, maximo)}<span class="num" style="text-align:right">${moeda(c.total)}</span></button>`).join('')}
     </div></section>`;
@@ -176,15 +190,18 @@ function falta(app) {
   const lista = R.faltaPagarReceber(app.ctx, app.mes).filter(it => !app.quemVe || it._dono === app.quemVe);
   const linhas = lista.map(it => {
     const atrasado = it.data < app.hoje;
-    const quando = (it.tipo === 'receita' ? (atrasado ? 'era para ' : 'recebe ') : (atrasado ? 'venceu ' : 'vence ')) + dataCurta(it.data) + (it.estimado ? ', estimado' : '');
+    const quando = (it.tipo === 'receita' ? (atrasado ? 'era para ' : 'recebe ') : (atrasado ? 'venceu ' : 'vence ')) + dataCurta(it.data);
     // O valor é o que sai ou entra na conta, igual ao aviso e à confirmação. Na
     // visão individual, a parte da pessoa vai embaixo quando é diferente.
     const parte = app.quemVe && (it.tipo === 'despesa' || it.tipo === 'receita') ? (app.quemVe === 'Eduardo' ? it._e : it._g) : null;
-    const suaParte = parte !== null && parte !== it._c ? ', sua parte ' + moeda(parte) : '';
+    // O valor da parte não se parte em duas linhas.
+    const suaParte = parte !== null && parte !== it._c ? `, sua parte <span class="sem-quebra">${moeda(parte)}</span>` : '';
     const tag = atrasado ? '<span class="tag alerta">atrasado</span>' : (it.tipo === 'receita' ? '<span class="tag verde">a receber</span>' : '');
+    // A conta vai numa linha própria: diz de quem é cada um quando o nome se repete (dois salários, dois VR).
     return `<div class="falta"><button class="meio" data-acao="abrir-item" data-codigo="${esc(it.codigo)}" style="border:0;background:transparent;text-align:left;padding:0">
         <p style="font-weight:500">${esc(it.nome)}</p>
-        <p class="lbl">${esc(quando + suaParte)}${tag}</p></button>
+        <p class="lbl">${esc(quando)}${tag}</p>
+        <p class="lbl">${esc(it.conta + (it.estimado ? ', estimado' : ''))}${suaParte}</p></button>
       <p class="num forte">${moeda(it._c)}</p>
       <button class="botao-borda pilula" data-acao="confirmar" data-codigo="${esc(it.codigo)}">Confirmar</button></div>`;
   }).join('');
@@ -200,6 +217,7 @@ export function render(app) {
     ${app.linhaSituacao()}
     ${semCadastro ? `<button class="faixa-erro" data-acao="ir" data-rota="ponto" style="background:var(--verde-claro);color:var(--verde-escuro)"><span><strong>Falta o ponto de partida.</strong> Cadastre contas, cartões e saldos para começar.</span><span>Abrir</span></button>` : ''}
     ${faixaProblemas(app)}
+    ${notaAntesDoPonto(app)}
     ${cartaoSaldo(app)}
     ${avisos(app, r)}
     ${resumo(app, r)}
@@ -231,5 +249,11 @@ export const acoes = {
   confirmar(app, alvo) {
     const it = Acoes.itemPorCodigo(app, alvo.dataset.codigo);
     if (it) Acoes.confirmar(app, it);
+  },
+  // Aviso de fatura: abre Contas no cartão do aviso, mostrando a fatura dele.
+  'ver-cartao'(app, alvo) {
+    app.faturaMes[alvo.dataset.cartao] = alvo.dataset.mes;
+    app.rolarAteCartao = alvo.dataset.cartao;
+    app.ir('contas', { manterRolagem: true });
   }
 };

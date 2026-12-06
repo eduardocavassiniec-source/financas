@@ -267,9 +267,23 @@ export const acoes = {
     app.recado('Agora este celular está como ' + app.pessoa + '.');
     app.redesenhar();
   },
-  async sair(app) {
-    await Dados.sair();
-    app.pessoa = null;
-    app.ir('inicio', { trocar: true });
+  // Sair apaga a cópia deste celular. O que ainda não chegou à planilha se perde,
+  // por isso pergunta antes e avisa quando há mudança esperando.
+  sair(app) {
+    const pend = Dados.quantasPendentes();
+    app.abrirFolha({
+      html: `<h2>Sair deste celular?</h2>
+        <p class="explica">Para entrar de novo, vai ser preciso escolher quem é e digitar a chave do casal.</p>
+        ${pend ? `<div class="faixa-erro"><span>${pend === 1 ? '1 mudança ainda não chegou' : pend + ' mudanças ainda não chegaram'} à planilha e se ${pend === 1 ? 'perde' : 'perdem'} se você sair agora. Conecte o celular à internet e espere salvar.</span></div>` : ''}
+        <div class="botoes"><button class="botao-borda" data-acao="fechar-folha">Cancelar</button><button class="botao medio perigo" data-acao="sim">Sair</button></div>`,
+      acoes: {
+        sim: async () => {
+          app.fecharFolha();
+          await Dados.sair();
+          app.pessoa = null;
+          app.ir('inicio', { trocar: true });
+        }
+      }
+    });
   }
 };

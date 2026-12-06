@@ -300,13 +300,20 @@ function limparErro(app, campo) {
 
 /* ----------------------------------------------------------- digitação */
 
+// Só nomes já usados em despesa ou receita: ajuste, acerto, transferência e
+// pagamento de fatura não servem de sugestão num lançamento novo.
+function nomesParaSugerir(ctx) {
+  const usados = new Set(ctx.todas.filter(l => l.tipo === 'despesa' || l.tipo === 'receita').map(l => l.nome));
+  return R.nomesSugeridos(ctx).filter(n => usados.has(n.nome));
+}
+
 function atualizarSugestoes(app, raiz) {
   const caixa = raiz.querySelector('[data-sugestoes]');
   const f = app.form;
   if (!caixa || !f) return;
   const termo = (f.nome || '').trim().toLowerCase();
   if (!termo || f._escolheuNome === f.nome) { caixa.innerHTML = ''; return; }
-  const todos = R.nomesSugeridos(app.ctx);
+  const todos = nomesParaSugerir(app.ctx);
   const comeca = todos.filter(n => n.nome.toLowerCase().startsWith(termo));
   const contem = todos.filter(n => !n.nome.toLowerCase().startsWith(termo) && n.nome.toLowerCase().includes(termo));
   const lista = comeca.concat(contem).filter(n => n.nome !== f.nome).slice(0, 5);
@@ -356,7 +363,7 @@ export function aoDigitar(app, alvo, ev) {
   if (campo === 'nome') {
     f.nome = alvo.value;
     if (ev.type === 'change') {
-      const existe = R.nomesSugeridos(app.ctx).find(n => n.nome.toLowerCase() === f.nome.trim().toLowerCase());
+      const existe = nomesParaSugerir(app.ctx).find(n => n.nome.toLowerCase() === f.nome.trim().toLowerCase());
       if (existe && f._escolheuNome !== existe.nome && !f.tocado.categoria && !f.tocado.conta) { preencherPeloNome(app, existe.nome); app.redesenhar(); }
       return;
     }
