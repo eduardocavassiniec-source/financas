@@ -29,6 +29,14 @@ Só é preciso quando mudar `js/regras.js` ou `script/servidor.js`.
 2. Na planilha, abra Extensões, Apps Script, troque todo o código pelo de `script/Codigo.gs` e salve.
 3. Em Implantar, Gerenciar implantações, edite a implantação, escolha Nova versão e implante. O endereço continua o mesmo. Sem esse passo, o app continua falando com a versão antiga do script.
 
+Coluna nova e gatilho novo não pedem nada no menu: na primeira conversa com o app depois da troca, o script cria o que faltar (coluna que veio marcada como opcional em `DEF`, gatilhos quando `GATILHOS_VERSAO` muda, e a aba registro).
+
+## Como o app fica rápido
+
+- O script guarda um valor que muda a cada mudança na planilha, venha ela do app, de uma edição à mão (gatilho de edição) ou de linha apagada ou inserida (gatilho de mudança). O celular manda o último valor que viu: se continua igual, o script responde "nada mudou" sem abrir a planilha.
+- Ao abrir o app, a primeira conversa sempre compara tudo, por segurança. Em Mais, "Trazer a planilha inteira de novo" também.
+- O vermelho das linhas com problema só faz o script olhar as cores quando há problema ou linha vermelha para limpar.
+
 ## Corrigir algo direto na planilha
 
 - Pode editar qualquer célula, ordenar, filtrar e apagar linhas. O app acha cada linha pelo código, nunca pela posição, e percebe a mudança comparando o conteúdo.
@@ -36,7 +44,9 @@ Só é preciso quando mudar `js/regras.js` ou `script/servidor.js`.
 - Linha colada sem código ganha um; sem as partes, ganha a divisão padrão.
 - Linha com problema (partes que não somam o valor, categoria ou conta vazia ou que não existe, valor que não é número, data inválida) fica fora das contas e aparece no app em Mais, Problemas da planilha. O script pinta a linha de vermelho claro uns segundos depois da edição, com as mesmas regras do app, e tira o vermelho quando ela é corrigida. Cor que você puser à mão numa célula fica.
 - Renomear uma conta, um cartão ou uma categoria numa célula troca o nome em todas as linhas.
-- Para voltar atrás, use o histórico de versões do Google Sheets.
+- Na aba recorrências, a coluna "entra sozinha" (sim ou não) faz uma recorrência da conta virar lançamento na data, sem confirmação, como no cartão. Só vale com valor fixo.
+- A aba registro guarda as últimas falhas do script e dos celulares, com hora e motivo. Pode ler e apagar à vontade: ela não entra nas contas.
+- Para voltar atrás, use o histórico de versões do Google Sheets. Lançamento apagado pelo app pode ser desfeito na hora, no botão Desfazer.
 
 ## Testes
 
@@ -44,6 +54,8 @@ Só é preciso quando mudar `js/regras.js` ou `script/servidor.js`.
 - Os testes pelo navegador prendem o relógio do celular em 04/12/2026, o mesmo dia do servidor local. Para outro dia, use a variável `HORA_FIXA`.
 - No navegador, com o script imitado: `node testes/servidor-local.js` e abra `http://localhost:8787/index.html?script=http://localhost:8787/exec` (chave de teste: `chave de teste local`).
 - Conferência pelas telas com dois celulares: `python3 testes/conferencia.py`, com o servidor local rodando.
+- Segunda rodada (VR em barra, desfazer, entra sozinha, caminho rápido): `python3 testes/rodada2.py`, com o servidor local rodando.
+- Ponto de partida numa planilha vazia: `VAZIO=1 PORTA=8788 node testes/servidor-local.js` e `python3 testes/ponto.py`.
 
 ## Pastas
 

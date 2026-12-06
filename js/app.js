@@ -118,12 +118,39 @@ export const app = {
   },
   grupo() { return R.novoCodigo('G'); },
 
-  recado(texto, ms = 2600) {
+  // Recado rápido embaixo da tela. Com "acao", ganha um botão (como Desfazer).
+  recado(texto, ms = 2600, acao = null) {
     let el = document.querySelector('.recado');
     if (!el) { el = document.createElement('div'); el.className = 'recado'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
-    el.textContent = texto;
+    el.textContent = '';
+    const span = document.createElement('span');
+    span.textContent = texto;
+    el.appendChild(span);
+    if (acao) {
+      const b = document.createElement('button');
+      b.className = 'recado-acao';
+      b.type = 'button';
+      b.textContent = acao.rotulo;
+      b.addEventListener('click', ev => { ev.stopPropagation(); clearTimeout(this._recado); el.remove(); acao.fazer(); });
+      el.appendChild(b);
+    }
     clearTimeout(this._recado);
     this._recado = setTimeout(() => el.remove(), ms);
+  },
+
+  // Apaga lançamentos com a chance de voltar atrás por alguns segundos.
+  apagarComDesfazer(linhas) {
+    const g = this.grupo();
+    const copias = linhas.map(l => Dados.linhaDoServidor('lancamentos', l.codigo) || l._bruta || l).map(b => Object.assign({}, b));
+    Dados.gravar(linhas.map(l => ({ aba: 'lancamentos', tipo: 'apagar', chave: l.codigo, fp: (l._bruta && l._bruta._fp) || '', grupo: g })));
+    this.recado(linhas.length === 1 ? 'Apagado' : linhas.length + ' lançamentos apagados', 6000, {
+      rotulo: 'Desfazer',
+      fazer: () => {
+        const gv = this.grupo();
+        Dados.gravar(copias.map(c => Dados.op.inserir('lancamentos', c, gv)));
+        this.recado(linhas.length === 1 ? 'Voltou' : 'Voltaram');
+      }
+    });
   },
 
   // Folha que sobe de baixo, com suas próprias ações.
@@ -260,6 +287,10 @@ async function comecar() {
   // Endereço de teste, só quando o app ainda não tem um definido no código.
   const params = new URLSearchParams(location.search);
   if (params.get('script') && (location.hostname === 'localhost' || !Dados.endereco())) Dados.guardarPreferencia('endereco', params.get('script'));
+
+  // Erro na tela vai para a aba "registro" da planilha, para descobrir depois.
+  window.addEventListener('error', ev => Dados.registrarErro('tela', ev.error || ev.message));
+  window.addEventListener('unhandledrejection', ev => Dados.registrarErro('tela', ev.reason));
 
   await Dados.carregar();
   Dados.ouvir(ev => {

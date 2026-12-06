@@ -74,18 +74,19 @@ const linhaDoCodigo = (amb, aba, codigo) => amb.aba(aba).dados.findIndex(r => r[
 test('preparar cria as abas, os cabeçalhos, as listas e os gatilhos', () => {
   const amb = criarAmbiente({ respostasUI: [CHAVE] });
   amb.contexto.preparar();
-  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'configurações']);
+  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'configurações', 'registro']);
   assert.equal(amb.aba('lançamentos').cabecalho().length, 21);
   assert.equal(amb.aba('recorrências').cabecalho()[13], 'lançada até');
+  assert.equal(amb.aba('recorrências').cabecalho()[14], 'entra sozinha');
   assert.equal(amb.aba('categorias').getLastRow(), 10);
   assert.equal(amb.aba('configurações').getLastRow(), 4);
-  assert.deepEqual(amb.gatilhos.map(g => g.getHandlerFunction()).sort(), ['aoEditar', 'rotinaDiaria']);
+  assert.deepEqual(amb.gatilhos.map(g => g.getHandlerFunction()).sort(), ['aoEditar', 'aoMudar', 'rotinaDiaria']);
   // O vermelho das linhas com problema é pintado pelo script, sem formatação condicional.
   assert.equal(amb.aba('lançamentos').regras.length, 0);
   // Rodar de novo não duplica nada.
   amb.contexto.preparar();
   assert.equal(amb.aba('categorias').getLastRow(), 10);
-  assert.equal(amb.gatilhos.length, 2);
+  assert.equal(amb.gatilhos.length, 3);
 });
 
 test('sem a chave do casal, o script recusa', () => {
@@ -357,7 +358,9 @@ test('linha com problema fica vermelha na planilha, e a cor sai quando corrigem'
     const r = linhaDoCodigo(amb, 'lançamentos', codigo);
     return aba.getRange(r, 1, 1, aba.getLastColumn()).getBackgrounds()[0];
   };
-  // Regra de cor da primeira versão, que a planilha em português não aceitou: sai sozinha.
+  // Planilha da versão anterior: regra de cor antiga e nenhuma marca de linhas vermelhas.
+  // A regra, que a planilha em português não aceitou, sai sozinha na primeira gravação.
+  delete amb.props.LINHAS_VERMELHAS;
   const antiga = amb.contexto.SpreadsheetApp.newConditionalFormatRule()
     .whenFormulaSatisfied('=AND(COUNTIF(INDIRECT("\'categorias\'!A:A"),$E2)=0)').setBackground('#FBE3E1').build();
   aba.setConditionalFormatRules([antiga]);
@@ -406,4 +409,122 @@ test('linha com problema fica vermelha na planilha, e a cor sai quando corrigem'
   amb.contexto.apagarDadosDeTeste();
   assert.ok(aba.getRange(2, 1, 5, 1).getBackgrounds().every(r => r[0] !== VERMELHO), 'nenhuma linha vazia fica vermelha');
   assert.ok(contas.getRange(2, 1, 3, 1).getBackgrounds().every(r => r[0] !== VERMELHO));
+});
+
+test('nada mudou: o script responde sem abrir a planilha, e qualquer mudança troca a versão', () => {
+  const { amb, edu, geo } = montar();
+  const Aba = amb.aba('lançamentos').constructor;
+  const ler = (cel, versaoDados) => amb.pedir({ chave: CHAVE, quem: cel.quem, acao: 'ler', grupos: S.somasConhecidas(cel.estado), versaoDados });
+  let r = ler(edu, '');
+  const v1 = r.versaoDados;
+  assert.ok(v1, 'a leitura completa devolve a versão');
+  Aba.leituras = 0;
+  r = ler(edu, v1);
+  assert.equal(r.semMudanca, true);
+  assert.equal(Aba.leituras, 0, 'o caminho rápido não lê aba nenhuma');
+
+  // A Geovana salva: a versão muda e o Eduardo recebe a linha nova.
+  const feira = despesa({ nome: 'Feira', conta: 'Nubank Geovana', valor: 80, parteE: 40, parteG: 40 });
+  geo.fazer([S.opInserir('lancamentos', feira, 'g1')]);
+  const rg = geo.enviar();
+  assert.ok(rg.versaoDados && rg.versaoDados !== v1);
+  r = ler(edu, v1);
+  assert.ok(!r.semMudanca);
+  S.aplicarDiferenca(edu.estado, r.abas);
+  assert.ok(edu.linha('lancamentos', feira.codigo), 'a linha da Geovana chegou');
+  const v2 = r.versaoDados;
+  assert.equal(ler(edu, v2).semMudanca, true);
+
+  // Edição à mão na planilha troca a versão.
+  amb.editar('lançamentos', linhaDoCodigo(amb, 'lançamentos', feira.codigo), col(amb, 'lançamentos', 'valor'), [[90]]);
+  r = ler(edu, v2);
+  assert.ok(!r.semMudanca, 'edição à mão aparece');
+  const v3 = r.versaoDados;
+  // Configuração mudada à mão também.
+  amb.editar('configurações', 2, 2, [[60]]);
+  r = ler(edu, v3);
+  assert.ok(!r.semMudanca, 'configuração mudada à mão aparece');
+  const v4 = r.versaoDados;
+  // Linha apagada à mão chega pelo gatilho de mudança; mudança só de cor, não.
+  amb.contexto.aoMudar({ changeType: 'FORMAT' });
+  assert.equal(ler(edu, v4).semMudanca, true);
+  amb.contexto.aoMudar({ changeType: 'REMOVE_ROW' });
+  r = ler(edu, v4);
+  assert.ok(!r.semMudanca, 'linha apagada à mão aparece');
+
+  // Dia novo: a rotina do dia precisa rodar, então não tem caminho rápido.
+  const v5 = r.versaoDados;
+  amb.definirAgora('2026-12-05T07:00:00');
+  r = ler(edu, v5);
+  assert.ok(!r.semMudanca, 'no dia seguinte, a primeira leitura é completa');
+  assert.equal(ler(edu, r.versaoDados).semMudanca, true);
+});
+
+test('recorrência na conta marcada "entra sozinha" vira linha na data, sem confirmação', () => {
+  const { amb, edu } = montar();
+  const vr = { nome: 'VR Eduardo', tipo: 'VR', dono: 'Eduardo', saldoInicial: 150, dataSaldo: '2026-12-01', ativa: 'sim' };
+  const base = { tipo: 'receita', categoria: 'VR', conta: 'VR Eduardo', deQuem: 'Eduardo', pctE: 100, frequencia: 'mensal', fim: '', anterior: '', lancadaAte: '', obs: '' };
+  const auto = Object.assign({ codigo: R.novoCodigo('R'), nome: 'Crédito VR', inicio: '2026-12-04', valor: 600, valorE: 'fixo', automatica: 'sim' }, base);
+  const estimada = Object.assign({ codigo: R.novoCodigo('R'), nome: 'Bônus', inicio: '2026-12-04', valor: 100, valorE: 'estimado', automatica: 'sim' }, base, { conta: 'Inter Eduardo', categoria: 'Salário' });
+  edu.fazer([S.opInserir('contas', vr, 'g1'), S.opInserir('recorrencias', auto, 'g1'), S.opInserir('recorrencias', estimada, 'g1')]);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  // A gravação de recorrência pede a rotina de novo; a próxima leitura cria a linha.
+  edu.ler();
+  const linhas = edu.vista().lancamentos.filter(l => l.recorrencia === auto.codigo);
+  assert.equal(linhas.length, 1);
+  assert.equal(linhas[0].situacao, 'efetivado');
+  assert.equal(linhas[0].criadoPor, 'automático');
+  assert.equal(linhas[0].fatura, '');
+  assert.equal(edu.linha('recorrencias', auto.codigo).lancadaAte, '2026-12-04');
+  // Valor estimado precisa de alguém conferir: não entra sozinho.
+  assert.equal(edu.vista().lancamentos.filter(l => l.recorrencia === estimada.codigo).length, 0);
+  // E não aparece em "falta pagar e receber".
+  const c = edu.ctx('2026-12-04');
+  assert.ok(!R.faltaPagarReceber(c, '2026-12').some(it => it.recorrencia === auto.codigo));
+  assert.ok(R.faltaPagarReceber(c, '2026-12').some(it => it.recorrencia === estimada.codigo));
+});
+
+test('coluna nova: planilha antiga funciona sem ela e ganha a coluna sozinha', () => {
+  const { amb, edu } = montar();
+  const rec = amb.aba('recorrências');
+  const colAuto = rec.cabecalho().indexOf('entra sozinha') + 1;
+  // Simula a planilha de antes desta versão: sem a coluna.
+  rec.definir(1, colAuto, '');
+  const r1 = { codigo: R.novoCodigo('R'), nome: 'Aluguel', tipo: 'despesa', categoria: 'Moradia', conta: 'Inter Eduardo', deQuem: 'Casal', pctE: 50, frequencia: 'mensal', inicio: '2026-12-10', fim: '', valor: 2500, valorE: 'fixo', anterior: '', lancadaAte: '', obs: '' };
+  edu.fazer([S.opInserir('recorrencias', r1, 'g1')]);
+  const r = edu.enviar();
+  assert.ok(r.ok, r.mensagem);
+  assert.ok(rec.cabecalho().includes('entra sozinha'), 'a coluna voltou, no fim');
+  // Celular de versão antiga, que não manda o campo, não apaga o "sim".
+  amb.editar('recorrências', 2, rec.cabecalho().indexOf('entra sozinha') + 1, [['sim']]);
+  edu.ler();
+  const antiga = Object.assign({}, edu.linha('recorrencias', r1.codigo), { valor: 2600 });
+  delete antiga.automatica;
+  const resp = amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'gravar', ops: [{ aba: 'recorrencias', tipo: 'alterar', chave: r1.codigo, dados: antiga, fp: antiga._fp, grupo: 'velho' }], grupos: {} });
+  assert.deepEqual(resp.conflitos, []);
+  edu.ler();
+  assert.equal(edu.linha('recorrencias', r1.codigo).automatica, 'sim');
+  assert.equal(edu.linha('recorrencias', r1.codigo).valor, 2600);
+});
+
+test('erros ficam anotados na aba registro', () => {
+  const { amb } = montar();
+  const reg = amb.aba('registro');
+  assert.deepEqual(reg.cabecalho(), ['quando', 'onde', 'quem', 'o que aconteceu', 'detalhe']);
+  // Erro do celular, mandado pelo app.
+  let r = amb.pedir({ chave: CHAVE, quem: 'Geovana', acao: 'registrar', onde: 'tela', mensagem: 'TypeError: x is undefined', detalhe: 'at render' });
+  assert.ok(r.ok);
+  assert.deepEqual(reg.linha(2).slice(1, 4), ['celular: tela', 'Geovana', 'TypeError: x is undefined']);
+  // Falha dentro do script: alguém renomeou o cabeçalho de uma coluna.
+  const lanc = amb.aba('lançamentos'), colValor = col(amb, 'lançamentos', 'valor');
+  lanc.definir(1, colValor, 'preço');
+  r = amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'ler', grupos: {} });
+  assert.equal(r.ok, false);
+  assert.match(r.mensagem, /sumiu a coluna: valor/);
+  assert.deepEqual(reg.linha(3).slice(1, 4), ['app: ler', 'Eduardo', 'Na aba "lançamentos" sumiu a coluna: valor.']);
+  lanc.definir(1, colValor, 'valor');
+  // Fica só com as mais recentes.
+  for (let i = 0; i < 420; i++) amb.contexto.registrar('teste', 'erro ' + i);
+  assert.ok(reg.getLastRow() <= 401);
+  assert.equal(reg.linha(reg.getLastRow())[3], 'erro 419');
 });

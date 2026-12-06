@@ -42,7 +42,7 @@ function lista(app) {
   const encerradas = ctx.recs.filter(r => r.fim && r.fim < app.hoje);
   const comProblema = ctx.todasRecs.filter(r => r.motivos);
   const item = (r, sub, valor) => `<button class="item" data-acao="abrir" data-codigo="${esc(r.codigo)}"><span class="meio">
-      <span class="nome">${esc(r.nome)}${r.valorE === 'estimado' ? '<span class="tag">estimado</span>' : ''}${r._ehCartao ? '<span class="tag">cartão</span>' : ''}${r.tipo === 'receita' ? '<span class="tag verde">receita</span>' : ''}</span>
+      <span class="nome">${esc(r.nome)}${r.valorE === 'estimado' ? '<span class="tag">estimado</span>' : ''}${r._ehCartao ? '<span class="tag">cartão</span>' : ''}${r._auto ? '<span class="tag">entra sozinha</span>' : ''}${r.tipo === 'receita' ? '<span class="tag verde">receita</span>' : ''}</span>
       <span class="lbl">${esc(sub)}</span></span><span class="fim"><span class="num forte">${valor}</span></span></button>`;
   let h = `<div class="grupo"><p class="lbl">Ativas</p><div class="lista">${ativas.map(({ r, p }) =>
     item(r, descricaoRegra(r) + (p ? ' · próxima ' + dataCurta(p) : ''), moeda(R.valorEstimado(ctx, r)))).join('') || '<p class="vazio" style="padding:12px 14px">Nenhuma recorrência ainda.</p>'}</div></div>`;
@@ -63,9 +63,20 @@ function abrirForm(app, codigo) {
     categoria: b.categoria || '', conta: b.conta || '', deQuem: b.deQuem || 'Casal',
     pct: b.deQuem === 'Casal' && R.ehNumero(b.pctE) ? String(b.pctE).replace('.', ',') : String(ctx.config.divisaoPadrao),
     frequencia: b.frequencia || 'mensal', inicio: R.ehData(b.inicio) ? b.inicio : app.hoje, fim: R.ehData(b.fim) ? b.fim : '',
-    obs: b.obs || '', apartir: rec && !rec.motivos ? (proxima(app, rec) || app.hoje) : app.hoje, erro: ''
+    obs: b.obs || '', apartir: rec && !rec.motivos ? (proxima(app, rec) || app.hoje) : app.hoje, erro: '',
+    automatica: b.automatica === 'sim', mexeuAuto: !!rec
   };
 }
+
+// Receita nova fica com o dono da conta, enquanto ninguém mexer no "de quem".
+function deQuemDaReceita(app, f) {
+  if (f.original || f.tipo !== 'receita' || f.mexeuDeQuem) return;
+  const c = app.ctx.contas[f.conta];
+  if (c) f.deQuem = c.dono;
+}
+
+// Na conta, com valor fixo, a recorrência pode entrar sozinha na data.
+function podeEntrarSozinha(app, f) { return !!f.conta && !app.ctx.cartoes[f.conta] && !f.estimado; }
 
 function formulario_(app) {
   const f = app.formRec, ctx = app.ctx;
@@ -82,7 +93,8 @@ function formulario_(app) {
       <div class="campo"><span class="rot">Valor</span><input class="texto num" inputmode="decimal" data-campo="valor" value="${esc(f.valor)}" placeholder="0,00"></div>
       <div class="campo"><span class="rot">O valor varia<br><span class="lbl">usa a média dos últimos 12 meses</span></span><button class="chave-liga" role="switch" data-acao="estimado" aria-checked="${f.estimado}" aria-label="O valor varia"><span></span></button></div>
       <label class="campo"><span class="rot">Categoria</span><span class="val"><span>${esc(f.categoria || 'Escolha')}</span></span><select class="sobre" data-campo="categoria">${opcoesSelect(cats, f.categoria, 'Escolha')}</select></label>
-      <label class="campo"><span class="rot">Conta ou cartão</span><span class="val"><span>${esc(f.conta || 'Escolha')}</span><span class="ajuda">${f.conta && ctx.cartoes[f.conta] ? 'no cartão entra sozinha na data' : 'na conta fica prevista até alguém confirmar'}</span></span><select class="sobre" data-campo="conta">${opcoesSelect(contas, f.conta, 'Escolha')}</select></label>
+      <label class="campo"><span class="rot">Conta ou cartão</span><span class="val"><span>${esc(f.conta || 'Escolha')}</span><span class="ajuda">${f.conta && ctx.cartoes[f.conta] ? 'no cartão entra sozinha na data' : (podeEntrarSozinha(app, f) && f.automatica ? 'entra sozinha na data' : 'na conta fica prevista até alguém confirmar')}</span></span><select class="sobre" data-campo="conta">${opcoesSelect(contas, f.conta, 'Escolha')}</select></label>
+      ${podeEntrarSozinha(app, f) ? `<div class="campo"><span class="rot">Entra sozinha na data<br><span class="lbl">sem pedir confirmação, como no cartão</span></span><button class="chave-liga" role="switch" data-acao="automatica" aria-checked="${f.automatica}" aria-label="Entra sozinha na data"><span></span></button></div>` : ''}
     </div>
     <div class="form branco">
       <div class="campo"><span class="rot">De quem</span><div class="pilulas">${['Eduardo', 'Casal', 'Geovana'].map(p => `<button class="pilula" data-acao="dequem" data-valor="${p}" aria-pressed="${f.deQuem === p}">${p}</button>`).join('')}</div></div>
@@ -107,7 +119,7 @@ export function render(app) {
     return formulario_(app);
   }
   return `<div class="tela sem-barra">${topoVolta('Recorrências', 'mais', '<button class="botao-texto" data-acao="nova">Nova</button>')}
-    <p class="explica">Na conta, cada mês aparece previsto até alguém confirmar. No cartão, entra sozinho na data. Para mudar só um mês, toque no lançamento previsto do mês.</p>
+    <p class="explica">Na conta, cada mês aparece previsto até alguém confirmar, a não ser que a recorrência esteja marcada para entrar sozinha. No cartão, entra sozinha na data. Para mudar só um mês, toque no lançamento previsto do mês.</p>
     ${lista(app)}</div>`;
 }
 
@@ -119,6 +131,9 @@ export function aoDigitar(app, alvo, ev) {
   if (ev.type !== 'change') return;
   if (campo === 'inicio' || campo === 'fim' || campo === 'apartir') { if (!alvo.value || R.ehData(alvo.value)) f[campo] = alvo.value; }
   else f[campo] = alvo.value;
+  // Crédito de VR é sempre igual e na mesma data: já vem marcado para entrar sozinho.
+  if (campo === 'conta' && !f.mexeuAuto) { const c = app.ctx.contas[f.conta]; f.automatica = !!(c && c.ehVR && f.tipo === 'receita'); }
+  if (campo === 'conta') deQuemDaReceita(app, f);
   app.redesenhar();
 }
 
@@ -129,7 +144,8 @@ function grupoOps(app, f) {
   const dados = {
     nome: f.nome.trim(), tipo: f.tipo, categoria: f.categoria, conta: f.conta, deQuem: f.deQuem,
     pctE: f.deQuem === 'Casal' ? pct : '', frequencia: f.frequencia, inicio: f.inicio, fim: f.fim || '',
-    valor, valorE: f.estimado ? 'estimado' : 'fixo', obs: f.obs.trim()
+    valor, valorE: f.estimado ? 'estimado' : 'fixo', obs: f.obs.trim(),
+    automatica: podeEntrarSozinha(app, f) && f.automatica ? 'sim' : 'não'
   };
   const g = app.grupo();
   const rec = f.original;
@@ -174,9 +190,10 @@ function validar(app, f) {
 export const acoes = {
   nova(app) { app.formRec = null; app.ir('recorrencia/nova'); },
   abrir(app, alvo) { app.formRec = null; app.ir('recorrencia/' + alvo.dataset.codigo); },
-  tipo(app, alvo) { app.formRec.tipo = alvo.dataset.valor; app.formRec.categoria = ''; app.redesenhar(); },
+  tipo(app, alvo) { app.formRec.tipo = alvo.dataset.valor; app.formRec.categoria = ''; deQuemDaReceita(app, app.formRec); app.redesenhar(); },
   estimado(app) { app.formRec.estimado = !app.formRec.estimado; app.redesenhar(); },
-  dequem(app, alvo) { app.formRec.deQuem = alvo.dataset.valor; app.redesenhar(); },
+  automatica(app) { app.formRec.automatica = !app.formRec.automatica; app.formRec.mexeuAuto = true; app.redesenhar(); },
+  dequem(app, alvo) { app.formRec.deQuem = alvo.dataset.valor; app.formRec.mexeuDeQuem = true; app.redesenhar(); },
   freq(app, alvo) { app.formRec.frequencia = alvo.dataset.valor; app.redesenhar(); },
   'sem-fim'(app) { app.formRec.fim = ''; app.redesenhar(); },
   encerrar(app) {
@@ -187,6 +204,7 @@ export const acoes = {
   },
   salvar(app) {
     const f = app.formRec;
+    if (!f) return;
     f.erro = validar(app, f);
     if (f.erro) { app.redesenhar(); window.scrollTo(0, 0); return; }
     app.salvar(grupoOps(app, f), 'Recorrência salva');

@@ -128,7 +128,8 @@ test('caso 5: VR zera a sobra na data do crédito e a sobra que some não é gas
   const r = R.resumoDoMes(c, '2027-01', 'casal');
   assert.equal(reais(r.gastos.total), 46.9);
   assert.equal(reais(r.gastosVR.total), 46.9);
-  assert.equal(r.receitas.total, 0);
+  // Desde 06/12, o crédito do VR conta em Receitas (o gasto com VR já conta em Gastos).
+  assert.equal(reais(r.receitas.total), 900);
   assert.equal(reais(r.creditosVR.total), 900);
   // O resultado do mês deixa o VR de fora.
   assert.equal(r.sobra.total, 0);
@@ -382,4 +383,44 @@ test('saldo no fim de um mês qualquer: previsão nos futuros, o que havia nos p
   // Mês passado: o que a conta tinha de fato. Salário e aluguel não confirmados não entram.
   c = ctx(abas, '2027-01-10');
   assert.equal(reais(R.saldoNoFimDoMes(c, 'Inter Eduardo', '2026-12')), 5000);
+});
+
+test('VR em barra: o 100% é o último crédito, e o crédito conta em Receitas', () => {
+  const abas = abasBase('2026-12-01');
+  const credito = rec(abas, { nome: 'VR', tipo: 'receita', categoria: 'VR', conta: 'VR Eduardo', deQuem: 'Eduardo', pctE: 100, inicio: '2026-12-07', valor: 600 });
+  lanc(abas, { data: '2026-12-03', valor: 45, conta: 'VR Eduardo', nome: 'Restaurante', categoria: 'Alimentação', deQuem: 'Eduardo' });
+  let c = ctx(abas, '2026-12-05');
+  let u = R.usoVR(c, 'VR Eduardo');
+  // Antes do primeiro crédito, o 100% é o saldo do ponto de partida.
+  assert.deepEqual([reais(u.total), reais(u.usado), u.pct, reais(u.saldo)], [150, 45, 30, 105]);
+  assert.equal(u.proximo.data, '2026-12-07');
+  // Crédito confirmado em 07/12 e um gasto depois: o 100% passa a ser o crédito.
+  lanc(abas, { data: '2026-12-07', tipo: 'receita', valor: 600, conta: 'VR Eduardo', nome: 'VR', categoria: 'VR', deQuem: 'Eduardo', recorrencia: credito.codigo });
+  lanc(abas, { data: '2026-12-08', valor: 90, conta: 'VR Eduardo', nome: 'Mercado', categoria: 'Alimentação', deQuem: 'Eduardo' });
+  c = ctx(abas, '2026-12-09');
+  u = R.usoVR(c, 'VR Eduardo');
+  assert.deepEqual([reais(u.total), reais(u.usado), u.pct, reais(u.saldo)], [600, 90, 15, 510]);
+  const r = R.resumoDoMes(c, '2026-12', 'casal');
+  assert.equal(reais(r.receitas.total), 600);
+  assert.equal(reais(r.creditosVR.total), 600);
+  assert.equal(reais(r.gastos.total), 135);
+});
+
+test('recorrência que entra sozinha: sem confirmação, conta na dívida e na previsão', () => {
+  const abas = abasBase('2026-12-01');
+  const aluguel = rec(abas, { nome: 'Aluguel', categoria: 'Moradia', conta: 'Inter Eduardo', inicio: '2026-12-03', valor: 2000, automatica: 'sim' });
+  rec(abas, { nome: 'Luz', categoria: 'Moradia', conta: 'Inter Eduardo', inicio: '2026-12-03', valor: 200, valorE: 'estimado', automatica: 'sim' });
+  const c = ctx(abas, '2026-12-05');
+  // O aluguel de 03/12 ainda não virou linha (quem cria é a rotina), mas já conta como efetivado.
+  const alu = R.itensDoMes(c, '2026-12').find(i => i.recorrencia === aluguel.codigo);
+  assert.equal(alu.auto, true);
+  assert.equal(R.statusDoItem(alu, c.hoje), 'efetivado');
+  assert.equal(reais(R.divida(c).total), 1000);
+  // Valor estimado não entra sozinho: a luz continua esperando confirmação.
+  assert.deepEqual(R.faltaPagarReceber(c, '2026-12').map(i => i.nome), ['Luz']);
+  assert.ok(!R.avisos(c).some(a => a.destaque === 'Aluguel'));
+  assert.ok(R.avisos(c).some(a => a.destaque === 'Luz' && a.tipo === 'atrasado'));
+  // A previsão desconta o que vai entrar sozinho.
+  assert.equal(reais(R.saldoFimDoMes(c, 'Inter Eduardo')), 5000 - 2000 - 200);
+  assert.equal(reais(R.saldoNoFimDoMes(c, 'Inter Eduardo', '2027-01')), 5000 - 4000 - 400);
 });

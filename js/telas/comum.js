@@ -1,6 +1,6 @@
 // Pedaços de tela usados em mais de um lugar.
 
-import { R, esc, moeda, ICONE, nomeMes, mesCurto, rotuloDeQuem } from '../formato.js';
+import { R, esc, moeda, ICONE, nomeMes, mesCurto, rotuloDeQuem, dataCurta } from '../formato.js';
 
 export function seletorVisao(app) {
   return `<div class="seg" role="group" aria-label="Visão">
@@ -88,4 +88,17 @@ export function listaDeContas(app, filtro) {
 
 export function falhaSeVazio(lista, texto) {
   return lista.length ? lista : `<p class="vazio">${esc(texto)}</p>`;
+}
+
+// VR em barra: o 100% é o último crédito, a parte cheia é o que já foi usado.
+// "acao" diz o que o toque faz (abrir a conta ou ir para a tela Contas).
+export function barraVR(app, conta, acao) {
+  const u = R.usoVR(app.ctx, conta.nome);
+  const renova = u.proximo ? 'renova em ' + dataCurta(u.proximo.data) : 'VR';
+  return `<button class="vr-uso" ${acao}>
+    <div class="linha"><div><p style="font-weight:600">${esc(conta.nome)}</p><p class="lbl">${esc(renova)}</p></div>
+      <div style="text-align:right"><p class="num forte">${moeda(u.saldo)}</p><p class="lbl">disponível</p></div></div>
+    <span class="barra-vr" role="img" aria-label="${u.pct}% usado"><span style="width:${u.pct}%"></span></span>
+    <div class="linha"><p class="lbl">usado ${moeda(u.usado)} (${u.pct}%)</p><p class="lbl">total ${moeda(u.total)} (100%)</p></div>
+  </button>`;
 }

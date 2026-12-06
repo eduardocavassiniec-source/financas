@@ -21,7 +21,7 @@
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-06.1';
+var VERSAO_DO_SCRIPT = '2026-12-06.2';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -40,7 +40,8 @@ var DEF = {
     ['categoria', 'categoria', 'texto', 115], ['conta', 'conta ou cartão', 'texto', 145], ['deQuem', 'de quem', 'texto', 85],
     ['pctE', '% Eduardo', 'numero', 85], ['frequencia', 'frequência', 'texto', 90], ['inicio', 'início', 'data', 90],
     ['fim', 'fim', 'data', 90], ['valor', 'valor', 'numero', 95], ['valorE', 'valor é', 'texto', 85],
-    ['anterior', 'anterior', 'texto', 95], ['lancadaAte', 'lançada até', 'data', 95], ['obs', 'observação', 'texto', 180],
+    ['anterior', 'anterior', 'texto', 95], ['lancadaAte', 'lançada até', 'data', 95], ['automatica', 'entra sozinha', 'texto', 110, 'opcional'],
+    ['obs', 'observação', 'texto', 180],
     ['criadoPor', 'criado por', 'texto', 90], ['criadoEm', 'criado em', 'momento', 135],
     ['alteradoPor', 'alterado por', 'texto', 90], ['alteradoEm', 'alterado em', 'momento', 135]
   ] },
@@ -157,7 +158,8 @@ function mapearCabecalho(cab, def) {
   var mapa = {}, faltando = [];
   def.colunas.forEach(function (c) {
     var idx = porTexto[normalizarCabecalho(c[1])];
-    if (idx === undefined) faltando.push(c[1]); else mapa[c[0]] = idx;
+    // Coluna nova de uma versão mais recente: se ainda não existe, vale vazia.
+    if (idx === undefined) { if (c[4] !== 'opcional') faltando.push(c[1]); } else mapa[c[0]] = idx;
   });
   return { mapa: mapa, faltando: faltando };
 }
@@ -328,19 +330,21 @@ function preencherTudo(t, hoje, agora) {
   return a || b || c;
 }
 
-/* --------------------------------------- recorrências no cartão, por dia */
+/* ------------------------------- recorrências que entram sozinhas, por dia */
 
-// Cria as linhas das recorrências no cartão que chegaram na data e marca
-// "lançada até". Uma linha apagada de propósito não volta.
-function criarOcorrenciasDoCartao(t, hoje, agora) {
+// Cria as linhas das recorrências no cartão, e das marcadas "entra sozinha" na
+// conta, que chegaram na data, e marca "lançada até". Uma linha apagada de
+// propósito não volta.
+function criarOcorrenciasAutomaticas(t, hoje, agora) {
   var ctx = Regras.criarContexto(abasParaRegras(t), hoje);
   if (!ctx.config.ponto) return 0;
   var usados = {}, novas = [], marcas = [];
   t.lancamentos.linhas.forEach(function (l) { if (l.codigo) usados[l.codigo] = true; });
   ctx.recs.forEach(function (rec) {
-    if (!rec._ehCartao || !rec._conta.ativo) return;
+    if (rec._ehCartao ? !rec._conta.ativo : (!rec._auto || !rec._conta.ativa)) return;
     var desde = Regras.ehData(rec.lancadaAte) ? Regras.somaDias(rec.lancadaAte, 1) : rec.inicio;
     desde = Regras.maior(desde, ctx.config.ponto);
+    if (!rec._ehCartao && rec._conta.dataSaldo) desde = Regras.maior(desde, rec._conta.dataSaldo);
     var datas = Regras.ocorrencias(rec, desde, hoje);
     if (!datas.length) return;
     datas.forEach(function (d) {
@@ -349,7 +353,7 @@ function criarOcorrenciasDoCartao(t, hoje, agora) {
       var p = Regras.dividir(v, rec._fracE, rec._dono);
       novas.push({
         codigo: codigoNovo('L', usados), data: d, tipo: rec.tipo, nome: rec.nome, categoria: rec.categoria,
-        valor: Regras.real(v), conta: rec.conta, destino: '', fatura: Regras.faturaDaData(rec._conta, d),
+        valor: Regras.real(v), conta: rec.conta, destino: '', fatura: rec._ehCartao ? Regras.faturaDaData(rec._conta, d) : '',
         deQuem: rec.deQuem, parteE: Regras.real(p.e), parteG: Regras.real(p.g), situacao: 'efetivado',
         parcela: '', compra: '', recorrencia: rec.codigo, obs: '',
         criadoPor: 'automático', criadoEm: agora, alteradoPor: 'automático', alteradoEm: agora
@@ -431,6 +435,47 @@ function chaveConfere(chave) {
   return certa ? 'errada' : 'sem chave';
 }
 
+/* ------------------------------------------------- contador de mudanças */
+
+// Cada mudança na planilha troca este valor. O celular guarda o último que viu:
+// se continua igual, nada mudou, e o script responde sem abrir a planilha.
+function marcarMudanca() {
+  var v = String(new Date().getTime()) + '.' + Math.floor(Math.random() * 1000000);
+  PropertiesService.getScriptProperties().setProperty('VERSAO_DADOS', v);
+  return v;
+}
+
+function versaoDosDados() {
+  return PropertiesService.getScriptProperties().getProperty('VERSAO_DADOS') || marcarMudanca();
+}
+
+/* ---------------------------------------------------- registro de erros */
+
+var ABA_REGISTRO = 'registro';
+
+// Anota uma falha na aba "registro", para descobrir depois o que aconteceu.
+// Fica com as 300 mais recentes. Nunca deixa um erro daqui derrubar o resto.
+function registrar(onde, erro, quem) {
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sh = ss.getSheetByName(ABA_REGISTRO) || criarAbaRegistro(ss);
+    var msg = String((erro && erro.message) || erro || '').slice(0, 500);
+    var det = String((erro && erro.stack) || (erro && erro.detalhe) || '').slice(0, 1500);
+    sh.appendRow([Utilities.formatDate(agoraReal(), FUSO, 'dd/MM/yyyy HH:mm:ss'), String(onde || ''), String(quem || ''), msg, det]);
+    var n = sh.getLastRow();
+    if (n > 401) sh.deleteRows(2, n - 301);
+  } catch (e) { /* sem registro, segue */ }
+}
+
+function criarAbaRegistro(ss) {
+  var sh = ss.insertSheet(ABA_REGISTRO);
+  sh.getRange(1, 1, 1, 5).setValues([['quando', 'onde', 'quem', 'o que aconteceu', 'detalhe']]);
+  sh.getRange(1, 1, 1, 5).setFontWeight('bold').setBackground('#E3EFEC').setFontColor('#17191C');
+  sh.setFrozenRows(1);
+  [150, 160, 90, 360, 420].forEach(function (w, i) { sh.setColumnWidth(i + 1, w); });
+  return sh;
+}
+
 /* ------------------------------------------------------- app da web (API) */
 
 function doGet() {
@@ -438,12 +483,17 @@ function doGet() {
 }
 
 function doPost(e) {
-  var resp;
+  var resp, req;
   try {
-    var req = JSON.parse(e.postData.contents);
+    req = JSON.parse(e.postData.contents);
     var ok = chaveConfere(req.chave);
     if (ok !== 'ok') {
       resp = { ok: false, erro: ok === 'bloqueado' ? 'bloqueado' : 'chave', mensagem: ok === 'sem chave' ? 'A chave do casal ainda não foi definida na planilha.' : 'Chave do casal não confere.' };
+    } else if (req.acao === 'registrar') {
+      registrar('celular: ' + String(req.onde || '').slice(0, 60), { message: req.mensagem, detalhe: req.detalhe }, req.quem);
+      resp = { ok: true };
+    } else if (req.acao === 'ler' && req.versaoDados && semMudancaDesde(req.versaoDados)) {
+      resp = { ok: true, hoje: hojeSP(), agora: agoraSP(), versao: VERSAO_DO_SCRIPT, versaoDados: req.versaoDados, semMudanca: true };
     } else {
       var lock = LockService.getScriptLock();
       if (!lock.tryLock(28000)) {
@@ -460,22 +510,84 @@ function doPost(e) {
     }
   } catch (err) {
     resp = { ok: false, erro: 'falha', mensagem: String((err && err.message) || err) };
+    registrar('app: ' + ((req && req.acao) || '?'), err, req && req.quem);
   }
   return ContentService.createTextOutput(JSON.stringify(resp)).setMimeType(ContentService.MimeType.JSON);
 }
 
+// Caminho rápido: nada mudou desde a última vez que o celular olhou, e a rotina
+// do dia já rodou. Não abre a planilha nem espera a vez.
+function semMudancaDesde(versao) {
+  var props = PropertiesService.getScriptProperties().getProperties();
+  return !!props.VERSAO_DADOS && props.VERSAO_DADOS === String(versao) && props.ULTIMA_ROTINA === hojeSP();
+}
+
 function ler(req) {
   var ss = SpreadsheetApp.getActiveSpreadsheet(), hoje = hojeSP(), agora = agoraSP();
+  manterAtualizado(ss);
+  // A versão é lida antes dos dados: mudança que chegar depois troca a versão de novo.
+  var versao = versaoDosDados();
   var t = lerTodas(ss);
+  if (faltaColuna(t)) { garantirColunas(ss); SpreadsheetApp.flush(); t = lerTodas(ss); }
   var mudou = preencherTudo(t, hoje, agora);
   var props = PropertiesService.getScriptProperties();
   if (props.getProperty('ULTIMA_ROTINA') !== hoje) {
     if (mudou) { SpreadsheetApp.flush(); t = lerTodas(ss); }
-    if (criarOcorrenciasDoCartao(t, hoje, agora)) mudou = true;
+    if (criarOcorrenciasAutomaticas(t, hoje, agora)) mudou = true;
     props.setProperty('ULTIMA_ROTINA', hoje);
   }
-  if (mudou) { SpreadsheetApp.flush(); t = lerTodas(ss); destacarProblemas(ss, t); }
-  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, abas: montarDiferenca(t, req.grupos) };
+  if (mudou) { SpreadsheetApp.flush(); versao = marcarMudanca(); t = lerTodas(ss); destacarProblemas(ss, t); }
+  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, abas: montarDiferenca(t, req.grupos) };
+}
+
+// Depois de colar um script novo: instala o gatilho que faltar e cria a coluna
+// nova, sem precisar rodar nada no menu. Roda uma vez por versão.
+var GATILHOS_VERSAO = '2';
+function manterAtualizado(ss) {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('GATILHOS') !== GATILHOS_VERSAO) {
+    try {
+      instalarGatilhos(ss);
+      if (!ss.getSheetByName(ABA_REGISTRO)) criarAbaRegistro(ss);
+      props.setProperty('GATILHOS', GATILHOS_VERSAO);
+    } catch (e) {
+      registrar('instalar gatilhos', e);
+    }
+  }
+}
+
+// Alguma coluna nova ainda não está na planilha?
+function faltaColuna(t) {
+  return ORDEM_ABAS.some(function (n) {
+    return DEF[n].colunas.some(function (c) { return c[4] === 'opcional' && t[n].mapa[c[0]] === undefined; });
+  });
+}
+
+// Coluna que uma versão nova trouxe e a planilha ainda não tem: entra no fim.
+function garantirColunas(ss) {
+  ORDEM_ABAS.forEach(function (nome) {
+    var def = DEF[nome];
+    if (!def.colunas.some(function (c) { return c[4] === 'opcional'; })) return;
+    var sh = ss.getSheetByName(def.aba);
+    if (!sh) return;
+    var largura = Math.max(sh.getLastColumn(), 1);
+    var cab = sh.getRange(1, 1, 1, largura).getValues()[0];
+    var existe = {};
+    cab.forEach(function (h) { existe[normalizarCabecalho(h)] = true; });
+    def.colunas.forEach(function (c) {
+      if (c[4] !== 'opcional' || existe[normalizarCabecalho(c[1])]) return;
+      var col = sh.getLastColumn() + 1;
+      if (col > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), 1);
+      sh.getRange(1, col).setValue(c[1]).setFontWeight('bold').setBackground('#E3EFEC').setFontColor('#17191C');
+      sh.setColumnWidth(col, c[3]);
+      var faixa = sh.getRange(2, col, Math.max(sh.getMaxRows() - 1, 1), 1);
+      var f = formatoDoCampo(c[0], c[2]);
+      if (f) faixa.setNumberFormat(f);
+      var lista = LISTAS_FIXAS[nome] && LISTAS_FIXAS[nome][c[0]];
+      if (lista) faixa.setDataValidation(listaFixa(lista));
+      existe[normalizarCabecalho(c[1])] = true;
+    });
+  });
 }
 
 function mesmoConteudo(atual, dados, def) {
@@ -493,7 +605,11 @@ function mesmoConteudo(atual, dados, def) {
 // Completa uma linha vinda do app: carimbo, fatura e partes, se faltarem.
 function completarLinha(nome, dados, quem, agora, atual, t) {
   var def = DEF[nome], obj = {};
-  def.colunas.forEach(function (c) { obj[c[0]] = dados[c[0]] === undefined || dados[c[0]] === null ? '' : dados[c[0]]; });
+  def.colunas.forEach(function (c) {
+    var v = dados[c[0]];
+    if (v === undefined) v = atual ? atual[c[0]] : '';
+    obj[c[0]] = v === undefined || v === null ? '' : v;
+  });
   obj.criadoPor = atual ? atual.criadoPor : quem;
   obj.criadoEm = atual ? atual.criadoEm : agora;
   obj.alteradoPor = quem;
@@ -541,8 +657,11 @@ function nomeEmUso(idx, aba, nome) {
 function gravar(req) {
   var ss = SpreadsheetApp.getActiveSpreadsheet(), hoje = hojeSP(), agora = agoraSP();
   var quem = Regras.PESSOAS.indexOf(req.quem) >= 0 ? req.quem : 'app';
+  manterAtualizado(ss);
+  var versaoAntes = versaoDosDados();
   var t = lerTodas(ss);
-  if (preencherTudo(t, hoje, agora)) { SpreadsheetApp.flush(); t = lerTodas(ss); }
+  if (faltaColuna(t)) { garantirColunas(ss); SpreadsheetApp.flush(); t = lerTodas(ss); }
+  if (preencherTudo(t, hoje, agora)) { SpreadsheetApp.flush(); versaoAntes = marcarMudanca(); t = lerTodas(ss); }
   var idx = {};
   ORDEM_ABAS.forEach(function (n) {
     idx[n] = {};
@@ -642,9 +761,10 @@ function gravar(req) {
   SpreadsheetApp.flush();
   if (mexeuListas) atualizarListas(ss);
   if (mexeuRec) PropertiesService.getScriptProperties().deleteProperty('ULTIMA_ROTINA');
+  var versao = aplicados.length ? marcarMudanca() : versaoAntes;
   var depois = lerTodas(ss);
   if (aplicados.length) destacarProblemas(ss, depois);
-  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, aplicados: aplicados, conflitos: conflitos, abas: montarDiferenca(depois, req.grupos) };
+  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, aplicados: aplicados, conflitos: conflitos, abas: montarDiferenca(depois, req.grupos) };
 }
 
 /* ------------------------------------------------- edição feita à mão */
@@ -658,10 +778,28 @@ function abaPeloNome(nomeDaAba) {
 function aoEditar(e) {
   if (!e || !e.range) return;
   var sh = e.range.getSheet(), nome = abaPeloNome(sh.getName());
-  if (!nome || nome === 'configuracoes') return;
+  if (!nome) return;
+  if (nome === 'configuracoes') { marcarMudanca(); return; }
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(20000)) return;
+  if (!lock.tryLock(20000)) { marcarMudanca(); return; }
   try {
+    editarAMao(e, sh, nome);
+  } catch (err) {
+    registrar('edição à mão na aba ' + sh.getName(), err, DONO_DA_PLANILHA);
+  } finally {
+    marcarMudanca();
+    lock.releaseLock();
+  }
+}
+
+// Linha apagada, inserida ou outra mudança feita à mão: os celulares precisam
+// olhar de novo. Mudança só de cor ou de formato não conta.
+function aoMudar(e) {
+  if (e && e.changeType === 'FORMAT') return;
+  marcarMudanca();
+}
+
+function editarAMao(e, sh, nome) {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var agora = agoraSP(), hoje = hojeSP();
     var r0 = e.range.getRow(), n = e.range.getNumRows(), c0 = e.range.getColumn(), nc = e.range.getNumColumns();
@@ -727,9 +865,6 @@ function aoEditar(e) {
     }
     atualizarListas(ss);
     destacarProblemas(ss);
-  } finally {
-    lock.releaseLock();
-  }
 }
 
 /* ------------------------------------------------------- rotina diária */
@@ -739,11 +874,17 @@ function rotinaDiaria() {
   if (!lock.tryLock(60000)) return;
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet(), hoje = hojeSP(), agora = agoraSP();
+    manterAtualizado(ss);
     var t = lerTodas(ss);
-    if (preencherTudo(t, hoje, agora)) { SpreadsheetApp.flush(); t = lerTodas(ss); }
-    criarOcorrenciasDoCartao(t, hoje, agora);
+    if (faltaColuna(t)) { garantirColunas(ss); SpreadsheetApp.flush(); t = lerTodas(ss); }
+    var mudou = preencherTudo(t, hoje, agora);
+    if (mudou) { SpreadsheetApp.flush(); t = lerTodas(ss); }
+    if (criarOcorrenciasAutomaticas(t, hoje, agora)) mudou = true;
     PropertiesService.getScriptProperties().setProperty('ULTIMA_ROTINA', hoje);
+    if (mudou) marcarMudanca();
     destacarProblemas(ss);
+  } catch (err) {
+    registrar('rotina do dia', err, 'automático');
   } finally {
     lock.releaseLock();
   }
@@ -782,7 +923,7 @@ function listaFixa(valores) {
 
 var LISTAS_FIXAS = {
   lancamentos: { tipo: Regras.TIPOS, deQuem: ['Casal', 'Eduardo', 'Geovana'], situacao: Regras.SITUACOES },
-  recorrencias: { tipo: ['despesa', 'receita'], deQuem: ['Casal', 'Eduardo', 'Geovana'], frequencia: ['mensal', 'anual'], valorE: ['fixo', 'estimado'] },
+  recorrencias: { tipo: ['despesa', 'receita'], deQuem: ['Casal', 'Eduardo', 'Geovana'], frequencia: ['mensal', 'anual'], valorE: ['fixo', 'estimado'], automatica: ['sim', 'não'] },
   contas: { tipo: ['conta corrente', 'VR'], dono: Regras.PESSOAS, ativa: ['sim', 'não'] },
   cartoes: { dono: Regras.PESSOAS, ativo: ['sim', 'não'] },
   categorias: { tipo: ['despesa', 'receita'], ativa: ['sim', 'não'] }
@@ -835,8 +976,11 @@ function preparar() {
   }));
   t.configuracoes.sh.getRange(2, 3, Math.max(1, t.configuracoes.sh.getMaxRows() - 1), 1).setWrap(true);
   atualizarListas(ss);
-  destacarProblemas(ss);
+  destacarProblemas(ss, null, true);
   instalarGatilhos(ss);
+  PropertiesService.getScriptProperties().setProperty('GATILHOS', GATILHOS_VERSAO);
+  if (!ss.getSheetByName(ABA_REGISTRO)) criarAbaRegistro(ss);
+  marcarMudanca();
   ss.toast('Planilha pronta. Falta definir a chave do casal, no mesmo menu.', 'App financeiro', 8);
 }
 
@@ -867,13 +1011,17 @@ var COR_PROBLEMA = '#fbe3e1';
 // Pinta de vermelho claro as linhas que o app deixa fora das contas, com as
 // mesmas regras do app, e tira o vermelho das que foram corrigidas. Só pinta
 // célula sem cor e só limpa o vermelho que ele mesmo pôs: cor feita à mão fica.
-function destacarProblemas(ss, t) {
+function destacarProblemas(ss, t, sempre) {
   t = t || lerTodas(ss);
   var ctx = Regras.criarContexto(abasParaRegras(t), hojeSP());
-  var marcar = {};
+  var marcar = {}, algum = false;
   ctx.problemas.forEach(function (p) {
-    if (p.linha) (marcar[p.aba] = marcar[p.aba] || {})[p.linha] = true;
+    if (p.linha) { (marcar[p.aba] = marcar[p.aba] || {})[p.linha] = true; algum = true; }
   });
+  // Sem problema e sem vermelho da última vez: não precisa olhar as cores.
+  var props = PropertiesService.getScriptProperties();
+  if (!sempre && !algum && props.getProperty('LINHAS_VERMELHAS') === '0') return;
+  var sobrouVermelha = false;
   ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias'].forEach(function (nome) {
     var sh = t[nome].sh, largura = Math.max(sh.getLastColumn(), 1), total = sh.getMaxRows() - 1;
     if (nome === 'lancamentos') tirarRegraDeCorAntiga(sh);
@@ -882,6 +1030,7 @@ function destacarProblemas(ss, t) {
     var colunaA = sh.getRange(2, 1, total, 1).getBackgrounds();
     for (var i = 0; i < total; i++) {
       var linha = i + 2, vermelha = String(colunaA[i][0]).toLowerCase() === COR_PROBLEMA;
+      if (quer[linha]) sobrouVermelha = true;
       if (!!quer[linha] === vermelha) continue;
       var faixa = sh.getRange(linha, 1, 1, largura), cores = faixa.getBackgrounds()[0];
       faixa.setBackgrounds([cores.map(function (c) {
@@ -891,6 +1040,7 @@ function destacarProblemas(ss, t) {
       })]);
     }
   });
+  props.setProperty('LINHAS_VERMELHAS', sobrouVermelha ? '1' : '0');
 }
 
 // A primeira versão pintava por formatação condicional, que a planilha em
@@ -915,9 +1065,10 @@ function tirarRegraDeCorAntiga(sh) {
 function instalarGatilhos(ss) {
   ScriptApp.getProjectTriggers().forEach(function (g) {
     var f = g.getHandlerFunction();
-    if (f === 'aoEditar' || f === 'rotinaDiaria') ScriptApp.deleteTrigger(g);
+    if (f === 'aoEditar' || f === 'rotinaDiaria' || f === 'aoMudar') ScriptApp.deleteTrigger(g);
   });
   ScriptApp.newTrigger('aoEditar').forSpreadsheet(ss).onEdit().create();
+  ScriptApp.newTrigger('aoMudar').forSpreadsheet(ss).onChange().create();
   ScriptApp.newTrigger('rotinaDiaria').timeBased().everyDays(1).atHour(4).inTimezone(FUSO).create();
 }
 
@@ -938,7 +1089,7 @@ function verProblemas() {
   try {
     var t = lerTodas(ss);
     ctx = Regras.criarContexto(abasParaRegras(t), hojeSP());
-    destacarProblemas(ss, t);
+    destacarProblemas(ss, t, true);
   } finally {
     lock.releaseLock();
   }
@@ -970,6 +1121,7 @@ function apagarDadosDeTeste() {
     escreverCampos(t, mud);
     PropertiesService.getScriptProperties().deleteProperty('ULTIMA_ROTINA');
     destacarProblemas(ss);
+    marcarMudanca();
   } finally {
     lock.releaseLock();
   }

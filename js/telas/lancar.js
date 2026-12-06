@@ -123,6 +123,15 @@ function titulo(f) {
 
 function contaObj(app, nome) { return app.ctx.contas[nome] || app.ctx.cartoes[nome] || null; }
 
+// Receita costuma ser de uma pessoa só (salário, VR): enquanto ninguém mexer no
+// "de quem", ela fica com o dono da conta. Dividida pelo casal, quem recebeu
+// passaria a dever metade ao outro.
+function deQuemDaReceita(app, f) {
+  if (f.modo !== 'novo' || f.tipo !== 'receita' || f.tocado.deQuem) return;
+  const c = contaObj(app, f.conta);
+  f.deQuem = c ? c.dono : app.pessoa;
+}
+
 function dicaParcelas(app, f) {
   const c = contaObj(app, f.conta);
   if (!c || !c.ehCartao || !R.ehData(f.data)) return '';
@@ -187,6 +196,7 @@ export function render(app) {
   const dm = f.tipo === 'despesa' || f.tipo === 'receita';
   const c = contaObj(app, f.conta);
   const ehCartao = !!(c && c.ehCartao);
+  const mostraParcelas = ehCartao && f.tipo === 'despesa' && (f.modo === 'novo' || f.modo === 'compra') && !f.repete && !f.negativo;
   let h = `<div class="tela sem-barra">${topoFechar(titulo(f))}`;
   if (f.modo === 'novo' && !f.estorno) {
     h += `<div class="seg pequeno" role="group" aria-label="Tipo">${TIPOS_NOVO.map(([v, t]) => `<button data-acao="tipo" data-valor="${v}" aria-pressed="${f.tipo === v}">${t}</button>`).join('')}</div>`;
@@ -207,8 +217,9 @@ export function render(app) {
       <div class="sugestoes" data-sugestoes></div>
       ${campoData(f, 'Data', f.modo === 'mes' || f.modo === 'adiante')}
       ${campoSelect('Categoria', 'categoria', f.categoria, opcoesSelect(cats, f.categoria, 'Escolha') + '<option value="__nova">+ Nova categoria</option>', 'Escolha')}
-      ${campoSelect('Conta ou cartão', 'conta', f.conta, opcoesSelect(contas, f.conta, 'Escolha'), 'Escolha', ehCartao && f.parcelas === 1 && !f.recorrencia ? dicaParcelas(app, f) : '')}`;
-    if (ehCartao && f.tipo === 'despesa' && (f.modo === 'novo' || f.modo === 'compra') && !f.repete && !f.negativo) {
+      ${campoSelect('Conta ou cartão', 'conta', f.conta, opcoesSelect(contas, f.conta, 'Escolha'), 'Escolha', ehCartao && !mostraParcelas && f.parcelas === 1 && !f.recorrencia ? dicaParcelas(app, f) : '')}`;
+    // A fatura aparece uma vez só: embaixo das parcelas, quando elas aparecem.
+    if (mostraParcelas) {
       h += `<div class="campo" style="min-height:64px"><span class="rot">Parcelas</span>
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">
           <div class="passo"><button data-acao="parcelas" data-delta="-1" aria-label="Menos uma parcela">${ICONE.menos}</button><span class="num">${f.parcelas}x</span><button data-acao="parcelas" data-delta="1" aria-label="Mais uma parcela">${ICONE.mais}</button></div>
@@ -290,6 +301,8 @@ function preencherPeloNome(app, nome) {
     if (app.ctx.categorias[u.categoria]) f.categoria = u.categoria;
     if (contaObj(app, u.conta) && (f.tipo === 'despesa' || !contaObj(app, u.conta).ehCartao)) f.conta = u.conta;
     f.deQuem = u.deQuem || f.deQuem;
+    // O "de quem" da última vez com esse nome vale como escolha da pessoa.
+    if (u.deQuem) f.tocado.deQuem = true;
     if (f.deQuem === 'Casal') {
       const pct = Math.round(u.fracE * 10000) / 100;
       f.divisao = pct === app.ctx.config.divisaoPadrao ? { modo: 'padrao', pct, parteECent: 0 } : { modo: 'pct', pct, parteECent: 0 };
@@ -340,6 +353,7 @@ export function aoDigitar(app, alvo, ev) {
       const d = contaObj(app, f.destino);
       if (d && c && (f.tipo === 'acerto' ? d.dono === c.dono : d.dono !== c.dono)) f.destino = '';
     }
+    deQuemDaReceita(app, f);
     app.redesenhar(); return;
   }
   if (campo === 'destino') { f.destino = alvo.value; app.redesenhar(); }
@@ -390,6 +404,7 @@ export const acoes = {
       const cat = app.ctx.categorias[f.categoria];
       if (cat && cat.tipo !== f.tipo) f.categoria = '';
       if (f.nome === 'Acerto (Pix)') f.nome = '';
+      deQuemDaReceita(app, f);
     }
     app.redesenhar();
     focarValor();
@@ -400,7 +415,7 @@ export const acoes = {
     if (f.parcelas > 1) f.repete = false;
     app.redesenhar();
   },
-  dequem(app, alvo) { app.form.deQuem = alvo.dataset.valor; app.redesenhar(); },
+  dequem(app, alvo) { app.form.deQuem = alvo.dataset.valor; app.form.tocado.deQuem = true; app.redesenhar(); },
   repete(app) { app.form.repete = !app.form.repete; app.redesenhar(); },
   estimado(app) { app.form.estimado = !app.form.estimado; app.redesenhar(); },
   sinal(app) { app.form.negativo = !app.form.negativo; app.redesenhar(); },
@@ -411,14 +426,16 @@ export const acoes = {
   divisao(app) { folhaDivisao(app); },
   apagar(app) {
     const f = app.form;
+    if (!f) return;
     const linhas = f.modo === 'compra' ? f.parcelasOriginais : [f.original];
-    const g = app.grupo();
-    app.salvar(linhas.map(l => ({ aba: 'lancamentos', tipo: 'apagar', chave: l.codigo, fp: (l._bruta && l._bruta._fp) || '', grupo: g })), 'Apagado');
     app.form = null;
     app.voltar();
+    app.apagarComDesfazer(linhas);
   },
   salvar(app) {
     const f = app.form;
+    // Toque duplo no Salvar: o segundo não faz nada.
+    if (!f) return;
     const erro = validar(app, f);
     if (erro) { f.erro = erro; app.redesenhar(); window.scrollTo(0, 0); return; }
     const ops = montarOps(app, f);
@@ -518,7 +535,9 @@ function montarOps(app, f) {
       const rec = {
         codigo: R.novoCodigo('R'), nome: base.nome, tipo: f.tipo, categoria: f.categoria, conta: f.conta, deQuem: f.deQuem,
         pctE: pctDaRecorrencia(app, f), frequencia: 'mensal', inicio: f.data, fim: '', valor: R.real(f.valorCent),
-        valorE: f.estimado ? 'estimado' : 'fixo', anterior: '', lancadaAte: '', obs: base.obs
+        valorE: f.estimado ? 'estimado' : 'fixo', anterior: '', lancadaAte: '', obs: base.obs,
+        // Crédito de VR que se repete entra sozinho na data, sem pedir confirmação.
+        automatica: !f.estimado && f.tipo === 'receita' && app.ctx.contas[f.conta] && app.ctx.contas[f.conta].ehVR ? 'sim' : 'não'
       };
       const ops = [];
       if (f.data <= app.hoje) {

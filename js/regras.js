@@ -462,7 +462,7 @@ var Regras = (function () {
         codigo: texto(r.codigo), nome: texto(r.nome), tipo: r.tipo, categoria: texto(r.categoria),
         conta: texto(r.conta), deQuem: r.deQuem, pctE: r.pctE, frequencia: r.frequencia,
         inicio: r.inicio, fim: r.fim, valor: r.valor, valorE: r.valorE, anterior: texto(r.anterior),
-        lancadaAte: r.lancadaAte, obs: texto(r.obs), _linha: r._linha, _bruta: r
+        lancadaAte: r.lancadaAte, automatica: texto(r.automatica), obs: texto(r.obs), _linha: r._linha, _bruta: r
       };
       ctx.todasRecs.push(rec);
       if (rec.codigo) ctx.recsPorCodigo[rec.codigo] = rec;
@@ -475,6 +475,9 @@ var Regras = (function () {
       }
       rec._conta = buscarContaOuCartao(ctx, rec.conta);
       rec._ehCartao = !!rec._conta.ehCartao;
+      // Na conta, a recorrência marcada "entra sozinha" vira linha na data, como no
+      // cartão. Só vale com valor fixo: valor estimado precisa de alguém conferir.
+      rec._auto = !rec._ehCartao && rec.automatica === 'sim' && rec.valorE !== 'estimado';
       rec._dono = rec._conta.dono;
       rec._fracE = rec.deQuem === CASAL ? (vazio(rec.pctE) ? ctx.config.divisaoPadrao : rec.pctE) / 100 : fracaoPadrao(rec.deQuem);
       ctx.recs.push(rec);
@@ -565,7 +568,7 @@ var Regras = (function () {
       if (filtro && !filtro(rec)) return;
       var desde = de;
       if (ctx.config.ponto) desde = maior(desde, ctx.config.ponto);
-      if (rec._ehCartao && ehData(rec.lancadaAte)) desde = maior(desde, somaDias(rec.lancadaAte, 1));
+      if ((rec._ehCartao || rec._auto) && ehData(rec.lancadaAte)) desde = maior(desde, somaDias(rec.lancadaAte, 1));
       if (!rec._ehCartao && rec._conta.dataSaldo) desde = maior(desde, rec._conta.dataSaldo);
       ocorrencias(rec, desde, ate).forEach(function (d) {
         if (temLinhaNoPeriodo(ctx, rec, periodo(rec, d))) return;
@@ -575,8 +578,8 @@ var Regras = (function () {
           virtual: true, codigo: '~' + rec.codigo + '~' + d, recorrencia: rec.codigo, data: d,
           tipo: rec.tipo, nome: rec.nome, categoria: rec.categoria, valor: real(v), conta: rec.conta,
           destino: '', deQuem: rec.deQuem, parteE: real(p.e), parteG: real(p.g),
-          situacao: rec._ehCartao ? 'efetivado' : 'previsto', parcela: '', compra: '', obs: rec.obs,
-          fatura: rec._ehCartao ? faturaDaData(rec._conta, d) : '', estimado: rec.valorE === 'estimado', _rec: rec
+          situacao: rec._ehCartao || rec._auto ? 'efetivado' : 'previsto', parcela: '', compra: '', obs: rec.obs,
+          fatura: rec._ehCartao ? faturaDaData(rec._conta, d) : '', estimado: rec.valorE === 'estimado', auto: rec._auto, _rec: rec
         };
         res.push(prepararItem(ctx, item));
       });
@@ -625,14 +628,15 @@ var Regras = (function () {
         var n = c.nomes[it.nome] = c.nomes[it.nome] || { nome: it.nome, efetivado: 0, previsto: 0, total: 0, itens: [] };
         somar(n, st, v);
         n.itens.push(it);
-      } else if (it._ehVR) {
-        somar(r.creditosVR, st, v);
       } else {
         somar(r.receitas, st, v);
+        if (it._ehVR) somar(r.creditosVR, st, v);
       }
     });
+    // Receitas contam o crédito do VR, porque os gastos pagos com ele contam em
+    // Gastos. A sobra continua sem o VR dos dois lados, para a linha do tempo.
     ['efetivado', 'previsto', 'total'].forEach(function (k) {
-      r.sobra[k] = r.receitas[k] - (r.gastos[k] - r.gastosVR[k]);
+      r.sobra[k] = (r.receitas[k] - r.creditosVR[k]) - (r.gastos[k] - r.gastosVR[k]);
     });
     r.categorias = Object.keys(cats).map(function (k) {
       var c = cats[k];
@@ -744,6 +748,15 @@ var Regras = (function () {
     return { saldo: s, credito: base, dataCredito: desde };
   }
 
+  // Quanto do VR já foi usado desde o último crédito, para a barra. O 100% é o
+  // crédito (ou o saldo do ponto de partida, antes do primeiro crédito).
+  function usoVR(ctx, nome) {
+    var s = saldoVR(ctx, nome);
+    var usado = Math.max(0, s.credito - s.saldo);
+    var pct = s.credito > 0 ? Math.min(100, Math.round(usado / s.credito * 100)) : 0;
+    return { total: s.credito, usado: usado, saldo: s.saldo, pct: pct, desde: s.dataCredito, proximo: proximoCreditoVR(ctx, nome) };
+  }
+
   // Próximo crédito do VR, que é quando a sobra zera.
   function proximoCreditoVR(ctx, nome) {
     var ate = somaDias(ctx.hoje, 400), melhor = null;
@@ -842,7 +855,7 @@ var Regras = (function () {
       if (!l._ehCartao && !linhaEfetivada(l)) return;
       considerar(l);
     });
-    ocorrenciasVirtuais(ctx, ponto || '0000-01-01', hoje, function (rec) { return rec._ehCartao; }).forEach(considerar);
+    ocorrenciasVirtuais(ctx, ponto || '0000-01-01', hoje, function (rec) { return rec._ehCartao || rec._auto; }).forEach(considerar);
     itens.sort(function (a, b) {
       if (a.item.data !== b.item.data) return a.item.data < b.item.data ? 1 : -1;
       return String(a.item.criadoEm || '') < String(b.item.criadoEm || '') ? 1 : -1;
@@ -866,7 +879,7 @@ var Regras = (function () {
     var hoje = ctx.hoje, lim = somaDias(hoje, 3), res = [];
     function minha(dono) { return !pessoa || dono === pessoa; }
     pendentes(ctx, '0000-01-01', lim).forEach(function (it) {
-      if (!minha(it._dono)) return;
+      if (it.auto || !minha(it._dono)) return;
       if (it.data < hoje) {
         res.push({ tipo: 'atrasado', destaque: it.nome, texto: 'passou da data sem confirmação', valor: it._c, item: it, ordem: 0 });
       } else if (it.tipo === 'despesa') {
@@ -894,9 +907,10 @@ var Regras = (function () {
   }
 
   // O que falta pagar e receber no mês. No mês atual entram também os atrasados.
+  // A recorrência que entra sozinha não espera confirmação, então não aparece aqui.
   function faltaPagarReceber(ctx, mes) {
     var de = mes === mesDe(ctx.hoje) ? '0000-01-01' : mes + '-01';
-    return pendentes(ctx, de, ultimoDiaDoMes(mes));
+    return pendentes(ctx, de, ultimoDiaDoMes(mes)).filter(function (it) { return !it.auto; });
   }
 
   /* ---------------------------------------------------------- lançamentos */
@@ -966,7 +980,7 @@ var Regras = (function () {
     buscarContaOuCartao: buscarContaOuCartao, criarContexto: criarContexto, valorEstimado: valorEstimado,
     ocorrenciasVirtuais: ocorrenciasVirtuais, statusDoItem: statusDoItem, itensDoMes: itensDoMes,
     quantoConta: quantoConta, resumoDoMes: resumoDoMes, faturaDoCartao: faturaDoCartao, faturaEmDestaque: faturaEmDestaque,
-    limiteDisponivel: limiteDisponivel, efeito: efeito, saldoDaConta: saldoDaConta, saldoVR: saldoVR,
+    limiteDisponivel: limiteDisponivel, efeito: efeito, saldoDaConta: saldoDaConta, saldoVR: saldoVR, usoVR: usoVR,
     proximoCreditoVR: proximoCreditoVR, pendentes: pendentes, saldoFimDoMes: saldoFimDoMes, saldoNoFimDoMes: saldoNoFimDoMes,
     deltaDivida: deltaDivida, divida: divida, avisos: avisos, quando: quando, faltaPagarReceber: faltaPagarReceber,
     lancamentosDoMes: lancamentosDoMes, nomesSugeridos: nomesSugeridos, ultimoUso: ultimoUso

@@ -1,7 +1,7 @@
 // Contas e cartões: saldos de hoje e do fim do mês, limites e faturas.
 
 import { R, esc, moeda, ICONE, mesCurto, dataCurta } from '../formato.js';
-import { seletorVisao } from './comum.js';
+import { seletorVisao, barraVR } from './comum.js';
 import * as Acoes from '../acoes.js';
 import * as Lancar from './lancar.js';
 
@@ -27,12 +27,9 @@ function contas(app) {
     h += `<div class="lin" style="cursor:default"><div><p style="font-weight:700">Total</p><p class="lbl">contas correntes</p></div>
       <p class="num direita" style="font-weight:700">${moeda(totHoje)}</p><p class="num direita" style="font-weight:700">${moeda(totFim)}</p></div>`;
   }
-  vrs.forEach(c => {
-    const s = R.saldoVR(ctx, c.nome), prox = R.proximoCreditoVR(ctx, c.nome);
-    h += linhaConta(app, c, s.saldo, R.saldoFimDoMes(ctx, c.nome), prox ? 'renova em ' + dataCurta(prox.data) : 'VR');
-  });
+  h += vrs.map(c => barraVR(app, c, `data-acao="ver-conta" data-nome="${esc(c.nome)}"`)).join('');
   return `<section class="cartao justo tabela-contas" aria-label="Contas">
-    <div class="cab"><h2>Contas</h2><p class="lbl direita">hoje</p><p class="lbl direita">fim do mês</p></div>
+    <div class="cab"><h2>Contas</h2><p class="lbl direita">${correntes.length ? 'hoje' : ''}</p><p class="lbl direita">${correntes.length ? 'fim do mês' : ''}</p></div>
     ${h}
     <div class="botoes" style="padding-top:8px"><button class="botao-borda" data-acao="transferir">Transferir</button><button class="botao-borda" data-acao="ajustar-saldo">Ajustar saldo</button></div>
   </section>`;

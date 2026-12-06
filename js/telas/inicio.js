@@ -2,7 +2,7 @@
 // categorias e o que falta pagar e receber.
 
 import { R, esc, moeda, ICONE, dataCurta, nomeMes, mesCurto } from '../formato.js';
-import { seletorVisao, navegacaoMes } from './comum.js';
+import { seletorVisao, navegacaoMes, barraVR } from './comum.js';
 import * as Acoes from '../acoes.js';
 
 export function textoDivida(app, total) {
@@ -53,13 +53,11 @@ function cartaoSaldo(app) {
       correntes.forEach(c => { hoje += R.saldoDaConta(ctx, c.nome, app.hoje); fim += R.saldoFimDoMes(ctx, c.nome); });
       h += linhaSaldo('Conta corrente', detalhe(correntes.length, correntes[0].nome), hoje, fim, true);
     }
-    vrs.forEach(c => {
-      const prox = R.proximoCreditoVR(ctx, c.nome);
-      h += linhaSaldo(c.nome, prox ? 'renova em ' + dataCurta(prox.data) : 'VR', R.saldoVR(ctx, c.nome).saldo, R.saldoFimDoMes(ctx, c.nome), false);
-    });
-    return `<section class="cartao justo tabela-contas" aria-label="Saldo">
-      <div class="cab"><h2>Saldo</h2><p class="lbl direita">hoje</p><p class="lbl direita">fim do mês</p></div>
-      ${h}</section>`;
+    const cab = correntes.length
+      ? `<div class="cab"><h2>Saldo</h2><p class="lbl direita">hoje</p><p class="lbl direita">fim do mês</p></div>`
+      : `<div class="cab"><h2>Saldo</h2></div>`;
+    return `<section class="cartao justo tabela-contas" aria-label="Saldo">${cab}${h}
+      ${vrs.map(c => barraVR(app, c, 'data-acao="ir" data-rota="contas"')).join('')}</section>`;
   }
   let total = 0, n = 0, nome = '';
   correntes.forEach(c => {
@@ -92,12 +90,20 @@ function barra(ef, pr, maximo) {
   return `<span class="barra-dupla"><span class="ef" style="width:${pe.toFixed(1)}%"></span><span class="pr" style="width:${pp.toFixed(1)}%"></span></span>`;
 }
 
+// Embaixo das receitas: quanto ainda é previsto e quanto é crédito do VR.
+function notaReceitas(r) {
+  const partes = [];
+  if (r.receitas.previsto) partes.push(moeda(r.receitas.previsto) + ' ainda previsto');
+  if (r.creditosVR.total) partes.push('inclui ' + moeda(r.creditosVR.total) + ' de VR');
+  return partes.length ? `<p class="lbl" style="margin-top:-8px">${partes.join(', ')}</p>` : '';
+}
+
 function resumo(app, r) {
   const g = r.gastos;
   return `<section class="cartao" aria-label="Resumo do mês">
     <h2>Resumo do mês</h2>
     <div class="linha"><p>Receitas</p><p class="num forte">${moeda(r.receitas.total)}</p></div>
-    ${r.receitas.previsto ? `<p class="lbl" style="margin-top:-8px">${moeda(r.receitas.previsto)} ainda previsto</p>` : ''}
+    ${notaReceitas(r)}
     <div style="display:flex;flex-direction:column;gap:6px">
       <div class="linha"><p>Gastos</p><p class="num forte">${moeda(g.total)}</p></div>
       ${barra(g.efetivado, g.previsto, g.total)}

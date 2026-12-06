@@ -77,13 +77,12 @@ export function folhaDoItem(app, codigo) {
 
 function apagar(app, linhas, oque) {
   app.abrirFolha({
-    html: `<h2>Apagar ${esc(oque)}?</h2><p class="explica">A linha sai da planilha. Se precisar voltar atrás, o histórico de versões do Google Sheets guarda a versão anterior.</p>
+    html: `<h2>Apagar ${esc(oque)}?</h2><p class="explica">A linha sai da planilha. Logo depois, dá para desfazer por alguns segundos.</p>
       <div class="botoes"><button class="botao-borda" data-acao="fechar-folha">Cancelar</button><button class="botao medio" data-acao="sim" style="background:var(--erro-texto)">Apagar</button></div>`,
     acoes: {
       sim: () => {
-        const g = app.grupo();
         app.fecharFolha();
-        app.salvar(linhas.map(l => ({ aba: 'lancamentos', tipo: 'apagar', chave: l.codigo, fp: (l._bruta && l._bruta._fp) || '', grupo: g })), 'Apagado');
+        app.apagarComDesfazer(linhas);
       }
     }
   });

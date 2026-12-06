@@ -31,6 +31,7 @@ export function render(app) {
     corpo += `<div class="grupo"><p class="lbl">Previstos no mês</p><div class="lista">${previstos.map(it => {
       let quando;
       if (it._ehCartao) quando = 'no cartão, ' + R.dataCurta(it.data);
+      else if (it.auto) quando = 'entra sozinha em ' + R.dataCurta(it.data);
       else if (it.tipo === 'receita') quando = (it.data < app.hoje ? 'era para ' : 'recebe ') + R.dataCurta(it.data);
       else if (it.tipo === 'despesa') quando = (it.data < app.hoje ? 'venceu ' : 'vence ') + R.dataCurta(it.data);
       else quando = R.dataCurta(it.data);

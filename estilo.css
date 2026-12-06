@@ -211,6 +211,13 @@ body.branco, body.branco #app { background: #fff; }
 .folha .opcao .lbl { font-size: 13px; }
 
 /* Aviso rápido */
+/* VR em barra */
+.vr-uso { display: flex; flex-direction: column; gap: 8px; padding: 12px 0 4px; border: 0; border-top: 1px solid var(--linha); background: transparent; width: 100%; text-align: left; font: inherit; color: inherit; }
+.tabela-contas .lin + .vr-uso { border-top: 0; }
+.barra-vr { display: block; height: 8px; border-radius: 4px; overflow: hidden; background: var(--cinza); }
+.barra-vr span { display: block; height: 100%; background: var(--verde); border-radius: 4px; }
+.recado { display: flex; align-items: center; gap: 14px; }
+.recado-acao { border: 0; background: transparent; color: #9FE0D6; font: inherit; font-weight: 700; padding: 4px 2px; }
 .recado { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(92px + var(--seguro-baixo)); background: var(--texto); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 60; max-width: calc(100% - 32px); box-shadow: 0 6px 20px rgba(0,0,0,0.2); }
 
 /* VR */

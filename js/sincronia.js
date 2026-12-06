@@ -7,7 +7,7 @@ export const ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'catego
 export const CHAVE = { lancamentos: 'codigo', recorrencias: 'codigo', contas: 'nome', cartoes: 'nome', categorias: 'nome', configuracoes: 'chave' };
 export const CAMPOS = {
   lancamentos: ['codigo', 'data', 'tipo', 'nome', 'categoria', 'valor', 'conta', 'destino', 'fatura', 'deQuem', 'parteE', 'parteG', 'situacao', 'parcela', 'compra', 'recorrencia', 'obs'],
-  recorrencias: ['codigo', 'nome', 'tipo', 'categoria', 'conta', 'deQuem', 'pctE', 'frequencia', 'inicio', 'fim', 'valor', 'valorE', 'anterior', 'lancadaAte', 'obs'],
+  recorrencias: ['codigo', 'nome', 'tipo', 'categoria', 'conta', 'deQuem', 'pctE', 'frequencia', 'inicio', 'fim', 'valor', 'valorE', 'anterior', 'lancadaAte', 'automatica', 'obs'],
   contas: ['nome', 'tipo', 'dono', 'saldoInicial', 'dataSaldo', 'ativa'],
   cartoes: ['nome', 'dono', 'limite', 'fechamento', 'vencimento', 'contaPaga', 'ativo'],
   categorias: ['nome', 'tipo', 'ativa'],
@@ -17,7 +17,7 @@ export const CAMPOS = {
 export function estadoVazio() {
   const servidor = {};
   ABAS.forEach(a => { servidor[a] = {}; });
-  return { servidor, pendentes: [], hoje: '', agora: '', versaoScript: '' };
+  return { servidor, pendentes: [], hoje: '', agora: '', versaoScript: '', versaoDados: '' };
 }
 
 // Linha com todos os campos da aba, para gravar sempre a linha inteira.
@@ -88,6 +88,16 @@ export function adicionar(estado, ops) {
       const alt = fila.find(o => mesma(o) && o.tipo === 'alterar');
       if (alt) { alt.dados = op.dados; alt.grupo = op.grupo; return; }
     }
+    // Desfazer um apagar que ainda não saiu do celular: a linha só volta a ser como era.
+    if (op.tipo === 'inserir') {
+      const apg = fila.find(o => mesma(o) && o.tipo === 'apagar');
+      if (apg) {
+        estado.pendentes = fila.filter(o => o !== apg);
+        const atual = estado.servidor[op.aba][op.chave];
+        if (atual && CAMPOS[op.aba].every(c => String(atual[c] === undefined ? '' : atual[c]) === String(op.dados[c]))) return;
+        if (atual) { estado.pendentes.push({ aba: op.aba, tipo: 'alterar', chave: op.chave, dados: op.dados, fp: apg.fp || atual._fp, grupo: op.grupo }); return; }
+      }
+    }
     if (op.tipo === 'apagar') {
       const ins = fila.find(o => mesma(o) && o.tipo === 'inserir');
       if (ins) { estado.pendentes = fila.filter(o => !mesma(o)); return; }
@@ -130,6 +140,7 @@ export function concluirEnvio(estado, resp) {
   });
   if (resp.hoje) estado.hoje = resp.hoje;
   if (resp.agora) estado.agora = resp.agora;
+  if (resp.versaoDados) estado.versaoDados = resp.versaoDados;
   return resp.conflitos || [];
 }
 

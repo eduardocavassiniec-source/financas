@@ -1,7 +1,7 @@
 // Guarda a cópia da planilha no celular, conversa com o script e avisa a tela.
 
 import * as S from './sincronia.js';
-import { ENDERECO_DO_SCRIPT } from './config.js';
+import { ENDERECO_DO_SCRIPT, VERSAO } from './config.js';
 
 const BANCO = 'financas-casal';
 const LOJA = 'estado';
@@ -11,6 +11,9 @@ let estado = S.estadoVazio();
 let cacheVista = null;
 let emAndamento = null;
 let deNovo = false;
+// A primeira conversa depois de abrir o app sempre compara tudo; as seguintes
+// podem usar o caminho rápido do script, que só responde "nada mudou".
+let comparouTudo = false;
 const ouvintes = [];
 
 export const situacao = { tipo: 'nova', texto: '', quando: null };
@@ -148,19 +151,26 @@ export function sincronizar() {
         const conflitos = S.concluirEnvio(estado, resp);
         cacheVista = null;
         gravou = true;
+        // A resposta de uma gravação já compara tudo com o que o celular tem.
+        comparouTudo = true;
         await salvar();
         avisar({ tipo: 'dados' });
         if (conflitos.length) avisar({ tipo: 'conflitos', conflitos });
       }
       if (!gravou) {
-        const resp = await chamar({ acao: 'ler', grupos: S.somasConhecidas(estado) });
-        S.aplicarDiferenca(estado, resp.abas);
+        const rapido = comparouTudo && estado.versaoDados;
+        const resp = await chamar({ acao: 'ler', grupos: S.somasConhecidas(estado), versaoDados: rapido ? estado.versaoDados : '' });
         estado.hoje = resp.hoje;
         estado.agora = resp.agora;
         estado.versaoScript = resp.versao;
-        cacheVista = null;
-        await salvar();
-        avisar({ tipo: 'dados' });
+        if (!resp.semMudanca) {
+          S.aplicarDiferenca(estado, resp.abas);
+          estado.versaoDados = resp.versaoDados || '';
+          cacheVista = null;
+          comparouTudo = true;
+          await salvar();
+          avisar({ tipo: 'dados' });
+        }
       }
       situacao.tipo = 'ok';
       situacao.texto = '';
@@ -168,6 +178,7 @@ export function sincronizar() {
     } catch (e) {
       situacao.tipo = e.tipo === 'chave' ? 'chave' : (e.tipo === 'rede' ? 'sem-conexao' : 'erro');
       situacao.texto = e.message;
+      if (e.tipo === 'config') registrarErro('sincronizar', e);
     } finally {
       emAndamento = null;
       avisar({ tipo: 'situacao' });
@@ -184,6 +195,8 @@ export async function entrar(pessoa, chave) {
   S.aplicarDiferenca(estado, resp.abas);
   estado.hoje = resp.hoje;
   estado.agora = resp.agora;
+  estado.versaoDados = resp.versaoDados || '';
+  comparouTudo = true;
   cacheVista = null;
   guardarPreferencia('pessoa', pessoa);
   guardarPreferencia('chave', chave);
@@ -206,6 +219,23 @@ export async function releituraCompleta() {
   const pendentes = estado.pendentes;
   estado = S.estadoVazio();
   estado.pendentes = pendentes;
+  comparouTudo = false;
   cacheVista = null;
   await sincronizar();
+}
+
+// Manda um erro do celular para a aba "registro" da planilha. No máximo um
+// por minuto e nunca o mesmo duas vezes, para não virar enxurrada.
+const enviados = new Set();
+let ultimoErro = 0;
+export function registrarErro(onde, e) {
+  try {
+    const mensagem = String((e && e.message) || e || '').slice(0, 400);
+    const chaveErro = onde + '|' + mensagem;
+    if (!preferencia('chave') || enviados.has(chaveErro) || Date.now() - ultimoErro < 60000) return;
+    enviados.add(chaveErro);
+    ultimoErro = Date.now();
+    const detalhe = String((e && e.stack) || '').slice(0, 1200) + ' | versão ' + VERSAO + ' | ' + (navigator.userAgent || '');
+    chamar({ acao: 'registrar', onde, mensagem, detalhe }).catch(() => {});
+  } catch (x) { /* nada */ }
 }

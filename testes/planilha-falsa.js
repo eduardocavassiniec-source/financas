@@ -16,6 +16,7 @@ function formatDate(d, tz, pat) {
     case "yyyy-MM-dd'T'HH:mm:ss": return `${Y}-${p2(M)}-${p2(D)}T${p2(t.getUTCHours())}:${p2(t.getUTCMinutes())}:${p2(t.getUTCSeconds())}`;
     case 'd/M': return `${D}/${M}`;
     case 'dd/MM/yyyy': return `${p2(D)}/${p2(M)}/${Y}`;
+    case 'dd/MM/yyyy HH:mm:ss': return `${p2(D)}/${p2(M)}/${Y} ${p2(t.getUTCHours())}:${p2(t.getUTCMinutes())}:${p2(t.getUTCSeconds())}`;
   }
   throw new Error('formato não suportado na planilha falsa: ' + pat);
 }
@@ -112,7 +113,7 @@ class Aba {
   getMaxRows() { return this.maxRows; }
   getMaxColumns() { return this.maxCols; }
   getRange(r, c, nr, nc) { return new Faixa(this, r, c, nr || 1, nc || 1); }
-  getDataRange() { return new Faixa(this, 1, 1, Math.max(this.getLastRow(), 1), Math.max(this.getLastColumn(), 1)); }
+  getDataRange() { Aba.leituras++; return new Faixa(this, 1, 1, Math.max(this.getLastRow(), 1), Math.max(this.getLastColumn(), 1)); }
   insertRowsAfter(r, n) {
     this.dados.splice(r, 0, ...Array.from({ length: Math.max(0, Math.min(n, this.dados.length - r)) }, () => []));
     // Como no Google, a linha nova copia a formatação da linha de cima.
@@ -122,6 +123,8 @@ class Aba {
   }
   insertColumnsAfter(c, n) { this.maxCols += n; }
   deleteRow(r) { this.dados.splice(r - 1, 1); this.cores.splice(r - 1, 1); this.maxRows--; }
+  deleteRows(r, n) { for (let i = 0; i < n; i++) this.deleteRow(r); }
+  appendRow(valores) { const r = this.getLastRow() + 1; valores.forEach((v, j) => this.definir(r, j + 1, v)); return this; }
   setFrozenRows() {}
   setColumnWidth() {}
   getConditionalFormatRules() { return this.regras; }
@@ -130,6 +133,9 @@ class Aba {
   linha(r) { return (this.dados[r - 1] || []).slice(); }
   cabecalho() { return this.linha(1); }
 }
+
+// Quantas vezes alguma aba foi lida inteira: o caminho rápido não lê nenhuma.
+Aba.leituras = 0;
 
 class Planilha {
   constructor() { this.abas = [new Aba('Página1')]; }
@@ -166,7 +172,7 @@ function criarAmbiente(opcoes = {}) {
   };
   const gatilho = f => {
     const g = { f, getHandlerFunction: () => f };
-    const c = { forSpreadsheet: () => c, onEdit: () => c, timeBased: () => c, everyDays: () => c, atHour: () => c, inTimezone: () => c, create: () => { gatilhos.push(g); return g; } };
+    const c = { forSpreadsheet: () => c, onEdit: () => c, onChange: () => c, timeBased: () => c, everyDays: () => c, atHour: () => c, inTimezone: () => c, create: () => { gatilhos.push(g); return g; } };
     return c;
   };
   const ambiente = {
@@ -176,7 +182,7 @@ function criarAmbiente(opcoes = {}) {
       newDataValidation: construtor, newConditionalFormatRule: construtor
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), getProperties: () => Object.assign({}, props), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }) },
     CacheService: { getScriptCache: () => ({ get: k => (k in cache ? cache[k] : null), put: (k, v) => { cache[k] = v; } }) },
     Utilities: { formatDate, parseDate, sleep() {} },
     ContentService: { createTextOutput: s => ({ s, setMimeType() { return this; }, getContent() { return s; } }), MimeType: { JSON: 'application/json' } },
