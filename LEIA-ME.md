@@ -40,7 +40,7 @@ Coluna nova e gatilho novo não pedem nada no menu: na primeira conversa com o a
 ## O que o app faz sozinho na tela
 
 - Segue o tema do celular: claro ou escuro, sem botão para trocar.
-- No Resumo do mês, a barra de Gastos é medida contra as receitas do mês: o verde cheio já saiu, o verde claro está previsto e o cinza é o que entrou sem gasto previsto ("livre"). O VR conta dos dois lados. Quando os gastos passam das receitas, o pedaço que passa fica vermelho e, no mês atual, entra um aviso no topo. Os avisos só aparecem no mês atual.
+- No Resumo do mês, a barra de Gastos é medida contra as receitas do mês: o verde cheio já saiu, o verde claro está previsto e o cinza é o que entrou sem gasto previsto ("livre"). O VR conta dos dois lados. Ao lado de Gastos aparece quanto das receitas já está ocupado (por exemplo "30% das receitas"). A partir de 90% fica amarelo e, no mês atual, entra um aviso no topo; acima de 100%, o pedaço que passa fica vermelho e o aviso diz quanto passou. Os avisos só aparecem no mês atual.
 - Com o app aberto na virada do mês, quem olhava o mês de hoje passa para o mês novo ao voltar ao app.
 - Puxar a tela para baixo atualiza: aparece um círculo no topo e o resto da tela fica apagado até a planilha responder. A atualização automática mostra só um círculo pequeno, e só se demorar.
 - No Android, segurar o ícone do app mostra o atalho Lançar, que abre direto no valor. O atalho pode levar até um dia para aparecer depois da instalação.

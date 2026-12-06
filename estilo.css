@@ -30,6 +30,7 @@
   --placeholder: #A9B0AC;
   --alerta-fundo: #FFF4E5;
   --alerta-texto: #5C2E00;
+  --alerta-destaque: #A35400;  /* texto de alerta sobre o fundo do cartão */
   --alerta-forte: #8A4300;
   --erro-fundo: #FBE3E1;
   --erro-texto: #8C1D18;
@@ -67,6 +68,7 @@
     --placeholder: #66706B;
     --alerta-fundo: #2D2312;
     --alerta-texto: #F2DDBB;
+    --alerta-destaque: #F0A54B;
     --alerta-forte: #F0B45C;
     --erro-fundo: #3A1D1A;
     --erro-texto: #F4A9A2;
@@ -167,6 +169,10 @@ body.branco, body.branco #app { background: var(--cartao); }
 .legenda-mes p:nth-child(3) { text-align: right; }
 .legenda-mes .num { color: var(--texto); font-weight: 600; }
 .legenda-mes .passa-texto, .legenda-mes .passa-texto .num { color: var(--erro-texto); }
+.legenda-mes .perto-texto, .legenda-mes .perto-texto .num { color: var(--alerta-destaque); }
+.pct-receitas { margin-left: 6px; font-size: 13px; color: var(--texto-2); }
+.pct-receitas.perto { color: var(--alerta-destaque); font-weight: 600; }
+.pct-receitas.passou { color: var(--erro-texto); font-weight: 600; }
 .ponto { display: inline-block; width: 8px; height: 8px; border-radius: 4px; margin-right: 5px; vertical-align: 1px; }
 .ponto.ef { background: var(--verde-barra); }
 .ponto.pr { background: var(--verde-previsto); }

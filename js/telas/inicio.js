@@ -76,14 +76,33 @@ function cartaoSaldo(app) {
   </section>`;
 }
 
+// Quanto das receitas do mês os gastos (efetivado mais previsto) já ocupam.
+// A partir de 90% está perto: sobra pouco. Acima de 100% passou.
+const PERTO_DAS_RECEITAS = 0.9;
+
+function usoDasReceitas(r) {
+  const ef = Math.max(0, r.gastos.efetivado), pr = Math.max(0, r.gastos.previsto);
+  const gastos = ef + pr, receitas = Math.max(0, r.receitas.total);
+  if (!receitas) return { ef, pr, gastos, receitas, nivel: 'sem', pct: null };
+  const fracao = gastos / receitas;
+  const nivel = gastos > receitas ? 'passou' : fracao >= PERTO_DAS_RECEITAS ? 'perto' : 'ok';
+  // Arredonda para baixo até 100% e para cima depois: nunca mostra 90% sem o
+  // aviso, nem 100% quando já passou.
+  const pct = nivel === 'passou' ? Math.ceil(fracao * 100) : Math.floor(fracao * 100);
+  return { ef, pr, gastos, receitas, nivel, pct };
+}
+
 function avisos(app, r) {
   if (app.mes !== app.hoje.slice(0, 7)) return '';
   const lista = R.avisos(app.ctx, app.quemVe);
-  const receitas = r.receitas.total, gastos = r.gastos.total;
-  const passa = receitas > 0 && gastos > receitas
-    ? `<div class="aviso">${ICONE.alerta}<span><strong>Gastos de ${esc(nomeMes(app.mes).split(' ')[0].toLowerCase())}</strong> passam das receitas em <span class="num">${moeda(gastos - receitas)}</span></span></div>` : '';
-  if (!lista.length && !passa) return '';
-  return `<section class="avisos" aria-label="Avisos">${passa}${lista.map(a => {
+  const u = usoDasReceitas(r), mes = esc(nomeMes(app.mes).split(' ')[0].toLowerCase());
+  const doMes = u.nivel === 'passou'
+    ? `<div class="aviso">${ICONE.alerta}<span><strong>Gastos de ${mes}</strong> passam das receitas em <span class="num">${moeda(u.gastos - u.receitas)}</span></span></div>`
+    : u.nivel === 'perto'
+    ? `<div class="aviso">${ICONE.alerta}<span><strong>Gastos de ${mes}</strong> já chegam a ${u.pct}% das receitas, sobram <span class="num">${moeda(u.receitas - u.gastos)}</span></span></div>`
+    : '';
+  if (!lista.length && !doMes) return '';
+  return `<section class="avisos" aria-label="Avisos">${doMes}${lista.map(a => {
     const alvo = a.item ? `data-acao="abrir-item" data-codigo="${esc(a.item.codigo)}"` : `data-acao="ir" data-rota="contas"`;
     return `<button class="aviso" ${alvo}>${ICONE.alerta}<span><strong>${esc(a.destaque)}</strong> ${esc(a.texto)}: <span class="num">${moeda(a.valor)}</span></span></button>`;
   }).join('')}</section>`;
@@ -107,15 +126,14 @@ function notaReceitas(r) {
 // cinza é a parte das receitas que ainda não tem gasto previsto. Quando os gastos
 // passam das receitas, o que passa fica vermelho, depois de um traço onde elas acabam.
 function barraDoMes(r) {
-  const ef = Math.max(0, r.gastos.efetivado), pr = Math.max(0, r.gastos.previsto);
-  const gastos = ef + pr, receitas = Math.max(0, r.receitas.total);
+  const { ef, pr, gastos, receitas, nivel } = usoDasReceitas(r);
   const escala = Math.max(gastos, receitas, 1);
   const pct = v => (v / escala * 100).toFixed(2) + '%';
   const passa = receitas && gastos > receitas ? gastos - receitas : 0;
   const rotulo = 'Gastos: ' + moeda(ef) + ' efetivado e ' + moeda(pr) + ' previsto' + (receitas ? ', de ' + moeda(receitas) + ' de receitas' : '');
   const terceira = !receitas ? '<p>sem receitas<br>neste mês</p>'
     : passa ? `<p class="passa-texto"><span class="ponto passa"></span>a mais<br><span class="num">${moeda(passa)}</span></p>`
-    : `<p><span class="ponto livre"></span>livre<br><span class="num">${moeda(receitas - gastos)}</span></p>`;
+    : `<p class="${nivel === 'perto' ? 'perto-texto' : ''}"><span class="ponto livre"></span>livre<br><span class="num">${moeda(receitas - gastos)}</span></p>`;
   return `<span class="barra-mes" role="img" aria-label="${esc(rotulo)}">
       <span class="ef" style="width:${pct(ef)}"></span><span class="pr" style="width:${pct(pr)}"></span>
       ${passa ? `<span class="passa" style="left:${pct(receitas)}"></span><span class="marca" style="left:${pct(receitas)}"></span>` : ''}
@@ -127,13 +145,18 @@ function barraDoMes(r) {
     </div>`;
 }
 
+function pctDasReceitas(r) {
+  const u = usoDasReceitas(r);
+  return u.pct === null ? '' : ` <span class="pct-receitas ${u.nivel}">${u.pct}% das receitas</span>`;
+}
+
 function resumo(app, r) {
   return `<section class="cartao" aria-label="Resumo do mês">
     <h2>Resumo do mês</h2>
     <div class="linha"><p>Receitas</p><p class="num forte">${moeda(r.receitas.total)}</p></div>
     ${notaReceitas(r)}
     <div style="display:flex;flex-direction:column;gap:8px">
-      <div class="linha"><p>Gastos</p><p class="num forte">${moeda(r.gastos.total)}</p></div>
+      <div class="linha"><p>Gastos${pctDasReceitas(r)}</p><p class="num forte">${moeda(r.gastos.total)}</p></div>
       ${barraDoMes(r)}
     </div>
   </section>`;

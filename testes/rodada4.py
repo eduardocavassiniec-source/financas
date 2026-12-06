@@ -69,6 +69,10 @@ with sync_playwright() as pw:
     ok(edu.query_selector('.barra-mes .ef') and edu.query_selector('.barra-mes .pr'), 'barra do mês: efetivado e previsto na barra')
     ok('livre' in edu.inner_text('.legenda-mes') and None not in legenda and sum(legenda) == receitas,
        f'barra do mês: efetivado, previsto e livre somam as receitas ({legenda} = {receitas})')
+    gastos = centavos(resumo.split('Gastos')[1].split('das receitas')[-1])
+    pct_txt = edu.inner_text('.pct-receitas')
+    ok(pct_txt == f'{gastos * 100 // receitas}% das receitas' and 'ok' in edu.get_attribute('.pct-receitas', 'class'),
+       f'gastos: mostra a porcentagem das receitas ({pct_txt})')
     fundo_pr = edu.eval_on_selector('.cat .barra-dupla .pr', 'e => getComputedStyle(e).backgroundImage')
     ok(fundo_pr == 'none', 'categorias: o previsto é verde claro, sem listra')
     edu.screenshot(path=f'{SAIDA}/01-inicio.png')
@@ -143,13 +147,31 @@ with sync_playwright() as pw:
     ok('R$ 920,00' not in edu.inner_text('[aria-label="Falta pagar e receber"]'), 'fevereiro: o VR do Eduardo não aparece em "Falta pagar e receber"')
     c.close()
 
+    # Perto das receitas (95%): porcentagem e "livre" em amarelo, e aviso no topo.
+    c, edu = celular(nav)
+    resumo = edu.inner_text('[aria-label="Resumo do mês"]')
+    receitas = centavos(resumo.split('Receitas')[1]); gastos = centavos(resumo.split('Gastos')[1].split('das receitas')[-1])
+    falta95 = receitas * 95 // 100 - gastos
+    c.close()
+    gravar([{'aba': 'lancamentos', 'tipo': 'inserir', 'chave': 'LPERTOTS', 'grupo': 'r4p', 'dados': {
+        'codigo': 'LPERTOTS', 'data': '2026-12-21', 'tipo': 'despesa', 'nome': 'Perto Teste', 'categoria': 'Moradia', 'valor': falta95 / 100,
+        'conta': 'Inter Eduardo', 'destino': '', 'fatura': '', 'deQuem': 'Eduardo', 'parteE': falta95 / 100, 'parteG': 0, 'situacao': 'previsto'}}])
+    c, edu = celular(nav)
+    ok(edu.inner_text('.pct-receitas') == '95% das receitas' and 'perto' in edu.get_attribute('.pct-receitas', 'class'), 'perto: "95% das receitas" em amarelo')
+    ok('já chegam a 95% das receitas' in edu.inner_text('[aria-label="Avisos"]'), 'perto: aviso "Gastos de dezembro já chegam a 95% das receitas"')
+    ok(edu.query_selector('.legenda-mes .perto-texto') is not None, 'perto: o "livre" fica amarelo')
+    edu.screenshot(path=f'{SAIDA}/05a-perto.png')
+    c.close()
+    gravar([{'aba': 'lancamentos', 'tipo': 'apagar', 'chave': 'LPERTOTS', 'grupo': 'r4q', 'dados': {'codigo': 'LPERTOTS'}}])
+
     # Gastos passando das receitas: barra vermelha no fim, "a mais" e aviso só no mês atual.
     r = gravar([{'aba': 'lancamentos', 'tipo': 'inserir', 'chave': 'LGRANDETS', 'grupo': 'r4b', 'dados': {
         'codigo': 'LGRANDETS', 'data': '2026-12-20', 'tipo': 'despesa', 'nome': 'Reforma Teste', 'categoria': 'Moradia', 'valor': 20000,
         'conta': 'Inter Eduardo', 'destino': '', 'fatura': '', 'deQuem': 'Casal', 'parteE': 10000, 'parteG': 10000, 'situacao': 'previsto'}}])
     c, edu = celular(nav)
     resumo = edu.inner_text('[aria-label="Resumo do mês"]')
-    receitas = centavos(resumo.split('Receitas')[1]); gastos = centavos(resumo.split('Gastos')[1])
+    receitas = centavos(resumo.split('Receitas')[1]); gastos = centavos(resumo.split('Gastos')[1].split('das receitas')[-1])
+    ok('passou' in edu.get_attribute('.pct-receitas', 'class') and int(edu.inner_text('.pct-receitas').split('%')[0]) > 100, 'passou: a porcentagem fica vermelha, acima de 100%')
     ok(edu.query_selector('.barra-mes .passa') is not None and 'a mais' in edu.inner_text('.legenda-mes'), 'barra do mês: o que passa das receitas fica vermelho, com "a mais"')
     ok(centavos(edu.inner_text('.legenda-mes p:nth-child(3)')) == gastos - receitas, 'barra do mês: "a mais" é gastos menos receitas')
     avisos = edu.inner_text('[aria-label="Avisos"]')
