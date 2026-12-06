@@ -1,7 +1,7 @@
 // Guarda as telas no celular para o app abrir na hora, mesmo sem internet.
 // A cada publicação, mude a VERSAO (a mesma de js/config.js): é ela que faz
 // os celulares baixarem a versão nova.
-const VERSAO = '2026-12-06.3';
+const VERSAO = '2026-12-06.4';
 const CACHE = 'financas-' + VERSAO;
 const ARQUIVOS = [
   './', 'index.html', 'estilo.css', 'manifest.webmanifest',

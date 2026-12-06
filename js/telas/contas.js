@@ -1,15 +1,15 @@
 // Contas e cartões: saldos de hoje e do fim do mês, limites e faturas.
 
 import { R, esc, moeda, ICONE, mesCurto, dataCurta } from '../formato.js';
-import { tituloComVisao, barraVR } from './comum.js';
+import { tituloComVisao, barraVR, classeTabela } from './comum.js';
 import * as Acoes from '../acoes.js';
 import * as Lancar from './lancar.js';
 
 function linhaConta(app, c, hoje, fim, rotulo, forte) {
   return `<button class="lin" data-acao="ver-conta" data-nome="${esc(c.nome)}">
-    <div><p style="font-weight:${forte ? 700 : 500}">${esc(c.nome)}</p><p class="lbl">${esc(rotulo)}</p></div>
-    <p class="num direita" style="font-weight:${forte ? 700 : 500}">${moeda(hoje)}</p>
-    <p class="num direita" style="font-weight:${forte ? 700 : 500};color:var(--texto-2)">${moeda(fim)}</p></button>`;
+    <p class="nome" style="font-weight:${forte ? 700 : 500}">${esc(c.nome)}</p><p class="lbl sub">${esc(rotulo)}</p>
+    <p class="num direita hoje${hoje < 0 ? ' negativo' : ''}" style="font-weight:${forte ? 700 : 500}">${moeda(hoje)}</p>
+    <p class="num direita fim${fim < 0 ? ' negativo' : ' cinza'}" style="font-weight:${forte ? 700 : 500}">${moeda(fim)}</p></button>`;
 }
 
 function contas(app) {
@@ -18,17 +18,21 @@ function contas(app) {
   if (!lista.length) return `<section class="cartao"><h2>Contas</h2><p class="vazio">Nenhuma conta cadastrada. Cadastre em Mais, Contas e cartões.</p></section>`;
   const correntes = lista.filter(c => !c.ehVR), vrs = lista.filter(c => c.ehVR);
   let totHoje = 0, totFim = 0, h = '';
+  const valores = [];
   correntes.forEach(c => {
     const hoje = R.saldoDaConta(ctx, c.nome, app.hoje), fim = R.saldoFimDoMes(ctx, c.nome);
     totHoje += hoje; totFim += fim;
-    h += linhaConta(app, c, hoje, fim, c.nome === 'Carteira' ? 'do ' + c.dono : 'conta corrente');
+    valores.push(hoje, fim);
+    // Toda linha desta tabela é conta corrente; só a carteira ganha o dono embaixo.
+    h += linhaConta(app, c, hoje, fim, c.nome === 'Carteira' ? 'do ' + c.dono : '');
   });
   if (correntes.length > 1) {
-    h += `<div class="lin" style="cursor:default"><div><p style="font-weight:700">Total</p><p class="lbl">contas correntes</p></div>
-      <p class="num direita" style="font-weight:700">${moeda(totHoje)}</p><p class="num direita" style="font-weight:700">${moeda(totFim)}</p></div>`;
+    h += `<div class="lin" style="cursor:default"><p class="nome" style="font-weight:700">Total</p><p class="lbl sub"></p>
+      <p class="num direita hoje${totHoje < 0 ? ' negativo' : ''}" style="font-weight:700">${moeda(totHoje)}</p><p class="num direita fim${totFim < 0 ? ' negativo' : ''}" style="font-weight:700">${moeda(totFim)}</p></div>`;
+    valores.push(totHoje, totFim);
   }
   h += vrs.map(c => barraVR(app, c, `data-acao="ver-conta" data-nome="${esc(c.nome)}"`)).join('');
-  return `<section class="cartao justo tabela-contas" aria-label="Contas">
+  return `<section class="cartao justo ${classeTabela(valores)}" aria-label="Contas">
     <div class="cab"><h2>Contas</h2><p class="lbl direita">${correntes.length ? 'hoje' : ''}</p><p class="lbl direita">${correntes.length ? 'fim do mês' : ''}</p></div>
     ${h}
     <div class="botoes" style="padding-top:8px"><button class="botao-borda" data-acao="transferir">Transferir</button><button class="botao-borda" data-acao="ajustar-saldo">Ajustar saldo</button></div>

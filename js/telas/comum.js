@@ -104,6 +104,13 @@ export function falhaSeVazio(lista, texto) {
 
 // VR em barra: o 100% é o último crédito, a parte cheia é o que já foi usado.
 // "acao" diz o que o toque faz (abrir a conta ou ir para a tela Contas).
+// Tabela de saldos: com número de seis dígitos ou mais, o nome sobe sozinho
+// para a linha de cima e os números ficam embaixo dele, sem encostar.
+export function classeTabela(valores) {
+  const longo = valores.some(v => moeda(v).length >= 13);
+  return 'tabela-contas' + (longo ? ' empilhada' : '');
+}
+
 export function barraVR(app, conta, acao) {
   const u = R.usoVR(app.ctx, conta.nome);
   const renova = u.proximo ? 'renova em ' + dataCurta(u.proximo.data) : 'VR';
@@ -111,6 +118,6 @@ export function barraVR(app, conta, acao) {
     <div class="linha"><div><p style="font-weight:600">${esc(conta.nome)}</p><p class="lbl">${esc(renova)}</p></div>
       <div style="text-align:right"><p class="num forte">${moeda(u.saldo)}</p><p class="lbl">disponível</p></div></div>
     <span class="barra-vr" role="img" aria-label="${u.pct}% usado"><span style="width:${u.pct}%"></span></span>
-    <div class="linha"><p class="lbl">usado ${moeda(u.usado)} (${u.pct}%)</p><p class="lbl">total ${moeda(u.total)} (100%)</p></div>
+    <div class="linha"><p class="lbl">usado ${moeda(u.usado)} (${u.pct}%)</p><p class="lbl">de ${moeda(u.total)} (100%)</p></div>
   </button>`;
 }

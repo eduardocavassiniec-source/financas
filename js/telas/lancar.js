@@ -638,7 +638,8 @@ function montarOps(app, f) {
   if (f.modo === 'mes') {
     const dados = linha(Object.assign({}, base, partes(app, f, valorCent, pagador), {
       codigo: f.codigo || R.novoCodigo('L'), data: f.dataOcorrencia, valor: R.real(valorCent), recorrencia: rec.codigo,
-      situacao: ehCartao || f.dataOcorrencia <= app.hoje ? 'efetivado' : 'previsto', fatura: ehCartao ? R.faturaDaData(c, f.dataOcorrencia) : ''
+      // A que entra sozinha continua sem pedir confirmação, mesmo mudada só neste mês.
+      situacao: ehCartao || rec._auto || f.dataOcorrencia <= app.hoje ? 'efetivado' : 'previsto', fatura: ehCartao ? R.faturaDaData(c, f.dataOcorrencia) : ''
     }));
     if (f.codigo) return [op('alterar', 'lancamentos', dados, g, { fp: (f.original._bruta && f.original._bruta._fp) || '' })];
     return [op('inserir', 'lancamentos', dados, g)];
@@ -648,7 +649,9 @@ function montarOps(app, f) {
   const d = f.dataOcorrencia;
   const novaRegra = {
     nome: base.nome, tipo: f.tipo, categoria: f.categoria, conta: f.conta, deQuem: f.deQuem, pctE: pctDaRecorrencia(app, f),
-    frequencia: rec.frequencia, valor: R.real(f.valorCent), valorE: f.estimado ? 'estimado' : 'fixo', obs: base.obs
+    frequencia: rec.frequencia, valor: R.real(f.valorCent), valorE: f.estimado ? 'estimado' : 'fixo', obs: base.obs,
+    // A regra nova herda o "entra sozinha" da antiga (o VR que muda de valor continua entrando sozinho).
+    automatica: rec.automatica || ''
   };
   const ops = [];
   if (d <= rec.inicio) {

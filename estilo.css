@@ -13,6 +13,8 @@
   --verde-escuro: #0A4F49;   /* texto em cima do verde-claro */
   --verde-claro: #D8EFEC;
   --verde-listra: #8FC3BC;
+  --verde-previsto: #9CCFC7;  /* parte prevista das barras */
+  --erro-barra: #D0473D;      /* o que passa do limite numa barra */
   --sobre-verde: #FFFFFF;
   --sobre-verde-2: #D8EFEC;
   --texto: #17191C;
@@ -49,6 +51,8 @@
     --verde-escuro: #9ADFD3;
     --verde-claro: #143A35;
     --verde-listra: #2D6A62;
+    --verde-previsto: #2C6E66;
+    --erro-barra: #E0675D;
     --sobre-verde-2: #CDEBE6;
     --texto: #E7EBE9;
     --texto-2: #9EA7A3;
@@ -146,11 +150,28 @@ body.branco, body.branco #app { background: var(--cartao); }
 .aviso svg { width: 20px; height: 20px; flex-shrink: 0; color: var(--alerta-forte); }
 .faixa-erro { background: var(--erro-fundo); color: var(--erro-texto); border-radius: 14px; padding: 12px 14px; font-size: 14px; display: flex; gap: 10px; align-items: center; justify-content: space-between; border: 0; text-align: left; width: 100%; }
 .faixa-erro strong { font-weight: 600; }
+.faixa-alerta { background: var(--alerta-fundo); color: var(--alerta-texto); border-radius: 14px; padding: 12px 14px; font-size: 14px; display: flex; flex-direction: column; gap: 10px; }
+.faixa-alerta .linha { align-items: center; }
 
 /* Resumo */
 .barra-dupla { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--cinza); }
 .barra-dupla .ef { background: var(--verde-barra); }
-.barra-dupla .pr { background: repeating-linear-gradient(45deg, var(--verde-listra) 0 4px, var(--cinza) 4px 8px); }
+.barra-dupla .pr { background: var(--verde-previsto); }
+.barra-mes { position: relative; display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--cinza); }
+.barra-mes .ef { background: var(--verde-barra); }
+.barra-mes .pr { background: var(--verde-previsto); }
+.barra-mes .passa { position: absolute; top: 0; bottom: 0; right: 0; background: var(--erro-barra); }
+.barra-mes .marca { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--cartao); }
+.legenda-mes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; font-size: 13px; line-height: 1.4; color: var(--texto-2); }
+.legenda-mes p:nth-child(2) { text-align: center; }
+.legenda-mes p:nth-child(3) { text-align: right; }
+.legenda-mes .num { color: var(--texto); font-weight: 600; }
+.legenda-mes .passa-texto, .legenda-mes .passa-texto .num { color: var(--erro-texto); }
+.ponto { display: inline-block; width: 8px; height: 8px; border-radius: 4px; margin-right: 5px; vertical-align: 1px; }
+.ponto.ef { background: var(--verde-barra); }
+.ponto.pr { background: var(--verde-previsto); }
+.ponto.livre { background: var(--cinza-2); }
+.ponto.passa { background: var(--erro-barra); }
 .num.negativo { color: var(--erro-texto); }
 
 /* Gastos por categoria */
@@ -176,8 +197,11 @@ body.branco, body.branco #app { background: var(--cartao); }
 .item.pendente .valor::after { content: ' •'; color: var(--alerta-forte); }
 
 /* Falta pagar e receber */
-.falta { display: flex; align-items: center; gap: 10px; }
-.falta .meio { flex: 1; min-width: 0; }
+/* Falta pagar: nome e detalhes à esquerda; valor em cima e Confirmar embaixo, à direita. */
+.falta { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 6px; align-items: center; }
+.falta .meio { grid-column: 1; grid-row: 1 / span 2; min-width: 0; align-self: start; }
+.falta > .num { grid-column: 2; grid-row: 1; text-align: right; }
+.falta > .pilula { grid-column: 2; grid-row: 2; justify-self: end; }
 
 /* Botões */
 .botao { width: 100%; height: 52px; border: 0; border-radius: 14px; background: var(--verde); color: var(--sobre-verde); display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; font-weight: 600; }
@@ -275,10 +299,28 @@ body.branco, body.branco #app { background: var(--cartao); }
 /* VR */
 
 /* Contas */
-.tabela-contas .cab, .tabela-contas .lin { display: grid; grid-template-columns: minmax(0, 1fr) 96px 96px; gap: 8px; align-items: center; }
+/* Tabela de saldos: as colunas dos números têm a largura do maior número, a mesma em todas as linhas. */
+.tabela-contas { display: grid; grid-template-columns: minmax(0, 1fr) max-content max-content; }
+.cartao.tabela-contas { column-gap: 14px; row-gap: 4px; }
+.tabela-contas > * { grid-column: 1 / -1; }
+.tabela-contas > .cab, .tabela-contas > .lin { display: grid; grid-template-columns: subgrid; align-items: center; row-gap: 0; }
 .tabela-contas .lin { padding: 10px 0; font-size: 14px; border-bottom: 1px solid var(--linha); border-top: 0; border-left: 0; border-right: 0; background: transparent; text-align: left; width: 100%; }
 .tabela-contas .lin:last-of-type { border-bottom: 0; }
 .tabela-contas .direita { text-align: right; }
+.tabela-contas .num { white-space: nowrap; }
+.tabela-contas .lin .nome { grid-column: 1; grid-row: 1; min-width: 0; }
+.tabela-contas .lin .sub { grid-column: 1; grid-row: 2; min-width: 0; }
+.tabela-contas .lin .hoje { grid-column: 2; grid-row: 1 / span 2; }
+.tabela-contas .lin .fim { grid-column: 3; grid-row: 1 / span 2; }
+/* Número grande ou tela estreita: o nome vai sozinho em cima e os números descem para a linha de baixo. */
+.tabela-contas.empilhada .lin .nome { grid-column: 1 / -1; }
+.tabela-contas.empilhada .lin .hoje, .tabela-contas.empilhada .lin .fim { grid-row: 2; align-self: baseline; }
+@media (max-width: 374px) {
+  .tabela-contas .lin .nome { grid-column: 1 / -1; }
+  .tabela-contas .lin .hoje, .tabela-contas .lin .fim { grid-row: 2; align-self: baseline; }
+  .dica-larga { display: none; }
+  .titulo-visao h1 { font-size: 22px; }
+}
 .limite { height: 8px; border-radius: 4px; background: var(--cinza); overflow: hidden; }
 .limite > div { height: 8px; background: var(--verde-barra); }
 .fatura-caixa { background: var(--fundo); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }

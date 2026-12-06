@@ -38,9 +38,19 @@ export const app = {
   _ctx: null,
   _sujo: true,
 
-  get ctx() {
+  // Virada do dia com o app aberto. Quem olhava o mês de hoje passa para o mês
+  // novo; quem tinha ido a outro mês continua nele.
+  atualizarDia() {
     const hoje = hojeSP();
-    if (hoje !== this.hoje) { this.hoje = hoje; this._sujo = true; }
+    if (hoje === this.hoje) return false;
+    const mesAntes = this.hoje.slice(0, 7), mesAgora = hoje.slice(0, 7);
+    if (this.mes === mesAntes && mesAgora !== mesAntes) this.mes = mesAgora;
+    this.hoje = hoje;
+    this._sujo = true;
+    return true;
+  },
+  get ctx() {
+    this.atualizarDia();
     if (this._sujo || !this._ctx) {
       this._ctx = R.criarContexto(Dados.vista(), this.hoje);
       this._sujo = false;
@@ -497,7 +507,12 @@ async function comecar() {
   document.addEventListener('change', digitacaoGeral);
   window.addEventListener('popstate', () => { app._profundidade = Math.max(0, app._profundidade - 1); app._entrada = 'entra-esquerda'; app.aoMudarRota(); });
   window.addEventListener('online', () => Dados.sincronizar());
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { app._sujo = true; Dados.sincronizar(); } });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (app.atualizarDia() && !app.folhaAberta) app.render(false);
+    app._sujo = true;
+    Dados.sincronizar();
+  });
   setInterval(() => { if (!document.hidden) Dados.sincronizar(); }, 90000);
   puxarParaAtualizar();
 

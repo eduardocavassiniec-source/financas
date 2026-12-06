@@ -187,10 +187,16 @@ export function pagarFatura(app, nome, mes) {
 
 export function ajustarFatura(app, nome, mes) {
   const f = R.faturaDoCartao(app.ctx, nome, mes);
+  // O banco só mostra o que já aconteceu: recorrência que ainda vai cair fica fora da comparação.
+  const futuras = f.itens.filter(it => it.virtual && it.data > app.hoje);
+  const ateHoje = f.itens.filter(it => !(it.virtual && it.data > app.hoje)).reduce((s, it) => s + it._c, 0);
+  const foraTexto = futuras.length
+    ? `<p class="lbl">Fica fora da comparação o que ainda vai cair: ${futuras.map(it => esc(it.nome) + ' em ' + dataCurta(it.data) + ', ' + moeda(it._c)).join('; ')}.</p>` : '';
   app.abrirFolha({
     manter: true,
-    html: `<div><h2>Ajustar a fatura de ${mesCurto(mes)}</h2><p class="lbl">${esc(nome)} · no app, ${moeda(f.total)}</p></div>
+    html: `<div><h2>Ajustar a fatura de ${mesCurto(mes)}</h2><p class="lbl">${esc(nome)} · no app, ${moeda(ateHoje)}${futuras.length ? ' até hoje' : ''}</p></div>
       <p class="explica">Digite o total que o banco mostra nesta fatura. O app grava a diferença como ajuste, que não conta como gasto de nenhuma categoria.</p>
+      ${foraTexto}
       <label class="campo-coluna" style="padding:0"><span class="lbl">Total no banco</span>
       <input class="entrada num" inputmode="decimal" data-folha="valor" placeholder="0,00"></label>
       <p class="erro-texto" data-folha="erro"></p>
@@ -200,7 +206,7 @@ export function ajustarFatura(app, nome, mes) {
       sim: (alvo, ev, el) => {
         const n = lerNumero(el.querySelector('[data-folha="valor"]').value);
         if (n === null) { el.querySelector('[data-folha="erro"]').textContent = 'Digite o total, por exemplo 1.840,20.'; return; }
-        const dif = R.cent(n) - f.total;
+        const dif = R.cent(n) - ateHoje;
         app.fecharFolha();
         if (!dif) { app.recado('A fatura já bate com o banco.'); return; }
         const codigo = R.novoCodigo('L');
@@ -224,17 +230,30 @@ export function ajustarSaldo(app, nomeInicial) {
       <label class="campo-coluna" style="padding:0"><span class="lbl">Saldo no banco hoje</span>
       <input class="entrada num" inputmode="decimal" data-folha="valor" placeholder="0,00"></label>
       <p class="lbl" data-folha="app"></p>
+      <div data-folha="atrasados"></div>
       <p class="erro-texto" data-folha="erro"></p>
       <button class="botao" data-acao="sim">Ajustar</button>`,
     aoMontar: el => {
       const mostrar = () => {
         const nome = el.querySelector('[data-folha="conta"]').value;
         el.querySelector('[data-folha="app"]').textContent = nome ? 'No app, hoje: ' + moeda(R.saldoDaConta(app.ctx, nome, app.hoje)) : '';
+        // O que já devia ter saído ou entrado e ainda não foi confirmado: se o ajuste
+        // cobrir a diferença, a confirmação de depois tiraria o valor outra vez.
+        const atrasados = nome ? R.pendentes(app.ctx, '0000-01-01', app.hoje, n => n === nome).filter(it => !it.auto) : [];
+        el.querySelector('[data-folha="atrasados"]').innerHTML = atrasados.length
+          ? `<div class="faixa-alerta"><p>Ainda sem confirmação nesta conta. Se já ${atrasados.length === 1 ? 'aconteceu' : 'aconteceram'} no banco, confirme antes de ajustar:</p>
+            ${atrasados.map(it => `<div class="linha"><span>${esc(it.nome)}, ${dataCurta(it.data)}<br><span class="num">${moeda(it._c)}</span></span>
+              <button class="botao-borda pilula" data-acao="confirmar-atrasado" data-codigo="${esc(it.codigo)}">Confirmar</button></div>`).join('')}</div>`
+          : '';
       };
       el.querySelector('[data-folha="conta"]').addEventListener('change', mostrar);
       mostrar();
     },
     acoes: {
+      'confirmar-atrasado': alvo => {
+        const it = itemPorCodigo(app, alvo.dataset.codigo);
+        if (it) confirmar(app, it);
+      },
       sim: (alvo, ev, el) => {
         const nome = el.querySelector('[data-folha="conta"]').value;
         const n = lerNumero(el.querySelector('[data-folha="valor"]').value);

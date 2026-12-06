@@ -2,7 +2,7 @@
 // categorias e o que falta pagar e receber.
 
 import { R, esc, moeda, ICONE, dataCurta, nomeMes, mesCurto } from '../formato.js';
-import { linhaMesVisao, barraVR } from './comum.js';
+import { linhaMesVisao, barraVR, classeTabela } from './comum.js';
 import * as Acoes from '../acoes.js';
 
 export function textoDivida(app, total) {
@@ -34,9 +34,9 @@ function faixaProblemas(app) {
 function linhaSaldo(nome, rotulo, hoje, fim, forte) {
   const peso = forte ? 700 : 500;
   return `<button class="lin" data-acao="ir" data-rota="contas">
-    <div><p style="font-weight:${peso}">${esc(nome)}</p><p class="lbl">${esc(rotulo)}</p></div>
-    <p class="num direita" style="font-weight:${peso}">${moeda(hoje)}</p>
-    <p class="num direita" style="font-weight:${peso};color:var(--texto-2)">${moeda(fim)}</p></button>`;
+    <p class="nome" style="font-weight:${peso}">${esc(nome)}</p><p class="lbl sub">${esc(rotulo)}</p>
+    <p class="num direita hoje${hoje < 0 ? ' negativo' : ''}" style="font-weight:${peso}">${moeda(hoje)}</p>
+    <p class="num direita fim${fim < 0 ? ' negativo' : ' cinza'}" style="font-weight:${peso}">${moeda(fim)}</p></button>`;
 }
 
 function cartaoSaldo(app) {
@@ -44,19 +44,20 @@ function cartaoSaldo(app) {
   const minhas = ctx.listaContas.filter(c => c.ativa && (!app.quemVe || c.dono === app.quemVe));
   const correntes = minhas.filter(c => !c.ehVR), vrs = minhas.filter(c => c.ehVR);
   // Uma conta: o nome dela embaixo. Várias: a soma, com o detalhe na tela Contas.
-  const detalhe = (n, nome) => (n === 1 ? nome : 'soma de ' + n + ' contas');
+  const detalhe = (n, nome) => (n === 1 ? nome : n + ' contas');
   if (app.mes === mesHoje) {
     if (!minhas.length) return '';
-    let h = '';
+    let h = '', valores = [];
     if (correntes.length) {
       let hoje = 0, fim = 0;
       correntes.forEach(c => { hoje += R.saldoDaConta(ctx, c.nome, app.hoje); fim += R.saldoFimDoMes(ctx, c.nome); });
       h += linhaSaldo('Conta corrente', detalhe(correntes.length, correntes[0].nome), hoje, fim, true);
+      valores = [hoje, fim];
     }
     const cab = correntes.length
       ? `<div class="cab"><h2>Saldo</h2><p class="lbl direita">hoje</p><p class="lbl direita">fim do mês</p></div>`
       : `<div class="cab"><h2>Saldo</h2></div>`;
-    return `<section class="cartao justo tabela-contas" aria-label="Saldo">${cab}${h}
+    return `<section class="cartao justo ${classeTabela(valores)}" aria-label="Saldo">${cab}${h}
       ${vrs.map(c => barraVR(app, c, 'data-acao="ir" data-rota="contas"')).join('')}</section>`;
   }
   let total = 0, n = 0, nome = '';
@@ -75,10 +76,14 @@ function cartaoSaldo(app) {
   </section>`;
 }
 
-function avisos(app) {
+function avisos(app, r) {
+  if (app.mes !== app.hoje.slice(0, 7)) return '';
   const lista = R.avisos(app.ctx, app.quemVe);
-  if (!lista.length) return '';
-  return `<section class="avisos" aria-label="Avisos">${lista.map(a => {
+  const receitas = r.receitas.total, gastos = r.gastos.total;
+  const passa = receitas > 0 && gastos > receitas
+    ? `<div class="aviso">${ICONE.alerta}<span><strong>Gastos de ${esc(nomeMes(app.mes).split(' ')[0].toLowerCase())}</strong> passam das receitas em <span class="num">${moeda(gastos - receitas)}</span></span></div>` : '';
+  if (!lista.length && !passa) return '';
+  return `<section class="avisos" aria-label="Avisos">${passa}${lista.map(a => {
     const alvo = a.item ? `data-acao="abrir-item" data-codigo="${esc(a.item.codigo)}"` : `data-acao="ir" data-rota="contas"`;
     return `<button class="aviso" ${alvo}>${ICONE.alerta}<span><strong>${esc(a.destaque)}</strong> ${esc(a.texto)}: <span class="num">${moeda(a.valor)}</span></span></button>`;
   }).join('')}</section>`;
@@ -98,16 +103,38 @@ function notaReceitas(r) {
   return partes.length ? `<p class="lbl" style="margin-top:-8px">${partes.join(', ')}</p>` : '';
 }
 
+// Gastos contra as receitas do mês. O cheio já saiu, o claro está previsto e o
+// cinza é a parte das receitas que ainda não tem gasto previsto. Quando os gastos
+// passam das receitas, o que passa fica vermelho, depois de um traço onde elas acabam.
+function barraDoMes(r) {
+  const ef = Math.max(0, r.gastos.efetivado), pr = Math.max(0, r.gastos.previsto);
+  const gastos = ef + pr, receitas = Math.max(0, r.receitas.total);
+  const escala = Math.max(gastos, receitas, 1);
+  const pct = v => (v / escala * 100).toFixed(2) + '%';
+  const passa = receitas && gastos > receitas ? gastos - receitas : 0;
+  const rotulo = 'Gastos: ' + moeda(ef) + ' efetivado e ' + moeda(pr) + ' previsto' + (receitas ? ', de ' + moeda(receitas) + ' de receitas' : '');
+  const terceira = !receitas ? '<p>sem receitas<br>neste mês</p>'
+    : passa ? `<p class="passa-texto"><span class="ponto passa"></span>a mais<br><span class="num">${moeda(passa)}</span></p>`
+    : `<p><span class="ponto livre"></span>livre<br><span class="num">${moeda(receitas - gastos)}</span></p>`;
+  return `<span class="barra-mes" role="img" aria-label="${esc(rotulo)}">
+      <span class="ef" style="width:${pct(ef)}"></span><span class="pr" style="width:${pct(pr)}"></span>
+      ${passa ? `<span class="passa" style="left:${pct(receitas)}"></span><span class="marca" style="left:${pct(receitas)}"></span>` : ''}
+    </span>
+    <div class="legenda-mes">
+      <p><span class="ponto ef"></span>efetivado<br><span class="num">${moeda(ef)}</span></p>
+      <p><span class="ponto pr"></span>previsto<br><span class="num">${moeda(pr)}</span></p>
+      ${terceira}
+    </div>`;
+}
+
 function resumo(app, r) {
-  const g = r.gastos;
   return `<section class="cartao" aria-label="Resumo do mês">
     <h2>Resumo do mês</h2>
     <div class="linha"><p>Receitas</p><p class="num forte">${moeda(r.receitas.total)}</p></div>
     ${notaReceitas(r)}
-    <div style="display:flex;flex-direction:column;gap:6px">
-      <div class="linha"><p>Gastos</p><p class="num forte">${moeda(g.total)}</p></div>
-      ${barra(g.efetivado, g.previsto, g.total)}
-      <div class="linha"><p class="lbl">efetivado ${moeda(g.efetivado)}</p><p class="lbl">previsto ${moeda(g.previsto)}</p></div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="linha"><p>Gastos</p><p class="num forte">${moeda(r.gastos.total)}</p></div>
+      ${barraDoMes(r)}
     </div>
   </section>`;
 }
@@ -116,7 +143,7 @@ function categorias(app, r) {
   if (!r.categorias.length) return `<section class="cartao"><h2>Gastos por categoria</h2><p class="vazio">Nenhum gasto neste mês ainda.</p></section>`;
   const maximo = r.categorias[0].total;
   return `<section class="cartao" aria-label="Gastos por categoria">
-    <div class="linha"><h2>Gastos por categoria</h2><p class="lbl">toque para ver por nome</p></div>
+    <div class="linha"><h2>Gastos por categoria</h2><p class="lbl dica-larga">toque para ver por nome</p></div>
     <div style="display:flex;flex-direction:column;gap:2px">${r.categorias.map(c => `
       <button class="cat" data-acao="categoria" data-nome="${esc(c.nome)}"><span>${esc(c.nome)}</span>${barra(c.efetivado, c.previsto, maximo)}<span class="num" style="text-align:right">${moeda(c.total)}</span></button>`).join('')}
     </div></section>`;
@@ -127,10 +154,15 @@ function falta(app) {
   const linhas = lista.map(it => {
     const atrasado = it.data < app.hoje;
     const quando = (it.tipo === 'receita' ? (atrasado ? 'era para ' : 'recebe ') : (atrasado ? 'venceu ' : 'vence ')) + dataCurta(it.data) + (it.estimado ? ', estimado' : '');
+    // O valor é o que sai ou entra na conta, igual ao aviso e à confirmação. Na
+    // visão individual, a parte da pessoa vai embaixo quando é diferente.
+    const parte = app.quemVe && (it.tipo === 'despesa' || it.tipo === 'receita') ? (app.quemVe === 'Eduardo' ? it._e : it._g) : null;
+    const suaParte = parte !== null && parte !== it._c ? ', sua parte ' + moeda(parte) : '';
+    const tag = atrasado ? '<span class="tag alerta">atrasado</span>' : (it.tipo === 'receita' ? '<span class="tag verde">a receber</span>' : '');
     return `<div class="falta"><button class="meio" data-acao="abrir-item" data-codigo="${esc(it.codigo)}" style="border:0;background:transparent;text-align:left;padding:0">
-        <p style="font-weight:500">${esc(it.nome)}${atrasado ? '<span class="tag alerta">atrasado</span>' : ''}${it.tipo === 'receita' ? '<span class="tag verde">a receber</span>' : ''}</p>
-        <p class="lbl">${esc(quando)}</p></button>
-      <p class="num forte">${moeda(app.quemVe ? (app.quemVe === 'Eduardo' ? it._e : it._g) : it._c)}</p>
+        <p style="font-weight:500">${esc(it.nome)}</p>
+        <p class="lbl">${esc(quando + suaParte)}${tag}</p></button>
+      <p class="num forte">${moeda(it._c)}</p>
       <button class="botao-borda pilula" data-acao="confirmar" data-codigo="${esc(it.codigo)}">Confirmar</button></div>`;
   }).join('');
   return `<section class="cartao" aria-label="Falta pagar e receber"><h2>Falta pagar e receber</h2>
@@ -146,7 +178,7 @@ export function render(app) {
     ${semCadastro ? `<button class="faixa-erro" data-acao="ir" data-rota="ponto" style="background:var(--verde-claro);color:var(--verde-escuro)"><span><strong>Falta o ponto de partida.</strong> Cadastre contas, cartões e saldos para começar.</span><span>Abrir</span></button>` : ''}
     ${faixaProblemas(app)}
     ${cartaoSaldo(app)}
-    ${avisos(app)}
+    ${avisos(app, r)}
     ${resumo(app, r)}
     ${categorias(app, r)}
     ${falta(app)}
