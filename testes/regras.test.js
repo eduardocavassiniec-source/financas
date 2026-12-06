@@ -358,3 +358,28 @@ test('impressão digital e grupos batem dos dois lados', () => {
   assert.equal(R.somaDoGrupo(['00000001', '00000002']), '3.2');
   assert.match(R.novoCodigo('L'), /^L[2-9A-HJ-NP-Z]{8}$/);
 });
+
+test('saldo no fim de um mês qualquer: previsão nos futuros, o que havia nos passados', () => {
+  const abas = abasBase('2026-12-01');
+  rec(abas, { nome: 'Aluguel', categoria: 'Moradia', conta: 'Inter Eduardo', inicio: '2026-12-10', valor: 2500 });
+  rec(abas, { nome: 'Salário', tipo: 'receita', categoria: 'Salário', conta: 'Inter Eduardo', deQuem: 'Eduardo', pctE: 100, inicio: '2026-12-05', valor: 6000 });
+  rec(abas, { nome: 'Netflix', categoria: 'Assinaturas', conta: 'Nubank Eduardo', inicio: '2026-12-15', valor: 40 });
+  parcelada(abas, { data: '2026-12-03', valor: 600, n: 3, conta: 'Nubank Eduardo', nome: 'Cadeira' });
+  lanc(abas, { data: '2026-12-02', valor: 300, conta: 'C6 Geovana', nome: 'Mercado', categoria: 'Alimentação' });
+  let c = ctx(abas, '2026-12-04');
+  // Mês atual: igual ao fim do mês da tela Contas.
+  assert.equal(R.saldoNoFimDoMes(c, 'Inter Eduardo', '2026-12'), R.saldoFimDoMes(c, 'Inter Eduardo'));
+  assert.equal(reais(R.saldoFimDoMes(c, 'Inter Eduardo')), 5000 + 6000 - 2500);
+  // Janeiro: dois salários e dois aluguéis, menos a fatura que vence em 05/01 (parcela 1 e Netflix de dezembro).
+  assert.equal(reais(R.saldoNoFimDoMes(c, 'Inter Eduardo', '2027-01')), 5000 + 12000 - 5000 - 240);
+  // Fevereiro: mais um salário e um aluguel, menos a fatura de 05/02 (parcela 2 e Netflix de janeiro).
+  assert.equal(reais(R.saldoNoFimDoMes(c, 'Inter Eduardo', '2027-02')), 5000 + 18000 - 7500 - 480);
+  // Geovana: a fatura do C6 de dezembro sai, e a de janeiro está vazia.
+  assert.equal(reais(R.saldoNoFimDoMes(c, 'Nubank Geovana', '2027-01')), 2700);
+  // VR não tem previsão fora do mês atual; antes do saldo inicial não há número.
+  assert.equal(R.saldoNoFimDoMes(c, 'VR Eduardo', '2027-01'), null);
+  assert.equal(R.saldoNoFimDoMes(c, 'Inter Eduardo', '2026-11'), null);
+  // Mês passado: o que a conta tinha de fato. Salário e aluguel não confirmados não entram.
+  c = ctx(abas, '2027-01-10');
+  assert.equal(reais(R.saldoNoFimDoMes(c, 'Inter Eduardo', '2026-12')), 5000);
+});

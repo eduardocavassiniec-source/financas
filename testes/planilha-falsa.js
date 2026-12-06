@@ -62,12 +62,35 @@ class Faixa {
   setValue(v) { this.aba.definir(this.r, this.c, v); return this; }
   clearContent() { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) this.aba.definir(this.r + i, this.c + j, ''); return this; }
   setDataValidation(v) { this.aba.validacoes.push({ c: this.c, v }); return this; }
+  getBackgrounds() {
+    const out = [];
+    for (let i = 0; i < this.nr; i++) {
+      const row = [];
+      for (let j = 0; j < this.nc; j++) row.push(this.aba.cor(this.r + i, this.c + j));
+      out.push(row);
+    }
+    return out;
+  }
+  setBackground(c) { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) this.aba.pintar(this.r + i, this.c + j, c); return this; }
+  setBackgrounds(m) {
+    this.aba.pinturas = (this.aba.pinturas || 0) + 1;
+    if (m.length !== this.nr || m.some(r => r.length !== this.nc)) throw new Error('Tamanho das cores não bate com a faixa');
+    for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) this.aba.pintar(this.r + i, this.c + j, m[i][j]);
+    return this;
+  }
 }
-['setNumberFormat', 'setFontWeight', 'setBackground', 'setFontColor', 'setWrap'].forEach(m => { Faixa.prototype[m] = function () { return this; }; });
+['setNumberFormat', 'setFontWeight', 'setFontColor', 'setWrap'].forEach(m => { Faixa.prototype[m] = function () { return this; }; });
 
 class Aba {
-  constructor(nome) { this.nome = nome; this.dados = []; this.maxRows = 1000; this.maxCols = 26; this.validacoes = []; this.regras = []; }
+  constructor(nome) { this.nome = nome; this.dados = []; this.cores = []; this.maxRows = 1000; this.maxCols = 26; this.validacoes = []; this.regras = []; }
   getName() { return this.nome; }
+  cor(r, c) { const row = this.cores[r - 1]; return row && row[c - 1] ? row[c - 1] : '#ffffff'; }
+  pintar(r, c, v) {
+    while (this.cores.length < r) this.cores.push([]);
+    const row = this.cores[r - 1];
+    while (row.length < c) row.push('#ffffff');
+    row[c - 1] = v === null || v === undefined ? '#ffffff' : String(v).toLowerCase();
+  }
   celula(r, c) { const row = this.dados[r - 1]; return row && row[c - 1] !== undefined ? row[c - 1] : ''; }
   definir(r, c, v) {
     if (r > this.maxRows || c > this.maxCols) throw new Error(`Fora da aba ${this.nome}: ${r},${c}`);
@@ -90,9 +113,15 @@ class Aba {
   getMaxColumns() { return this.maxCols; }
   getRange(r, c, nr, nc) { return new Faixa(this, r, c, nr || 1, nc || 1); }
   getDataRange() { return new Faixa(this, 1, 1, Math.max(this.getLastRow(), 1), Math.max(this.getLastColumn(), 1)); }
-  insertRowsAfter(r, n) { this.dados.splice(r, 0, ...Array.from({ length: Math.max(0, Math.min(n, this.dados.length - r)) }, () => [])); this.maxRows += n; }
+  insertRowsAfter(r, n) {
+    this.dados.splice(r, 0, ...Array.from({ length: Math.max(0, Math.min(n, this.dados.length - r)) }, () => []));
+    // Como no Google, a linha nova copia a formatação da linha de cima.
+    const modelo = (this.cores[r - 1] || []).slice();
+    if (this.cores.length > r) this.cores.splice(r, 0, ...Array.from({ length: n }, () => modelo.slice()));
+    this.maxRows += n;
+  }
   insertColumnsAfter(c, n) { this.maxCols += n; }
-  deleteRow(r) { this.dados.splice(r - 1, 1); this.maxRows--; }
+  deleteRow(r) { this.dados.splice(r - 1, 1); this.cores.splice(r - 1, 1); this.maxRows--; }
   setFrozenRows() {}
   setColumnWidth() {}
   getConditionalFormatRules() { return this.regras; }
@@ -130,9 +159,9 @@ function criarAmbiente(opcoes = {}) {
     b.requireValueInList = l => { b.criterio = l; return b; };
     b.setAllowInvalid = () => b;
     b.whenFormulaSatisfied = f => { b.formula = f; return b; };
-    b.setBackground = () => b;
+    b.setBackground = c => { b.cor = c; return b; };
     b.setRanges = () => b;
-    b.build = () => ({ lista: b.criterio, getBooleanCondition: () => ({ getCriteriaValues: () => [b.formula] }) });
+    b.build = () => ({ lista: b.criterio, getBooleanCondition: () => ({ getCriteriaValues: () => [b.formula], getBackground: () => b.cor || null }) });
     return b;
   };
   const gatilho = f => {

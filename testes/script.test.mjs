@@ -80,7 +80,8 @@ test('preparar cria as abas, os cabeçalhos, as listas e os gatilhos', () => {
   assert.equal(amb.aba('categorias').getLastRow(), 10);
   assert.equal(amb.aba('configurações').getLastRow(), 4);
   assert.deepEqual(amb.gatilhos.map(g => g.getHandlerFunction()).sort(), ['aoEditar', 'rotinaDiaria']);
-  assert.ok(amb.aba('lançamentos').regras.length === 1);
+  // O vermelho das linhas com problema é pintado pelo script, sem formatação condicional.
+  assert.equal(amb.aba('lançamentos').regras.length, 0);
   // Rodar de novo não duplica nada.
   amb.contexto.preparar();
   assert.equal(amb.aba('categorias').getLastRow(), 10);
@@ -346,4 +347,63 @@ test('apagar dados de teste limpa a planilha e os celulares', () => {
   assert.equal(v.contas.length, 0);
   assert.equal(v.categorias.length, 9);
   assert.equal(v.config.ponto, '');
+});
+
+test('linha com problema fica vermelha na planilha, e a cor sai quando corrigem', () => {
+  const { amb, edu } = montar();
+  const aba = amb.aba('lançamentos');
+  const VERMELHO = '#fbe3e1';
+  const corDaLinha = codigo => {
+    const r = linhaDoCodigo(amb, 'lançamentos', codigo);
+    return aba.getRange(r, 1, 1, aba.getLastColumn()).getBackgrounds()[0];
+  };
+  // Regra de cor da primeira versão, que a planilha em português não aceitou: sai sozinha.
+  const antiga = amb.contexto.SpreadsheetApp.newConditionalFormatRule()
+    .whenFormulaSatisfied('=AND(COUNTIF(INDIRECT("\'categorias\'!A:A"),$E2)=0)').setBackground('#FBE3E1').build();
+  aba.setConditionalFormatRules([antiga]);
+
+  const boa = despesa({ nome: 'Padaria' }), outra = despesa({ nome: 'Feira', valor: 80, parteE: 40, parteG: 40 });
+  edu.fazer([S.opInserir('lancamentos', boa, 'g1'), S.opInserir('lancamentos', outra, 'g1')]);
+  edu.enviar();
+  assert.equal(aba.regras.length, 0, 'a regra antiga saiu');
+  assert.ok(corDaLinha(boa.codigo).every(c => c === '#ffffff'));
+  // Sem nada para mudar, o script não reescreve cor nenhuma (planilha grande fica rápida).
+  aba.pinturas = 0;
+  amb.contexto.destacarProblemas(amb.planilha);
+  assert.equal(aba.pinturas, 0);
+
+  // Cor feita à mão em outra linha fica onde está.
+  const rOutra = linhaDoCodigo(amb, 'lançamentos', outra.codigo);
+  aba.getRange(rOutra, 4).setBackground('#FFF2CC');
+
+  // Parte do Eduardo errada, digitada na planilha: a linha toda fica vermelha.
+  amb.editar('lançamentos', linhaDoCodigo(amb, 'lançamentos', boa.codigo), col(amb, 'lançamentos', 'parte Eduardo'), [[320]]);
+  assert.ok(corDaLinha(boa.codigo).every(c => c === VERMELHO), 'partes erradas pintam a linha');
+
+  // Categoria apagada também, caso que a regra antiga deixava passar.
+  amb.editar('lançamentos', rOutra, col(amb, 'lançamentos', 'categoria'), [['']]);
+  assert.equal(corDaLinha(outra.codigo)[0], VERMELHO, 'categoria vazia pinta a linha');
+  amb.editar('lançamentos', rOutra, col(amb, 'lançamentos', 'categoria'), [['Alimentação']]);
+  const depois = corDaLinha(outra.codigo);
+  assert.equal(depois[0], '#ffffff', 'corrigida na planilha, a cor sai');
+  assert.equal(depois[3], '#fff2cc', 'a cor feita à mão continua');
+
+  // Corrigida pelo app: a cor sai na gravação.
+  edu.ler();
+  const atual = edu.linha('lancamentos', boa.codigo);
+  edu.fazer([S.opAlterar(edu.estado, 'lancamentos', boa.codigo, Object.assign({}, atual, { parteE: 200, parteG: 200 }), 'g2')]);
+  const r = edu.enviar();
+  assert.deepEqual(r.conflitos, []);
+  assert.ok(corDaLinha(boa.codigo).every(c => c === '#ffffff'), 'corrigida pelo app, a cor sai');
+
+  // Conta com nome errado em outra aba também pinta.
+  const contas = amb.aba('contas');
+  amb.editar('contas', 2, col(amb, 'contas', 'tipo'), [['poupança']]);
+  assert.equal(contas.getRange(2, 1).getBackgrounds()[0][0], VERMELHO, 'problema em contas também pinta');
+
+  // Apagar os dados de teste não deixa linha vazia pintada.
+  amb.editar('lançamentos', linhaDoCodigo(amb, 'lançamentos', boa.codigo), col(amb, 'lançamentos', 'parte Eduardo'), [[320]]);
+  amb.contexto.apagarDadosDeTeste();
+  assert.ok(aba.getRange(2, 1, 5, 1).getBackgrounds().every(r => r[0] !== VERMELHO), 'nenhuma linha vazia fica vermelha');
+  assert.ok(contas.getRange(2, 1, 3, 1).getBackgrounds().every(r => r[0] !== VERMELHO));
 });

@@ -34,13 +34,14 @@ Só é preciso quando mudar `js/regras.js` ou `script/servidor.js`.
 - Pode editar qualquer célula, ordenar, filtrar e apagar linhas. O app acha cada linha pelo código, nunca pela posição, e percebe a mudança comparando o conteúdo.
 - Ao mudar o valor, as partes são refeitas na mesma proporção. Ao mudar "de quem", as partes voltam à divisão daquela pessoa. Ao mudar a data ou o cartão, a fatura é refeita. Se o banco pôs a compra em outra fatura, corrija só a coluna fatura.
 - Linha colada sem código ganha um; sem as partes, ganha a divisão padrão.
-- Linha com problema (partes que não somam o valor, categoria ou conta que não existe, valor que não é número) fica pintada de vermelho claro, fora das contas, e aparece no app em Mais, Problemas da planilha.
+- Linha com problema (partes que não somam o valor, categoria ou conta vazia ou que não existe, valor que não é número, data inválida) fica fora das contas e aparece no app em Mais, Problemas da planilha. O script pinta a linha de vermelho claro uns segundos depois da edição, com as mesmas regras do app, e tira o vermelho quando ela é corrigida. Cor que você puser à mão numa célula fica.
 - Renomear uma conta, um cartão ou uma categoria numa célula troca o nome em todas as linhas.
 - Para voltar atrás, use o histórico de versões do Google Sheets.
 
 ## Testes
 
 - Regras e script: `node --test testes/*.test.js testes/*.test.mjs`
+- Os testes pelo navegador prendem o relógio do celular em 04/12/2026, o mesmo dia do servidor local. Para outro dia, use a variável `HORA_FIXA`.
 - No navegador, com o script imitado: `node testes/servidor-local.js` e abra `http://localhost:8787/index.html?script=http://localhost:8787/exec` (chave de teste: `chave de teste local`).
 - Conferência pelas telas com dois celulares: `python3 testes/conferencia.py`, com o servidor local rodando.
 

@@ -21,7 +21,7 @@
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-04.1';
+var VERSAO_DO_SCRIPT = '2026-12-06.1';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -474,7 +474,7 @@ function ler(req) {
     if (criarOcorrenciasDoCartao(t, hoje, agora)) mudou = true;
     props.setProperty('ULTIMA_ROTINA', hoje);
   }
-  if (mudou) { SpreadsheetApp.flush(); t = lerTodas(ss); }
+  if (mudou) { SpreadsheetApp.flush(); t = lerTodas(ss); destacarProblemas(ss, t); }
   return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, abas: montarDiferenca(t, req.grupos) };
 }
 
@@ -643,6 +643,7 @@ function gravar(req) {
   if (mexeuListas) atualizarListas(ss);
   if (mexeuRec) PropertiesService.getScriptProperties().deleteProperty('ULTIMA_ROTINA');
   var depois = lerTodas(ss);
+  if (aplicados.length) destacarProblemas(ss, depois);
   return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, aplicados: aplicados, conflitos: conflitos, abas: montarDiferenca(depois, req.grupos) };
 }
 
@@ -714,6 +715,7 @@ function aoEditar(e) {
         }
       }
       escreverCampos(tab, mud);
+      destacarProblemas(ss);
       return;
     }
 
@@ -724,6 +726,7 @@ function aoEditar(e) {
       if (de && para && de !== para) renomearReferencias(ss, nome, de, para, DONO_DA_PLANILHA, agora);
     }
     atualizarListas(ss);
+    destacarProblemas(ss);
   } finally {
     lock.releaseLock();
   }
@@ -740,6 +743,7 @@ function rotinaDiaria() {
     if (preencherTudo(t, hoje, agora)) { SpreadsheetApp.flush(); t = lerTodas(ss); }
     criarOcorrenciasDoCartao(t, hoje, agora);
     PropertiesService.getScriptProperties().setProperty('ULTIMA_ROTINA', hoje);
+    destacarProblemas(ss);
   } finally {
     lock.releaseLock();
   }
@@ -858,25 +862,54 @@ function atualizarListas(ss) {
   aplicar('cartoes', 'contaPaga', contas);
 }
 
-// Pinta de vermelho claro a linha com problema mais comum, direto na planilha.
-function destacarProblemas(ss) {
-  var sh = ss.getSheetByName(DEF.lancamentos.aba);
-  var m = mapearCabecalho(sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], DEF.lancamentos).mapa;
-  function L(campo) { return '$' + letraDaColuna(m[campo] + 1) + '2'; }
-  var dm = 'OR(' + L('tipo') + '="despesa",' + L('tipo') + '="receita")';
-  var formula = '=AND(OR(' + L('codigo') + '<>"",' + L('valor') + '<>""),OR(' +
-    'AND(' + dm + ',ROUND(N(' + L('parteE') + ')+N(' + L('parteG') + ')-N(' + L('valor') + '),2)<>0),' +
-    'NOT(ISNUMBER(' + L('valor') + ')),' +
-    'AND(' + dm + ',COUNTIF(INDIRECT("\'categorias\'!A:A"),' + L('categoria') + ')=0),' +
-    'COUNTIF(INDIRECT("\'contas\'!A:A"),' + L('conta') + ')+COUNTIF(INDIRECT("\'cartões\'!A:A"),' + L('conta') + ')=0))';
-  var faixa = sh.getRange(2, 1, sh.getMaxRows() - 1, sh.getLastColumn());
-  var regra = SpreadsheetApp.newConditionalFormatRule().whenFormulaSatisfied(formula).setBackground('#FBE3E1').setRanges([faixa]).build();
-  var outras = sh.getConditionalFormatRules().filter(function (r) {
-    var c = r.getBooleanCondition();
-    return !(c && String(c.getCriteriaValues()[0] || '').indexOf('COUNTIF(INDIRECT') >= 0);
+var COR_PROBLEMA = '#fbe3e1';
+
+// Pinta de vermelho claro as linhas que o app deixa fora das contas, com as
+// mesmas regras do app, e tira o vermelho das que foram corrigidas. Só pinta
+// célula sem cor e só limpa o vermelho que ele mesmo pôs: cor feita à mão fica.
+function destacarProblemas(ss, t) {
+  t = t || lerTodas(ss);
+  var ctx = Regras.criarContexto(abasParaRegras(t), hojeSP());
+  var marcar = {};
+  ctx.problemas.forEach(function (p) {
+    if (p.linha) (marcar[p.aba] = marcar[p.aba] || {})[p.linha] = true;
   });
-  outras.push(regra);
-  sh.setConditionalFormatRules(outras);
+  ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias'].forEach(function (nome) {
+    var sh = t[nome].sh, largura = Math.max(sh.getLastColumn(), 1), total = sh.getMaxRows() - 1;
+    if (nome === 'lancamentos') tirarRegraDeCorAntiga(sh);
+    if (total < 1) return;
+    var quer = marcar[nome] || {};
+    var colunaA = sh.getRange(2, 1, total, 1).getBackgrounds();
+    for (var i = 0; i < total; i++) {
+      var linha = i + 2, vermelha = String(colunaA[i][0]).toLowerCase() === COR_PROBLEMA;
+      if (!!quer[linha] === vermelha) continue;
+      var faixa = sh.getRange(linha, 1, 1, largura), cores = faixa.getBackgrounds()[0];
+      faixa.setBackgrounds([cores.map(function (c) {
+        var cor = String(c).toLowerCase();
+        if (quer[linha]) return cor === '#ffffff' ? COR_PROBLEMA : c;
+        return cor === COR_PROBLEMA ? '#ffffff' : c;
+      })]);
+    }
+  });
+}
+
+// A primeira versão pintava por formatação condicional, que a planilha em
+// português não aceitou. A regra antiga sai na primeira vez que esta roda.
+function tirarRegraDeCorAntiga(sh) {
+  var regras = sh.getConditionalFormatRules();
+  var ficam = regras.filter(function (r) {
+    try {
+      var c = r.getBooleanCondition();
+      if (!c) return true;
+      var cor = '';
+      try { cor = String(c.getBackground() || '').toLowerCase(); } catch (e) {}
+      var formula = String((c.getCriteriaValues() || [])[0] || '');
+      return !(cor === COR_PROBLEMA || (formula.indexOf('categorias') >= 0 && formula.indexOf('INDIRE') >= 0));
+    } catch (e) {
+      return true;
+    }
+  });
+  if (ficam.length !== regras.length) sh.setConditionalFormatRules(ficam);
 }
 
 function instalarGatilhos(ss) {
@@ -900,7 +933,15 @@ function definirChave() {
 
 function verProblemas() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var ctx = Regras.criarContexto(abasParaRegras(lerTodas(ss)), hojeSP());
+  var lock = LockService.getScriptLock(), ctx;
+  lock.waitLock(30000);
+  try {
+    var t = lerTodas(ss);
+    ctx = Regras.criarContexto(abasParaRegras(t), hojeSP());
+    destacarProblemas(ss, t);
+  } finally {
+    lock.releaseLock();
+  }
   var ui = SpreadsheetApp.getUi();
   if (!ctx.problemas.length) { ui.alert('Nenhum problema na planilha.'); return; }
   var texto = ctx.problemas.slice(0, 25).map(function (p) {
@@ -928,6 +969,7 @@ function apagarDadosDeTeste() {
     });
     escreverCampos(t, mud);
     PropertiesService.getScriptProperties().deleteProperty('ULTIMA_ROTINA');
+    destacarProblemas(ss);
   } finally {
     lock.releaseLock();
   }

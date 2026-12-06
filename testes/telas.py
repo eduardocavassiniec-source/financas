@@ -11,6 +11,8 @@ erros = []
 
 def celular(navegador, pessoa, largura=390, altura=844):
     ctx = navegador.new_context(viewport={'width': largura, 'height': altura}, device_scale_factor=2, is_mobile=True, has_touch=True, locale='pt-BR', timezone_id='America/Sao_Paulo')
+    # O app usa o relógio do celular: fica preso no mesmo dia do servidor local.
+    ctx.clock.set_fixed_time(os.environ.get('HORA_FIXA', '2026-12-04T12:00:00Z'))
     p = ctx.new_page()
     p.on('console', lambda m: erros.append(f'{pessoa} console {m.type}: {m.text}') if m.type in ('error', 'warning') else None)
     p.on('pageerror', lambda e: erros.append(f'{pessoa} erro: {e}'))

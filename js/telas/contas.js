@@ -29,7 +29,7 @@ function contas(app) {
   }
   vrs.forEach(c => {
     const s = R.saldoVR(ctx, c.nome), prox = R.proximoCreditoVR(ctx, c.nome);
-    h += linhaConta(app, c, s.saldo, R.saldoFimDoMes(ctx, c.nome), prox ? 'zera em ' + dataCurta(prox.data) : 'VR');
+    h += linhaConta(app, c, s.saldo, R.saldoFimDoMes(ctx, c.nome), prox ? 'renova em ' + dataCurta(prox.data) : 'VR');
   });
   return `<section class="cartao justo tabela-contas" aria-label="Contas">
     <div class="cab"><h2>Contas</h2><p class="lbl direita">hoje</p><p class="lbl direita">fim do mês</p></div>

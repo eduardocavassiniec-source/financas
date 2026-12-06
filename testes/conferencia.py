@@ -26,6 +26,8 @@ def ok(cond, texto):
 
 def celular(nav, pessoa, largura, altura):
     ctx = nav.new_context(viewport={'width': largura, 'height': altura}, device_scale_factor=2, is_mobile=True, has_touch=True, locale='pt-BR', timezone_id='America/Sao_Paulo')
+    # O app usa o relógio do celular: fica preso no mesmo dia do servidor local.
+    ctx.clock.set_fixed_time(os.environ.get('HORA_FIXA', '2026-12-04T12:00:00Z'))
     p = ctx.new_page()
     p.on('console', lambda m: erros.append(f'{pessoa} console {m.type}: {m.text}') if m.type in ('error',) else None)
     p.on('pageerror', lambda e: erros.append(f'{pessoa} erro: {e}'))
@@ -228,10 +230,11 @@ with sync_playwright() as pw:
     edu.click('[data-acao="visao"][data-valor="eu"]')
     edu.click('[data-acao="mes"][data-delta="1"]'); edu.click('[data-acao="mes"][data-delta="1"]')
     edu.wait_for_timeout(300)
-    sobra_edu = edu.inner_text('.sobra')
+    saldo_edu = edu.inner_text('[aria-label="Saldo"]')
     foto(edu, '08-eu-fevereiro', cheia=True)
+    ok('previsto para o fim de fev/2027' in saldo_edu, 'caso 10: em fevereiro, o Início mostra o saldo previsto para o fim do mês')
     ok(divida_texto(edu) != 'R$ 0,00', 'caso 10: há dívida em aberto (o jantar de hoje)')
-    resultados.append('info sobra do Eduardo em fevereiro, visão Eu: ' + sobra_edu)
+    resultados.append('info saldo do Eduardo em fevereiro, visão Eu: ' + ' '.join(saldo_edu.split()))
 
     # Sem internet: lança, fica "não salvo" e vai quando volta.
     cG.set_offline(True)

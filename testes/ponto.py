@@ -21,6 +21,8 @@ def campo(p, nome, valor):
 with sync_playwright() as pw:
     nav = pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     ctx = nav.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale='pt-BR', timezone_id='America/Sao_Paulo')
+    # O app usa o relógio do celular: fica preso no mesmo dia do servidor local.
+    ctx.clock.set_fixed_time(os.environ.get('HORA_FIXA', '2026-12-04T12:00:00Z'))
     p = ctx.new_page()
     p.on('pageerror', lambda e: erros.append(f'erro: {e}'))
     p.goto(BASE)
@@ -96,7 +98,7 @@ with sync_playwright() as pw:
     ok('R$ 7.020,10' in contas and 'R$ 4.212,40' in contas, 'contas: saldos de partida')
     p.evaluate('location.hash = "#/inicio"'); p.wait_for_timeout(300)
     resumo = p.inner_text('section[aria-label="Resumo do mês"]')
-    ok('Gastos\nR$ 300,00' in resumo, 'resumo de dezembro: só a parcela de 20/12 conta como gasto, os ajustes não')
+    ok('Gastos R$ 300,00' in ' '.join(resumo.split()), 'resumo de dezembro: só a parcela de 20/12 conta como gasto, os ajustes não')
     nav.close()
 
 print('\n'.join(resultados))

@@ -772,8 +772,21 @@ var Regras = (function () {
   // Previsto para o fim do mês: o saldo de hoje mais os previstos do mês e
   // menos as faturas que vencem no mês, tiradas da conta que costuma pagar.
   function saldoFimDoMes(ctx, nome) {
-    var conta = ctx.contas[nome], hoje = ctx.hoje, mes = mesDe(hoje), fim = ultimoDiaDoMes(mes);
+    return saldoNoFimDoMes(ctx, nome, mesDe(ctx.hoje));
+  }
+
+  // Saldo da conta no fim de um mês qualquer. No mês atual e nos futuros é
+  // previsão: o saldo de hoje mais os previstos até o fim daquele mês e menos
+  // as faturas que vencem até lá. Nos meses passados é o que a conta tinha.
+  // O VR só tem previsão no mês atual, porque não acumula. Sem número: null.
+  function saldoNoFimDoMes(ctx, nome, mes) {
+    var conta = ctx.contas[nome];
+    if (!conta) return null;
+    var hoje = ctx.hoje, mesHoje = mesDe(hoje), fim = ultimoDiaDoMes(mes);
+    if (mes !== mesHoje && fim < conta.dataSaldo) return null;
+    if (mes < mesHoje) return conta.ehVR ? saldoVR(ctx, nome, fim).saldo : saldoDaConta(ctx, nome, fim);
     if (conta.ehVR) {
+      if (mes !== mesHoje) return null;
       var prox = proximoCreditoVR(ctx, nome);
       if (prox && prox.data <= fim) return prox.valor;
       return saldoVR(ctx, nome, hoje).saldo;
@@ -788,11 +801,11 @@ var Regras = (function () {
       if (c.contaPaga !== nome) return;
       var meses = {};
       Object.keys(ctx.porCartaoFatura[c.nome] || {}).forEach(function (m) { meses[m] = true; });
-      meses[mes] = true;
+      // Recorrência no cartão pode formar fatura num mês ainda sem linha nenhuma.
+      for (var m = mesHoje; m <= mes; m = somaMesesAoMes(m, 1)) meses[m] = true;
       Object.keys(meses).forEach(function (m) {
         if (m > mes) return;
-        var f = faturaDoCartao(ctx, c.nome, m);
-        s -= f.restante;
+        s -= faturaDoCartao(ctx, c.nome, m).restante;
       });
     });
     return s;
@@ -954,7 +967,7 @@ var Regras = (function () {
     ocorrenciasVirtuais: ocorrenciasVirtuais, statusDoItem: statusDoItem, itensDoMes: itensDoMes,
     quantoConta: quantoConta, resumoDoMes: resumoDoMes, faturaDoCartao: faturaDoCartao, faturaEmDestaque: faturaEmDestaque,
     limiteDisponivel: limiteDisponivel, efeito: efeito, saldoDaConta: saldoDaConta, saldoVR: saldoVR,
-    proximoCreditoVR: proximoCreditoVR, pendentes: pendentes, saldoFimDoMes: saldoFimDoMes,
+    proximoCreditoVR: proximoCreditoVR, pendentes: pendentes, saldoFimDoMes: saldoFimDoMes, saldoNoFimDoMes: saldoNoFimDoMes,
     deltaDivida: deltaDivida, divida: divida, avisos: avisos, quando: quando, faltaPagarReceber: faltaPagarReceber,
     lancamentosDoMes: lancamentosDoMes, nomesSugeridos: nomesSugeridos, ultimoUso: ultimoUso
   };
