@@ -29,7 +29,9 @@ Só é preciso quando mudar `js/regras.js` ou `script/servidor.js`.
 2. Na planilha, abra Extensões, Apps Script, troque todo o código pelo de `script/Codigo.gs` e salve.
 3. Em Implantar, Gerenciar implantações, edite a implantação, escolha Nova versão e implante. O endereço continua o mesmo. Sem esse passo, o app continua falando com a versão antiga do script.
 
-Coluna nova e gatilho novo não pedem nada no menu: na primeira conversa com o app depois da troca, o script cria o que faltar (coluna que veio marcada como opcional em `DEF`, gatilhos quando `GATILHOS_VERSAO` muda, e a aba registro).
+Coluna nova, aba nova e gatilho novo não pedem nada no menu: na primeira conversa com o app depois da troca, o script cria o que faltar (coluna que veio marcada como opcional em `DEF`, aba marcada como `nova` em `DEF`, como a de orçamentos, gatilhos quando `GATILHOS_VERSAO` muda, e a aba registro). As abas que já existem não mudam.
+
+Quando a mudança traz aba nova, publique primeiro o script e depois as telas. Se as telas chegarem antes, elas percebem que o script ainda é o antigo (a resposta dele não traz a aba) e não deixam mexer no que depende dela; telas antigas abertas num celular continuam funcionando com o script novo, que só manda uma aba a mais.
 
 ## Como o app fica rápido
 
@@ -44,6 +46,9 @@ Coluna nova e gatilho novo não pedem nada no menu: na primeira conversa com o a
 - Em Gastos por categoria, a legenda embaixo do título mostra só o que aparece nas barras do mês: efetivado, previsto ou os dois.
 - Confirmar um previsto antes do vencimento grava a data de hoje, porque o dinheiro já saiu ou entrou; a folha de confirmar mostra a data e deixa mudar. Numa recorrência, a data fica no mês dela (no ano, na anual), senão aquele mês voltaria a ficar pendente.
 - Aviso de fatura no Início abre Contas já no cartão do aviso.
+- Orçamento por categoria e por dono (dos dois, do Eduardo ou da Geovana): cada gasto entra só no orçamento de quem ele é, pelo valor inteiro, somando efetivado e previsto. Tocar numa categoria abre a tela dela, onde se liga, muda o limite ou desliga; isso vale a partir do mês na tela, se ele é o atual ou um futuro, e o passado fica como estava. Categoria sem gasto no mês se abre em Mais, Categorias, "Ver gastos e orçamento".
+- No Início, a categoria com orçamento ganha uma faixa com um traço nos 80%: amarela a partir de 80%, vermelha quando passa. Na visão Casal aparecem os orçamentos dos dois; na visão Eu, os dos dois e os seus. Os avisos de orçamento são por celular (os dos dois e os da pessoa), só no mês atual, depois dos de conta e de fatura.
+- Embaixo de cada categoria vem a média dos três meses anteriores e a diferença, quando esses três meses estão completos depois do ponto de partida (o mês do ponto só conta se ele caiu no dia 1). Num mês futuro não há média.
 - Com o app aberto na virada do mês, quem olhava o mês de hoje passa para o mês novo ao voltar ao app.
 - Puxar a tela para baixo atualiza: aparece um círculo no topo e o resto da tela fica apagado até a planilha responder. A atualização automática mostra só um círculo pequeno, e só se demorar.
 - No Android, segurar o ícone do app mostra o atalho Lançar, que abre direto no valor. O atalho pode levar até um dia para aparecer depois da instalação.
@@ -57,6 +62,7 @@ Coluna nova e gatilho novo não pedem nada no menu: na primeira conversa com o a
 - Linha com problema (partes que não somam o valor, categoria ou conta vazia ou que não existe, valor que não é número, data inválida) fica fora das contas e aparece no app em Mais, Problemas da planilha. O script pinta a linha de vermelho claro uns segundos depois da edição, com as mesmas regras do app, e tira o vermelho quando ela é corrigida. Cor que você puser à mão numa célula fica.
 - Renomear uma conta, um cartão ou uma categoria numa célula troca o nome em todas as linhas.
 - Na aba recorrências, a coluna "entra sozinha" (sim ou não) faz uma recorrência da conta virar lançamento na data, sem confirmação, como no cartão. Só vale com valor fixo.
+- Na aba orçamentos, cada linha é o limite de uma categoria de despesa para um dono (Casal, Eduardo ou Geovana), de "desde" até "até" (meses; "até" vazio quer dizer sem fim). Para mudar o limite à mão, ponha o mês anterior no "até" da linha antiga e abra uma linha nova. Duas linhas do mesmo dono e da mesma categoria valendo no mesmo mês viram problema: fica a que começou antes.
 - A aba registro guarda as últimas falhas do script e dos celulares, com hora e motivo. Pode ler e apagar à vontade: ela não entra nas contas.
 - Para voltar atrás, use o histórico de versões do Google Sheets. Lançamento apagado pelo app pode ser desfeito na hora, no botão Desfazer.
 
@@ -68,6 +74,7 @@ Coluna nova e gatilho novo não pedem nada no menu: na primeira conversa com o a
 - Conferência pelas telas com dois celulares: `python3 testes/conferencia.py`, com o servidor local rodando.
 - Segunda rodada (VR em barra, desfazer, entra sozinha, caminho rápido): `python3 testes/rodada2.py`, com o servidor local rodando.
 - Quarta rodada (barra contra as receitas, "entra sozinha" nas mudanças de recorrência, ajustes de fatura e de saldo, virada do mês, telas de 360 pontos): `python3 testes/rodada4.py`, com o servidor local rodando.
+- Segunda etapa, parte 1 (orçamento por dono, média dos três meses, script antigo imitado, cópia antiga no celular): `python3 testes/rodada6.py`, com o servidor local rodando. O servidor local imita o script anterior com `__teste/script-antigo`.
 - Quinta rodada (legenda das categorias, data na confirmação, sugestões de nome, perguntar antes de sair e de encerrar, conta em falta pagar, filtros e mês em 360, pagamento na folha da fatura, aviso que leva ao cartão, meses antes do ponto de partida): `python3 testes/rodada5.py`, com o servidor local rodando.
 - Terceira rodada (tela compacta, círculo de atualizar, tema escuro, folhas que fecham arrastando, erro no próprio campo, atalhos da divisão, boas-vindas, atalho do ícone): `python3 testes/rodada3.py`, com o servidor local rodando.
 - Ponto de partida numa planilha vazia: `VAZIO=1 PORTA=8788 node testes/servidor-local.js` e `python3 testes/ponto.py`.

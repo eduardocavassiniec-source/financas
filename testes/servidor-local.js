@@ -74,6 +74,25 @@ semear();
 // Tempo que o script imitado leva para responder. Dá para mudar nos testes.
 let atrasoAtual = +(process.env.ATRASO || 300);
 
+// Imita o script anterior à aba de orçamentos (2026-12-06.3): ele não manda a
+// aba e devolve como conflito qualquer gravação nela, como o script antigo faz.
+let scriptAntigo = false;
+function comoScriptAntigo(corpo) {
+  const req = JSON.parse(corpo);
+  if (req.grupos) delete req.grupos.orcamentos;
+  const conflitos = [];
+  if (Array.isArray(req.ops)) {
+    const ruins = new Set(req.ops.filter(o => o.aba === 'orcamentos').map(o => o.grupo));
+    req.ops.filter(o => ruins.has(o.grupo)).forEach(o => conflitos.push({ grupo: o.grupo, aba: o.aba, chave: o.chave, motivo: 'aba', atual: null }));
+    req.ops = req.ops.filter(o => !ruins.has(o.grupo));
+  }
+  const out = JSON.parse(amb.contexto.doPost({ postData: { contents: JSON.stringify(req) } }).getContent());
+  if (out.abas) delete out.abas.orcamentos;
+  if (out.versao) out.versao = '2026-12-06.3';
+  if (out.conflitos) out.conflitos = out.conflitos.concat(conflitos);
+  return JSON.stringify(out);
+}
+
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.gs': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
 
 http.createServer((req, res) => {
@@ -83,7 +102,7 @@ http.createServer((req, res) => {
     req.on('data', c => { corpo += c; });
     req.on('end', () => {
       setTimeout(() => {
-        const out = amb.contexto.doPost({ postData: { contents: corpo } }).getContent();
+        const out = scriptAntigo ? comoScriptAntigo(corpo) : amb.contexto.doPost({ postData: { contents: corpo } }).getContent();
         res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
         res.end(out);
       }, atrasoAtual);
@@ -99,6 +118,7 @@ http.createServer((req, res) => {
         const o = corpo ? JSON.parse(corpo) : {};
         if (url.pathname === '/__teste/agora') amb.definirAgora(o.agora);
         if (url.pathname === '/__teste/atraso') atrasoAtual = +o.ms;
+        if (url.pathname === '/__teste/script-antigo') scriptAntigo = !!o.ligado;
         if (url.pathname === '/__teste/semear') semear();
         if (url.pathname === '/__teste/editar') {
           const aba = amb.aba(o.aba);

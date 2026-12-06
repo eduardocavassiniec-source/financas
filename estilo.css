@@ -185,6 +185,27 @@ body.branco, body.branco #app { background: var(--cartao); }
 .cat { display: grid; grid-template-columns: 100px minmax(0, 1fr) 96px; gap: 10px; align-items: center; min-height: 40px; border: 0; background: transparent; padding: 0; text-align: left; font-size: 14px; width: 100%; }
 .cat .barra-dupla { height: 8px; }
 .legenda-cat { display: flex; gap: 14px; font-size: 13px; color: var(--texto-2); }
+/* Categoria com a média e a faixa do orçamento embaixo */
+.cat-bloco { display: flex; flex-direction: column; gap: 4px; width: 100%; border: 0; background: transparent; padding: 2px 0 6px; text-align: left; }
+.cat-media { font-size: 12px; color: var(--texto-2); margin-top: -6px; }
+.orc-caixa { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--fundo); font-size: 12px; color: var(--texto-2); }
+.orc-caixa strong { color: var(--texto); font-weight: 600; }
+.orc-topo { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 8px; row-gap: 2px; }
+.orc-caixa.perto { background: var(--alerta-fundo); color: var(--alerta-texto); }
+.orc-caixa.perto strong { color: var(--alerta-texto); }
+.orc-caixa.passou { background: var(--erro-fundo); color: var(--erro-texto); }
+.orc-caixa.passou strong { color: var(--erro-texto); }
+.orc-barra { position: relative; display: block; padding: 3px 0; }
+.orc-barra .barra-mes { height: 8px; border-radius: 4px; }
+.orc-barra .traco { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--texto-2); }
+.orc-caixa .barra-mes { background: var(--cartao); }
+/* Tela da categoria */
+.total-grande { font-size: 26px; font-weight: 700; }
+.orc-valor { font-size: 22px; font-weight: 700; }
+.orc-valor span { font-size: 15px; font-weight: 500; color: var(--texto-2); }
+.lbl.passa-texto { color: var(--erro-texto); font-weight: 600; }
+.lbl.perto-texto { color: var(--alerta-destaque); font-weight: 600; }
+.orc-desligado { padding: 4px 0; }
 .nota-ponto { font-size: 14px; color: var(--texto-2); background: var(--cartao); border-radius: 16px; padding: 12px 16px; }
 
 /* Listas e itens */

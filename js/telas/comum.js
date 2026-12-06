@@ -37,6 +37,42 @@ export function notaAntesDoPonto(app) {
   return `<p class="nota-ponto">O app começa em ${esc(dataBR(ponto))}, no ponto de partida. Antes disso, só aparecem as parcelas de compras antigas, e o resto ficou no Balance.</p>`;
 }
 
+// Linha da média: "média dos 3 meses anteriores R$ 2.050,00, -8%".
+export function textoDaMedia(atual, media) {
+  if (!media) return 'sem gasto nos 3 meses anteriores';
+  const dif = R.diferencaDaMedia(atual, media);
+  return 'média dos 3 meses anteriores ' + moeda(media) + (dif === null ? '' : ', ' + (dif > 0 ? '+' : '') + dif + '%');
+}
+
+// Barra de efetivado e previsto, medida contra o maior valor da lista.
+export function barraDupla(ef, pr, maximo) {
+  const total = Math.max(maximo, 1);
+  const pe = Math.max(0, ef) / total * 100, pp = Math.max(0, pr) / total * 100;
+  return `<span class="barra-dupla"><span class="ef" style="width:${pe.toFixed(1)}%"></span><span class="pr" style="width:${pp.toFixed(1)}%"></span></span>`;
+}
+
+// Nome do orçamento para quem está com o celular: "dos dois", "seu" ou o da outra pessoa.
+export function nomeDoOrcamento(app, dono, maiuscula = false) {
+  const t = dono === 'Casal' ? 'orçamento dos dois' : dono === app.pessoa ? 'seu orçamento' : 'orçamento ' + R.rotuloDoDono(dono);
+  return maiuscula ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+}
+
+// Barra do orçamento, no mesmo desenho da barra do Resumo: efetivado, previsto
+// e livre, e o que passa do limite em vermelho, depois de um traço onde ele acaba.
+// Um traço fino marca os 80%, onde começa o aviso.
+export function barraOrcamento(s) {
+  const ef = Math.max(0, s.efetivado), pr = Math.max(0, s.previsto);
+  const escala = Math.max(ef + pr, s.limite, 1);
+  const pct = v => (v / escala * 100).toFixed(2) + '%';
+  const passa = ef + pr > s.limite;
+  const rotulo = moeda(s.total) + ' de ' + moeda(s.limite) + ', ' + s.pct + '%';
+  return `<span class="orc-barra" role="img" aria-label="${esc(rotulo)}">
+      <span class="barra-mes"><span class="ef" style="width:${pct(ef)}"></span><span class="pr" style="width:${pct(pr)}"></span>
+        ${passa ? `<span class="passa" style="left:${pct(s.limite)}"></span><span class="marca" style="left:${pct(s.limite)}"></span>` : ''}</span>
+      <span class="traco" style="left:${pct(s.limite * R.AVISO_ORCAMENTO / 100)}"></span>
+    </span>`;
+}
+
 export function topoVolta(titulo, padrao = 'inicio', direita = '') {
   return `<div class="topo-volta">
     <button class="icone-botao" data-acao="voltar" data-padrao="${padrao}" aria-label="Voltar">${ICONE.voltar}</button>

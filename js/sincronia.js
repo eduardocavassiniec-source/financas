@@ -3,21 +3,42 @@
 
 const R = () => globalThis.Regras;
 
-export const ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'configuracoes'];
-export const CHAVE = { lancamentos: 'codigo', recorrencias: 'codigo', contas: 'nome', cartoes: 'nome', categorias: 'nome', configuracoes: 'chave' };
+export const ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'configuracoes'];
+export const CHAVE = { lancamentos: 'codigo', recorrencias: 'codigo', contas: 'nome', cartoes: 'nome', categorias: 'nome', orcamentos: 'codigo', configuracoes: 'chave' };
 export const CAMPOS = {
   lancamentos: ['codigo', 'data', 'tipo', 'nome', 'categoria', 'valor', 'conta', 'destino', 'fatura', 'deQuem', 'parteE', 'parteG', 'situacao', 'parcela', 'compra', 'recorrencia', 'obs'],
   recorrencias: ['codigo', 'nome', 'tipo', 'categoria', 'conta', 'deQuem', 'pctE', 'frequencia', 'inicio', 'fim', 'valor', 'valorE', 'anterior', 'lancadaAte', 'automatica', 'obs'],
   contas: ['nome', 'tipo', 'dono', 'saldoInicial', 'dataSaldo', 'ativa'],
   cartoes: ['nome', 'dono', 'limite', 'fechamento', 'vencimento', 'contaPaga', 'ativo'],
   categorias: ['nome', 'tipo', 'ativa'],
+  orcamentos: ['codigo', 'categoria', 'dono', 'limite', 'desde', 'ate'],
   configuracoes: ['chave', 'valor', 'explicacao']
 };
 
 export function estadoVazio() {
   const servidor = {};
   ABAS.forEach(a => { servidor[a] = {}; });
-  return { servidor, pendentes: [], hoje: '', agora: '', versaoScript: '', versaoDados: '' };
+  return { servidor, pendentes: [], hoje: '', agora: '', versaoScript: '', versaoDados: '', abasDoScript: null };
+}
+
+// Cópia guardada por uma versão anterior do app: ganha as abas que vieram
+// depois (vazias até a próxima leitura) e o que mais faltar.
+export function completarEstado(salvo) {
+  const e = Object.assign(estadoVazio(), salvo || {});
+  e.servidor = Object.assign({}, e.servidor || {});
+  ABAS.forEach(a => { if (!e.servidor[a] || typeof e.servidor[a] !== 'object') e.servidor[a] = {}; });
+  if (!Array.isArray(e.pendentes)) e.pendentes = [];
+  return e;
+}
+
+// Abas que o script da planilha conhece, pela última resposta completa dele.
+// Script antigo não manda a aba de orçamentos: o app não deixa mexer nela.
+export function guardarAbasDoScript(estado, abas) {
+  if (abas && typeof abas === 'object') estado.abasDoScript = Object.keys(abas);
+}
+
+export function scriptConhece(estado, aba) {
+  return Array.isArray(estado.abasDoScript) && estado.abasDoScript.indexOf(aba) >= 0;
 }
 
 // Linha com todos os campos da aba, para gravar sempre a linha inteira.
@@ -44,6 +65,7 @@ export function somasConhecidas(estado) {
 
 export function aplicarDiferenca(estado, abas) {
   if (!abas) return;
+  guardarAbasDoScript(estado, abas);
   ABAS.forEach(aba => {
     const r = abas[aba];
     if (!r) return;
@@ -148,7 +170,7 @@ export function concluirEnvio(estado, resp) {
 
 function renomearLocal(mapas, aba, de, para) {
   const alvos = aba === 'categorias'
-    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']]]
+    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']]]
     : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']]];
   alvos.forEach(([a, campos]) => {
     Object.keys(mapas[a]).forEach(k => {
@@ -188,5 +210,5 @@ export function vista(estado) {
 }
 
 export function abasParaRegras(v) {
-  return { config: v.config, categorias: v.categorias, contas: v.contas, cartoes: v.cartoes, recorrencias: v.recorrencias, lancamentos: v.lancamentos };
+  return { config: v.config, categorias: v.categorias, contas: v.contas, cartoes: v.cartoes, recorrencias: v.recorrencias, lancamentos: v.lancamentos, orcamentos: v.orcamentos };
 }

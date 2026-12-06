@@ -2,7 +2,7 @@
 // categorias e o que falta pagar e receber.
 
 import { R, esc, moeda, ICONE, dataCurta, nomeMes, mesCurto } from '../formato.js';
-import { linhaMesVisao, barraVR, classeTabela, notaAntesDoPonto } from './comum.js';
+import { linhaMesVisao, barraVR, classeTabela, notaAntesDoPonto, textoDaMedia, nomeDoOrcamento, barraOrcamento, barraDupla } from './comum.js';
 import * as Acoes from '../acoes.js';
 
 export function textoDivida(app, total) {
@@ -92,28 +92,38 @@ function usoDasReceitas(r) {
   return { ef, pr, gastos, receitas, nivel, pct };
 }
 
+// Aviso de orçamento: "Alimentação dos dois chegou a 84% do orçamento" ou
+// "Seu orçamento de Lazer estourou", com o gasto e o limite.
+function textoAvisoOrcamento(app, s) {
+  const valores = `<span class="num">${moeda(s.total)}</span> de <span class="num">${moeda(s.limite)}</span>`;
+  const cat = esc(s.categoria);
+  if (s.dono === 'Casal') {
+    return s.nivel === 'passou' ? `<strong>${cat} dos dois</strong> estourou o orçamento: ${valores}`
+      : `<strong>${cat} dos dois</strong> chegou a ${s.pct}% do orçamento: ${valores}`;
+  }
+  return s.nivel === 'passou' ? `<strong>Seu orçamento de ${cat}</strong> estourou: ${valores}`
+    : `<strong>Seu orçamento de ${cat}</strong> chegou a ${s.pct}%: ${valores}`;
+}
+
 function avisos(app, r) {
   if (app.mes !== app.hoje.slice(0, 7)) return '';
   const lista = R.avisos(app.ctx, app.quemVe);
+  // Orçamento avisa por celular: os dos dois e os de quem está com ele, nas duas visões.
+  const orcamentos = R.avisosDeOrcamento(app.ctx, app.mes, app.pessoa);
   const u = usoDasReceitas(r), mes = esc(nomeMes(app.mes).split(' ')[0].toLowerCase());
   const doMes = u.nivel === 'passou'
     ? `<div class="aviso">${ICONE.alerta}<span><strong>Gastos de ${mes}</strong> passam das receitas em <span class="num">${moeda(u.gastos - u.receitas)}</span></span></div>`
     : u.nivel === 'perto'
     ? `<div class="aviso">${ICONE.alerta}<span><strong>Gastos de ${mes}</strong> já chegam a ${u.pct}% das receitas, sobram <span class="num">${moeda(u.receitas - u.gastos)}</span></span></div>`
     : '';
-  if (!lista.length && !doMes) return '';
+  if (!lista.length && !doMes && !orcamentos.length) return '';
+  const deOrcamento = orcamentos.map(s => `<button class="aviso" data-acao="categoria" data-nome="${esc(s.categoria)}">${ICONE.alerta}<span>${textoAvisoOrcamento(app, s)}</span></button>`).join('');
   return `<section class="avisos" aria-label="Avisos">${doMes}${lista.map(a => {
     // Aviso de fatura leva até o cartão dele, já na fatura do aviso.
     const alvo = a.item ? `data-acao="abrir-item" data-codigo="${esc(a.item.codigo)}"`
       : a.cartao ? `data-acao="ver-cartao" data-cartao="${esc(a.cartao)}" data-mes="${esc(a.mes)}"` : `data-acao="ir" data-rota="contas"`;
     return `<button class="aviso" ${alvo}>${ICONE.alerta}<span><strong>${esc(a.destaque)}</strong> ${esc(a.texto)}: <span class="num">${moeda(a.valor)}</span></span></button>`;
-  }).join('')}</section>`;
-}
-
-function barra(ef, pr, maximo) {
-  const total = Math.max(maximo, 1);
-  const pe = Math.max(0, ef) / total * 100, pp = Math.max(0, pr) / total * 100;
-  return `<span class="barra-dupla"><span class="ef" style="width:${pe.toFixed(1)}%"></span><span class="pr" style="width:${pp.toFixed(1)}%"></span></span>`;
+  }).join('')}${deOrcamento}</section>`;
 }
 
 // Embaixo das receitas: quanto ainda é previsto e quanto é crédito do VR.
@@ -173,16 +183,41 @@ function legendaCategorias(r) {
   return partes.length ? `<p class="legenda-cat">${partes.join('')}</p>` : '';
 }
 
+// Faixa do orçamento embaixo da categoria: "orçamento dos dois: R$ 1.680,00 de
+// R$ 2.000,00, 84%". Amarela a partir de 80%, vermelha quando passa.
+function faixaOrcamento(app, s) {
+  return `<span class="orc-caixa ${s.nivel}">
+    <span class="orc-topo"><span>${esc(nomeDoOrcamento(app, s.dono))}, <strong>${s.pct}%</strong></span><span class="num"><strong>${moeda(s.total)}</strong> de ${moeda(s.limite)}</span></span>
+    ${barraOrcamento(s)}</span>`;
+}
+
 function categorias(app, r) {
-  if (!r.categorias.length) return `<section class="cartao"><h2>Gastos por categoria</h2><p class="vazio">Nenhum gasto neste mês ainda.</p></section>`;
-  const maximo = r.categorias[0].total;
+  const ctx = app.ctx;
+  // Na visão Casal, os orçamentos dos dois; na visão Eu, os dos dois e os seus.
+  const porCategoria = {};
+  R.orcamentosDoMes(ctx, app.mes).filter(s => s.dono === 'Casal' || (app.quemVe && s.dono === app.quemVe))
+    .forEach(s => { (porCategoria[s.categoria] = porCategoria[s.categoria] || []).push(s); });
+  // Categoria com orçamento aparece mesmo sem gasto no mês, com a faixa zerada
+  // (menos a arquivada, que só aparece se teve gasto).
+  const lista = r.categorias.slice();
+  Object.keys(porCategoria).forEach(nome => {
+    const cat = ctx.categorias[nome];
+    if (cat && cat.ativa && !lista.some(c => c.nome === nome)) lista.push({ nome, efetivado: 0, previsto: 0, total: 0 });
+  });
+  if (!lista.length) return `<section class="cartao"><h2>Gastos por categoria</h2><p class="vazio">Nenhum gasto neste mês ainda.</p></section>`;
+  const maximo = Math.max(1, ...lista.map(c => c.total));
+  const medias = R.mediasDoMes(ctx, app.mes, app.visaoRegras);
   return `<section class="cartao" aria-label="Gastos por categoria">
     <div style="display:flex;flex-direction:column;gap:4px">
       <div class="linha"><h2>Gastos por categoria</h2><p class="lbl dica-larga">toque para ver por nome</p></div>
       ${legendaCategorias(r)}
     </div>
-    <div style="display:flex;flex-direction:column;gap:2px">${r.categorias.map(c => `
-      <button class="cat" data-acao="categoria" data-nome="${esc(c.nome)}"><span>${esc(c.nome)}</span>${barra(c.efetivado, c.previsto, maximo)}<span class="num" style="text-align:right">${moeda(c.total)}</span></button>`).join('')}
+    <div style="display:flex;flex-direction:column;gap:2px">${lista.map(c => `
+      <button class="cat-bloco" data-acao="categoria" data-nome="${esc(c.nome)}">
+        <span class="cat"><span>${esc(c.nome)}</span>${barraDupla(c.efetivado, c.previsto, maximo)}<span class="num" style="text-align:right">${moeda(c.total)}</span></span>
+        ${medias ? `<span class="cat-media">${esc(textoDaMedia(c.total, medias[c.nome] || 0))}</span>` : ''}
+        ${(porCategoria[c.nome] || []).map(s => faixaOrcamento(app, s)).join('')}
+      </button>`).join('')}
     </div></section>`;
 }
 
@@ -227,25 +262,8 @@ export function render(app) {
 }
 
 export const acoes = {
-  categoria(app, alvo) {
-    const r = R.resumoDoMes(app.ctx, app.mes, app.visaoRegras);
-    const c = r.categorias.find(x => x.nome === alvo.dataset.nome);
-    if (!c) return;
-    app.abrirFolha({
-      html: `<div><h2>${esc(c.nome)}</h2><p class="lbl">${esc(nomeMes(app.mes))}, ${app.quemVe ? 'a sua parte' : 'visão do casal'}</p></div>
-        <div>${c.nomes.map(n => `<button class="opcao" data-acao="nome" data-nome="${esc(n.nome)}">
-          <span>${esc(n.nome)}<br><span class="lbl">${n.itens.length === 1 ? '1 lançamento' : n.itens.length + ' lançamentos'}${n.previsto ? ', ' + moeda(n.previsto) + ' previsto' : ''}</span></span>
-          <span class="num forte">${moeda(n.total)}</span></button>`).join('')}</div>
-        <div class="linha"><span class="forte">Total</span><span class="num forte">${moeda(c.total)}</span></div>`,
-      acoes: {
-        nome: el => {
-          app.fecharFolha();
-          app.filtros = { categoria: c.nome, nome: el.dataset.nome };
-          app.ir('lancamentos');
-        }
-      }
-    });
-  },
+  // Tocar numa categoria, ou num aviso de orçamento, abre a tela dela.
+  categoria(app, alvo) { app.ir('categoria/' + encodeURIComponent(alvo.dataset.nome)); },
   confirmar(app, alvo) {
     const it = Acoes.itemPorCodigo(app, alvo.dataset.codigo);
     if (it) Acoes.confirmar(app, it);

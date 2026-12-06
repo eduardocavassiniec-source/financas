@@ -436,3 +436,143 @@ test('configurações: o rótulo vale sem diferença de maiúsculas (a divisão 
   assert.equal(cfg.boasVindasGeovana, 'Oi');
   assert.equal(cfg.dividaInicial, 0);
 });
+
+/* ------------------------------------------- segunda etapa, parte 1 */
+
+const { orc } = require('./apoio.js');
+
+test('orçamento por dono: cada gasto entra no orçamento de quem ele é, pelo valor inteiro', () => {
+  const abas = abasBase('2026-12-01');
+  orc(abas, { categoria: 'Alimentação', dono: 'Casal', limite: 2000 });
+  orc(abas, { categoria: 'Lazer', dono: 'Eduardo', limite: 300 });
+  // Dos dois: entram pelo valor inteiro, não importa quem pagou nem a divisão.
+  lanc(abas, { data: '2026-12-03', valor: 800, conta: 'Inter Eduardo', nome: 'Carrefour', categoria: 'Alimentação' });
+  lanc(abas, { data: '2026-12-05', valor: 380, conta: 'VR Geovana', nome: 'Feira', categoria: 'Alimentação', parteE: 114, parteG: 266 });
+  lanc(abas, { data: '2026-12-06', valor: -30, conta: 'Inter Eduardo', nome: 'Carrefour', categoria: 'Alimentação', obs: 'estorno' });
+  // Previsto (recorrência na conta que ainda não chegou) também conta.
+  rec(abas, { nome: 'Feira do mês', categoria: 'Alimentação', conta: 'Inter Eduardo', inicio: '2026-12-20', valor: 530 });
+  // Só da Geovana e só do Eduardo: ficam fora do orçamento dos dois.
+  lanc(abas, { data: '2026-12-07', valor: 200, conta: 'C6 Geovana', nome: 'iFood', categoria: 'Alimentação', deQuem: 'Geovana' });
+  lanc(abas, { data: '2026-12-07', valor: 50, conta: 'Nubank Eduardo', nome: 'Padaria', categoria: 'Alimentação', deQuem: 'Eduardo' });
+  // Lazer do Eduardo: só os gastos dele; o cinema dos dois fica fora.
+  lanc(abas, { data: '2026-12-08', valor: 342, conta: 'Nubank Eduardo', nome: 'Show', categoria: 'Lazer', deQuem: 'Eduardo' });
+  lanc(abas, { data: '2026-12-08', valor: 90, conta: 'Nubank Eduardo', nome: 'Cinema', categoria: 'Lazer' });
+  const c = ctx(abas, '2026-12-10');
+  const [ali, laz] = R.orcamentosDoMes(c, '2026-12');
+  assert.deepEqual([ali.categoria, ali.dono, reais(ali.efetivado), reais(ali.previsto), reais(ali.total)], ['Alimentação', 'Casal', 1150, 530, 1680]);
+  assert.deepEqual([ali.pct, ali.nivel, reais(ali.falta), reais(ali.passou)], [84, 'perto', 320, 0]);
+  assert.deepEqual([laz.categoria, laz.dono, reais(laz.total), laz.pct, laz.nivel, reais(laz.passou)], ['Lazer', 'Eduardo', 342, 114, 'passou', 42]);
+  // O total da categoria continua com tudo, para a tela mostrar o que ficou fora.
+  const porDono = R.gastosPorDono(c, '2026-12')['Alimentação'];
+  assert.deepEqual([reais(porDono.Casal.total), reais(porDono.Geovana.total), reais(porDono.Eduardo.total)], [1680, 200, 50]);
+});
+
+test('orçamento: 80% cravado já avisa, e sem gasto fica zerado', () => {
+  const abas = abasBase('2026-12-01');
+  orc(abas, { categoria: 'Transporte', limite: 1000 });
+  orc(abas, { categoria: 'Saúde', limite: 500 });
+  lanc(abas, { data: '2026-12-03', valor: 799.99, conta: 'Inter Eduardo', nome: 'Uber', categoria: 'Transporte' });
+  let c = ctx(abas, '2026-12-10');
+  let [saude, transp] = R.orcamentosDoMes(c, '2026-12');
+  assert.deepEqual([transp.pct, transp.nivel], [79, 'ok']);
+  assert.deepEqual([saude.categoria, saude.total, saude.pct, saude.nivel, reais(saude.falta)], ['Saúde', 0, 0, 'ok', 500]);
+  lanc(abas, { data: '2026-12-04', valor: 0.01, conta: 'Inter Eduardo', nome: 'Uber', categoria: 'Transporte' });
+  c = ctx(abas, '2026-12-10');
+  transp = R.orcamentosDoMes(c, '2026-12').find(s => s.categoria === 'Transporte');
+  assert.deepEqual([transp.pct, transp.nivel], [80, 'perto']);
+  // Exatamente no limite ainda não passou; um centavo a mais, passou.
+  lanc(abas, { data: '2026-12-05', valor: 200, conta: 'Inter Eduardo', nome: 'Uber', categoria: 'Transporte' });
+  c = ctx(abas, '2026-12-10');
+  transp = R.orcamentosDoMes(c, '2026-12').find(s => s.categoria === 'Transporte');
+  assert.deepEqual([transp.pct, transp.nivel], [100, 'perto']);
+  lanc(abas, { data: '2026-12-05', valor: 0.01, conta: 'Inter Eduardo', nome: 'Uber', categoria: 'Transporte' });
+  c = ctx(abas, '2026-12-10');
+  transp = R.orcamentosDoMes(c, '2026-12').find(s => s.categoria === 'Transporte');
+  assert.deepEqual([transp.pct, transp.nivel, transp.passou], [101, 'passou', 1]);
+});
+
+test('orçamento vale de "desde" até "até": mudar o limite fecha a linha antiga e abre outra', () => {
+  const abas = abasBase('2026-12-01');
+  const antigo = orc(abas, { categoria: 'Alimentação', limite: 1500, desde: '2026-12', ate: '2027-01' });
+  const novo = orc(abas, { categoria: 'Alimentação', limite: 2000, desde: '2027-02' });
+  const c = ctx(abas, '2026-12-10');
+  assert.equal(R.orcamentoNoMes(c, 'Alimentação', 'Casal', '2026-11'), null);
+  assert.equal(R.orcamentoNoMes(c, 'Alimentação', 'Casal', '2026-12').codigo, antigo.codigo);
+  assert.equal(R.orcamentoNoMes(c, 'Alimentação', 'Casal', '2027-01').codigo, antigo.codigo);
+  assert.equal(R.orcamentoNoMes(c, 'Alimentação', 'Casal', '2027-02').codigo, novo.codigo);
+  assert.equal(R.orcamentoNoMes(c, 'Alimentação', 'Casal', '2031-07').codigo, novo.codigo);
+  assert.equal(R.orcamentoNoMes(c, 'Alimentação', 'Eduardo', '2027-02'), null);
+  assert.equal(R.orcamentosDoMes(c, '2027-01')[0].limite, 150000);
+  assert.equal(R.orcamentosDoMes(c, '2027-03')[0].limite, 200000);
+  assert.equal(c.problemas.length, 0);
+});
+
+test('linha de orçamento com problema fica fora das contas e vai para a lista', () => {
+  const abas = abasBase('2026-12-01');
+  const bom = orc(abas, { categoria: 'Lazer', dono: 'Eduardo', limite: 300, desde: '2026-11' });
+  orc(abas, { categoria: 'Viagem', limite: 100 });
+  orc(abas, { categoria: 'Salário', limite: 100 });
+  orc(abas, { categoria: 'Moradia', dono: 'Os dois', limite: 100 });
+  orc(abas, { categoria: 'Saúde', limite: 0 });
+  orc(abas, { categoria: 'Compras', limite: 'muito' });
+  orc(abas, { categoria: 'Transporte', desde: 'dez/2026' });
+  orc(abas, { categoria: 'Assinaturas', desde: '2027-02', ate: '2027-01' });
+  // Mesmo dono e categoria valendo junto: fica o que começou antes.
+  const sobreposto = orc(abas, { categoria: 'Lazer', dono: 'Eduardo', limite: 500, desde: '2027-01' });
+  const c = ctx(abas, '2026-12-10');
+  const motivos = c.problemas.filter(p => p.aba === 'orcamentos').map(p => p.motivos[0]);
+  assert.deepEqual(motivos, [
+    'categoria "Viagem" que não existe', 'orçamento numa categoria de receita',
+    'dono vazio ou desconhecido (use Casal, Eduardo ou Geovana)', 'limite que não é um número maior que zero',
+    'limite que não é um número maior que zero', '"desde" vazio ou inválido', '"até" antes de "desde"',
+    'já vale outro orçamento do Eduardo em Lazer nesses meses, desde nov/2026, sem fim'
+  ]);
+  assert.equal(c.problemas.find(p => p.chave === sobreposto.codigo).nome, 'Lazer do Eduardo');
+  assert.deepEqual(c.orcamentos.map(o => o.codigo), [bom.codigo]);
+  assert.equal(R.orcamentoNoMes(c, 'Lazer', 'Eduardo', '2027-03').limite, 300);
+});
+
+test('avisos de orçamento por celular: os dos dois e os da pessoa, o que passou primeiro', () => {
+  const abas = abasBase('2026-12-01');
+  orc(abas, { categoria: 'Alimentação', dono: 'Casal', limite: 1000 });
+  orc(abas, { categoria: 'Lazer', dono: 'Eduardo', limite: 100 });
+  orc(abas, { categoria: 'Compras', dono: 'Geovana', limite: 100 });
+  orc(abas, { categoria: 'Saúde', dono: 'Casal', limite: 1000 });
+  lanc(abas, { data: '2026-12-03', valor: 850, conta: 'Inter Eduardo', nome: 'Carrefour', categoria: 'Alimentação' });
+  lanc(abas, { data: '2026-12-03', valor: 120, conta: 'Inter Eduardo', nome: 'Show', categoria: 'Lazer', deQuem: 'Eduardo' });
+  lanc(abas, { data: '2026-12-03', valor: 90, conta: 'Nubank Geovana', nome: 'Renner', categoria: 'Compras', deQuem: 'Geovana' });
+  lanc(abas, { data: '2026-12-03', valor: 10, conta: 'Inter Eduardo', nome: 'Farmácia', categoria: 'Saúde' });
+  const c = ctx(abas, '2026-12-10');
+  const ver = p => R.avisosDeOrcamento(c, '2026-12', p).map(s => s.categoria + ' ' + s.dono + ' ' + s.nivel);
+  assert.deepEqual(ver('Eduardo'), ['Lazer Eduardo passou', 'Alimentação Casal perto']);
+  assert.deepEqual(ver('Geovana'), ['Alimentação Casal perto', 'Compras Geovana perto']);
+});
+
+test('média dos três meses completos anteriores, na visão do casal e na de cada um', () => {
+  const abas = abasBase('2026-09-01');
+  lanc(abas, { data: '2026-09-10', valor: 300, conta: 'Inter Eduardo', nome: 'Carrefour', categoria: 'Alimentação' });
+  lanc(abas, { data: '2026-10-10', valor: 600, conta: 'Inter Eduardo', nome: 'Carrefour', categoria: 'Alimentação' });
+  lanc(abas, { data: '2026-10-11', valor: 90, conta: 'Inter Eduardo', nome: 'Uber', categoria: 'Transporte', deQuem: 'Eduardo' });
+  // Novembro sem Alimentação: entra como zero na média.
+  lanc(abas, { data: '2026-12-05', valor: 500, conta: 'Inter Eduardo', nome: 'Carrefour', categoria: 'Alimentação' });
+  const c = ctx(abas, '2026-12-10');
+  assert.equal(R.primeiroMesCompleto(c), '2026-09');
+  assert.equal(R.mesDaPrimeiraMedia(c), '2026-12');
+  assert.equal(R.temMedia(c, '2026-11'), false);
+  assert.equal(R.temMedia(c, '2026-12'), true);
+  // Mês futuro: os três anteriores ainda não terminaram.
+  assert.equal(R.temMedia(c, '2027-01'), false);
+  assert.equal(R.mediasDoMes(c, '2027-01', 'casal'), null);
+  const casal = R.mediasDoMes(c, '2026-12', 'casal');
+  assert.deepEqual([reais(casal['Alimentação']), reais(casal['Transporte'])], [300, 30]);
+  assert.equal(R.diferencaDaMedia(50000, casal['Alimentação']), 67);
+  assert.equal(R.diferencaDaMedia(50000, 0), null);
+  const edu = R.mediasDoMes(c, '2026-12', 'Eduardo');
+  assert.deepEqual([reais(edu['Alimentação']), reais(edu['Transporte'])], [150, 30]);
+  assert.equal(reais(R.mediasDoMes(c, '2026-12', 'Geovana')['Alimentação']), 150);
+  // Ponto de partida no meio do mês: aquele mês não está completo.
+  const meio = ctx(abasBase('2026-09-15'), '2026-12-10');
+  assert.equal(R.primeiroMesCompleto(meio), '2026-10');
+  assert.equal(R.mesDaPrimeiraMedia(meio), '2027-01');
+  assert.equal(R.temMedia(meio, '2026-12'), false);
+});

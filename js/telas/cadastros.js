@@ -6,7 +6,7 @@ import * as Dados from '../dados.js';
 
 export function ehFormulario(app) { return app.rota === 'conta' || app.rota === 'cartao' || app.rota === 'configuracoes'; }
 
-const NOMES_ABAS = { lancamentos: 'lançamentos', recorrencias: 'recorrências', contas: 'contas', cartoes: 'cartões', categorias: 'categorias' };
+const NOMES_ABAS = { lancamentos: 'lançamentos', recorrencias: 'recorrências', contas: 'contas', cartoes: 'cartões', categorias: 'categorias', orcamentos: 'orçamentos' };
 
 /* ------------------------------------------------------------- categorias */
 
@@ -31,8 +31,15 @@ function folhaCategoria(app, nome) {
       <label class="campo-coluna" style="padding:0"><span class="lbl">Novo nome, troca em todas as linhas</span><input class="entrada" data-folha="nome" value="${esc(nome)}" autocomplete="off"></label>
       <p class="erro-texto" data-folha="erro"></p>
       <button class="botao medio" data-acao="renomear">Renomear</button>
+      ${c.tipo === 'despesa' ? '<button class="botao-borda" data-acao="ver">Ver gastos e orçamento</button>' : ''}
       <button class="botao-borda" data-acao="arquivar">${c.ativa ? 'Arquivar (some das listas, o histórico fica)' : 'Voltar a usar'}</button>`,
     acoes: {
+      // Caminho para ligar o orçamento de uma categoria que ainda não teve gasto no mês.
+      ver: () => {
+        app.fecharFolha();
+        app.mes = app.hoje.slice(0, 7);
+        app.ir('categoria/' + encodeURIComponent(nome));
+      },
       renomear: (alvo, ev, el) => {
         const novo = el.querySelector('[data-folha="nome"]').value.trim();
         if (!novo || novo === nome) { app.fecharFolha(); return; }

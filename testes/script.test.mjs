@@ -68,13 +68,18 @@ function despesa(o) {
   }, o);
 }
 
+function orcamento(o) {
+  return Object.assign({ codigo: R.novoCodigo('O'), categoria: 'Alimentação', dono: 'Casal', limite: 2000, desde: '2026-12', ate: '' }, o);
+}
+
 const col = (amb, aba, nome) => amb.aba(aba).cabecalho().indexOf(nome) + 1;
 const linhaDoCodigo = (amb, aba, codigo) => amb.aba(aba).dados.findIndex(r => r[0] === codigo) + 1;
 
 test('preparar cria as abas, os cabeçalhos, as listas e os gatilhos', () => {
   const amb = criarAmbiente({ respostasUI: [CHAVE] });
   amb.contexto.preparar();
-  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'configurações', 'registro']);
+  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'configurações', 'registro']);
+  assert.deepEqual(amb.aba('orçamentos').cabecalho(), ['código', 'categoria', 'dono', 'limite mensal', 'desde', 'até', 'criado por', 'criado em', 'alterado por', 'alterado em']);
   assert.equal(amb.aba('lançamentos').cabecalho().length, 21);
   assert.equal(amb.aba('recorrências').cabecalho()[13], 'lançada até');
   assert.equal(amb.aba('recorrências').cabecalho()[14], 'entra sozinha');
@@ -337,14 +342,16 @@ test('sem internet: mudanças seguidas ficam juntas e vão de uma vez', () => {
 
 test('apagar dados de teste limpa a planilha e os celulares', () => {
   const { amb, edu, geo } = montar();
-  edu.fazer([S.opInserir('lancamentos', despesa(), 'g1')]);
+  edu.fazer([S.opInserir('lancamentos', despesa(), 'g1'), S.opInserir('orcamentos', orcamento(), 'g1')]);
   edu.enviar();
   geo.ler();
   assert.equal(geo.vista().lancamentos.length, 1);
+  assert.equal(geo.vista().orcamentos.length, 1);
   amb.contexto.apagarDadosDeTeste();
   geo.ler();
   const v = geo.vista();
   assert.equal(v.lancamentos.length, 0);
+  assert.equal(v.orcamentos.length, 0);
   assert.equal(v.contas.length, 0);
   assert.equal(v.categorias.length, 9);
   assert.equal(v.config.ponto, '');
@@ -548,4 +555,129 @@ test('apagar os dados de teste zera as configurações, mas guarda a mensagem de
   const antes = cfg.getLastRow();
   amb.contexto.preparar();
   assert.equal(cfg.getLastRow(), antes);
+});
+
+/* ------------------------------------------- segunda etapa, parte 1 */
+
+test('planilha antiga, sem a aba de orçamentos: o script cria a aba na primeira conversa e não mexe nas outras', () => {
+  const { amb, edu } = montar();
+  edu.fazer([S.opInserir('lancamentos', despesa(), 'g1')]);
+  edu.enviar();
+  // Como era a planilha antes do script novo: sem a aba.
+  amb.planilha.deleteSheet(amb.aba('orçamentos'));
+  const antes = {};
+  amb.planilha.getSheets().forEach(a => { antes[a.getName()] = JSON.stringify(a.dados); });
+  const r = amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'ler', grupos: {} });
+  assert.ok(r.ok, r.mensagem);
+  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'configurações', 'registro']);
+  assert.equal(amb.aba('orçamentos').cabecalho()[3], 'limite mensal');
+  amb.planilha.getSheets().forEach(a => {
+    if (a.getName() !== 'orçamentos' && a.getName() !== 'registro') assert.equal(JSON.stringify(a.dados), antes[a.getName()], 'a aba ' + a.getName() + ' não muda');
+  });
+  // A lista de categorias da aba nova só tem as de despesa.
+  const lista = amb.aba('orçamentos').validacoes.find(v => v.c === col(amb, 'orçamentos', 'categoria'));
+  assert.ok(lista && lista.v.lista.includes('Alimentação') && !lista.v.lista.includes('Salário'));
+  assert.ok(r.abas.orcamentos, 'a resposta já traz a aba nova');
+});
+
+test('a edição à mão também cria a aba que falta, sem erro', () => {
+  const { amb } = montar();
+  amb.planilha.deleteSheet(amb.aba('orçamentos'));
+  amb.editar('categorias', 3, 1, [['Alimentação']]);
+  assert.ok(amb.aba('orçamentos'));
+  const reg = amb.aba('registro');
+  assert.equal(reg ? reg.getLastRow() : 0, reg ? 1 : 0, 'nada no registro de erros');
+});
+
+test('orçamento gravado pelo app ganha carimbo e chega no outro celular', () => {
+  const { amb, edu, geo } = montar();
+  const o = orcamento({ categoria: 'Lazer', dono: 'Eduardo', limite: 300 });
+  edu.fazer([S.opInserir('orcamentos', o, 'g1')]);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  const linha = amb.aba('orçamentos').linha(linhaDoCodigo(amb, 'orçamentos', o.codigo));
+  assert.equal(linha[col(amb, 'orçamentos', 'criado por') - 1], 'Eduardo');
+  assert.equal(linha[col(amb, 'orçamentos', 'limite mensal') - 1], 300);
+  geo.ler();
+  const v = geo.linha('orcamentos', o.codigo);
+  assert.deepEqual([v.categoria, v.dono, v.limite, v.desde, v.ate], ['Lazer', 'Eduardo', 300, '2026-12', '']);
+  // Mudar o limite a partir de fevereiro: fecha a linha antiga e abre outra, numa gravação só.
+  const nova = orcamento({ categoria: 'Lazer', dono: 'Eduardo', limite: 450, desde: '2027-02' });
+  geo.fazer([
+    S.opAlterar(geo.estado, 'orcamentos', o.codigo, Object.assign({}, v, { ate: '2027-01' }), 'g2'),
+    S.opInserir('orcamentos', nova, 'g2')
+  ]);
+  assert.deepEqual(geo.enviar().conflitos, []);
+  edu.ler();
+  const c = edu.ctx('2026-12-10');
+  assert.equal(c.problemas.length, 0);
+  assert.equal(R.orcamentoNoMes(c, 'Lazer', 'Eduardo', '2027-01').limite, 300);
+  assert.equal(R.orcamentoNoMes(c, 'Lazer', 'Eduardo', '2027-02').limite, 450);
+});
+
+test('renomear uma categoria troca o nome também nos orçamentos, pelo app e à mão', () => {
+  const { amb, edu, geo } = montar();
+  const o = orcamento();
+  edu.fazer([S.opInserir('orcamentos', o, 'g1')]);
+  edu.enviar();
+  edu.fazer([S.opRenomear(edu.estado, 'categorias', 'Alimentação', 'Comida', 'g2')]);
+  // Enquanto não salva, o celular já mostra o nome novo no orçamento.
+  assert.equal(edu.linha('orcamentos', o.codigo).categoria, 'Comida');
+  assert.deepEqual(edu.enviar().conflitos, []);
+  const celula = () => amb.aba('orçamentos').linha(linhaDoCodigo(amb, 'orçamentos', o.codigo))[col(amb, 'orçamentos', 'categoria') - 1];
+  assert.equal(celula(), 'Comida');
+  const linhaCat = amb.aba('categorias').dados.findIndex(r => r[0] === 'Comida') + 1;
+  amb.editar('categorias', linhaCat, 1, [['Mercado']]);
+  assert.equal(celula(), 'Mercado');
+  geo.ler();
+  assert.equal(geo.ctx('2026-12-10').problemas.length, 0);
+});
+
+test('orçamento colado à mão ganha código e carimbo; linha com problema fica vermelha', () => {
+  const { amb, edu } = montar();
+  const aba = amb.aba('orçamentos');
+  amb.editar('orçamentos', 2, 2, [['Transporte', 'Casal', 400, amb.contexto.dataLocal('2026-12-01'), '']]);
+  amb.editar('orçamentos', 3, 2, [['Viagem', 'Casal', 400, amb.contexto.dataLocal('2026-12-01'), '']]);
+  assert.match(String(aba.linha(2)[0]), /^O[2-9A-Z]{8}$/);
+  assert.equal(aba.linha(2)[col(amb, 'orçamentos', 'alterado por') - 1], 'Eduardo');
+  edu.ler();
+  const c = edu.ctx('2026-12-10');
+  assert.deepEqual(c.problemas.map(p => [p.aba, p.linha, p.motivos[0]]), [['orcamentos', 3, 'categoria "Viagem" que não existe']]);
+  assert.equal(aba.getRange(3, 1).getBackgrounds()[0][0], '#fbe3e1');
+  assert.equal(aba.getRange(2, 1).getBackgrounds()[0][0], '#ffffff');
+  assert.equal(R.orcamentoNoMes(c, 'Transporte', 'Casal', '2026-12').limite, 400);
+});
+
+test('celular com a tela antiga continua lendo e gravando com o script novo', () => {
+  const { amb, edu } = montar();
+  edu.fazer([S.opInserir('orcamentos', orcamento(), 'g1')]);
+  edu.enviar();
+  // A tela antiga não conhece a aba de orçamentos: não manda as somas dela.
+  const somasAntigas = S.somasConhecidas(edu.estado);
+  delete somasAntigas.orcamentos;
+  let r = amb.pedir({ chave: CHAVE, quem: 'Geovana', acao: 'ler', grupos: {} });
+  assert.ok(r.ok);
+  r = amb.pedir({ chave: CHAVE, quem: 'Geovana', acao: 'gravar', grupos: somasAntigas, ops: [S.opInserir('lancamentos', despesa({ nome: 'Padaria', valor: 20, parteE: 10, parteG: 10 }), 'g2')] });
+  assert.ok(r.ok);
+  assert.deepEqual(r.aplicados, ['g2']);
+  // A resposta traz a aba nova, que a tela antiga só ignora.
+  assert.ok(r.abas.orcamentos.linhas.length === 1);
+});
+
+test('cópia antiga guardada no celular, sem a aba de orçamentos, continua funcionando', () => {
+  const { edu } = montar();
+  const antigo = JSON.parse(JSON.stringify(edu.estado));
+  delete antigo.servidor.orcamentos;
+  delete antigo.abasDoScript;
+  const e = S.completarEstado(antigo);
+  assert.deepEqual(e.servidor.orcamentos, {});
+  assert.equal(Object.keys(e.servidor.contas).length, 2);
+  assert.doesNotThrow(() => S.somasConhecidas(e));
+  assert.equal(S.vista(e).orcamentos.length, 0);
+  // Até a primeira resposta completa do script, o app não sabe se ele já tem a aba.
+  assert.equal(S.scriptConhece(e, 'orcamentos'), false);
+  S.aplicarDiferenca(e, { lancamentos: { trocados: [], linhas: [] }, orcamentos: { trocados: [], linhas: [] } });
+  assert.equal(S.scriptConhece(e, 'orcamentos'), true);
+  // Resposta de um script antigo, sem a aba: o app não deixa mexer em orçamento.
+  S.aplicarDiferenca(e, { lancamentos: { trocados: [], linhas: [] } });
+  assert.equal(S.scriptConhece(e, 'orcamentos'), false);
 });

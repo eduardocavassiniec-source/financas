@@ -4,4 +4,4 @@
 export const ENDERECO_DO_SCRIPT = 'https://script.google.com/macros/s/AKfycbw2WbmfKIYwvQ0Kl2RBz6bzXNeRb-QLE3jhv8wTz0wCuJNiLHeuKvMtXxlp3_ptALabCQ/exec';
 
 // Versão do app. Mude junto com a de sw.js a cada publicação.
-export const VERSAO = '2026-12-06.6';
+export const VERSAO = '2026-12-06.7';

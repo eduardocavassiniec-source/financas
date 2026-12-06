@@ -14,14 +14,15 @@
   - ao editar à mão: carimba quem alterou, dá código a linha nova, refaz as
     partes quando o valor ou "de quem" muda e refaz a fatura quando a data ou
     o cartão muda;
-  - uma vez por dia, cria as linhas das recorrências no cartão.
+  - uma vez por dia, cria as linhas das recorrências no cartão;
+  - cria sozinho a aba de orçamentos numa planilha que ainda não tem.
 */
 
 /** @OnlyCurrentDoc */
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-06.3';
+var VERSAO_DO_SCRIPT = '2026-12-06.4';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -57,11 +58,18 @@ var DEF = {
   categorias: { aba: 'categorias', chave: 'nome', colunas: [
     ['nome', 'nome', 'texto', 170], ['tipo', 'tipo', 'texto', 90], ['ativa', 'ativa', 'texto', 60]
   ] },
+  // Aba da segunda etapa: "nova" quer dizer que o script cria sozinho onde ela faltar.
+  orcamentos: { aba: 'orçamentos', chave: 'codigo', prefixo: 'O', nova: true, colunas: [
+    ['codigo', 'código', 'texto', 95], ['categoria', 'categoria', 'texto', 130], ['dono', 'dono', 'texto', 90],
+    ['limite', 'limite mensal', 'numero', 115], ['desde', 'desde', 'mes', 85], ['ate', 'até', 'mes', 85],
+    ['criadoPor', 'criado por', 'texto', 90], ['criadoEm', 'criado em', 'momento', 135],
+    ['alteradoPor', 'alterado por', 'texto', 90], ['alteradoEm', 'alterado em', 'momento', 135]
+  ] },
   configuracoes: { aba: 'configurações', chave: 'chave', colunas: [
     ['chave', 'configuração', 'texto', 260], ['valor', 'valor', 'livre', 120], ['explicacao', 'explicação', 'texto', 520]
   ] }
 };
-var ORDEM_ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'configuracoes'];
+var ORDEM_ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'configuracoes'];
 var CATEGORIAS_INICIAIS = [
   ['Moradia', 'despesa'], ['Alimentação', 'despesa'], ['Transporte', 'despesa'], ['Saúde', 'despesa'],
   ['Lazer', 'despesa'], ['Compras', 'despesa'], ['Assinaturas', 'despesa'], ['Salário', 'receita'], ['VR', 'receita']
@@ -191,6 +199,7 @@ function objetoDaLinha(arr, mapa, def) {
 function lerAba(ss, nome) {
   var def = DEF[nome];
   var sh = ss.getSheetByName(def.aba);
+  if (!sh && def.nova) sh = criarAbaNova(ss, nome);
   if (!sh) throw new Error('A aba "' + def.aba + '" não existe. Rode o menu App financeiro > Preparar a planilha.');
   var valores = sh.getDataRange().getValues();
   var cab = valores.length ? valores[0] : [];
@@ -216,7 +225,7 @@ function abasParaRegras(t) {
   return {
     config: Regras.configDasLinhas(t.configuracoes.linhas),
     categorias: t.categorias.linhas, contas: t.contas.linhas, cartoes: t.cartoes.linhas,
-    recorrencias: t.recorrencias.linhas, lancamentos: t.lancamentos.linhas
+    recorrencias: t.recorrencias.linhas, lancamentos: t.lancamentos.linhas, orcamentos: t.orcamentos.linhas
   };
 }
 
@@ -308,6 +317,21 @@ function preencherRecorrencias(t, agora) {
   return mud.length > 0;
 }
 
+// Orçamento colado sem código ganha um, e todo orçamento ganha o carimbo de quem fez.
+function preencherOrcamentos(t, agora) {
+  var usados = {}, vistos = {}, mud = [];
+  t.orcamentos.linhas.forEach(function (o) { if (o.codigo) usados[o.codigo] = true; });
+  t.orcamentos.linhas.forEach(function (o) {
+    function por(campo, valor) { o[campo] = valor; mud.push({ linha: o._linha, campo: campo, valor: valor }); }
+    if (!o.codigo || vistos[o.codigo]) por('codigo', codigoNovo('O', usados));
+    vistos[o.codigo] = true;
+    if (!o.criadoPor) { por('criadoPor', DONO_DA_PLANILHA); por('criadoEm', agora); }
+    if (!o.alteradoPor) { por('alteradoPor', DONO_DA_PLANILHA); por('alteradoEm', agora); }
+  });
+  escreverCampos(t.orcamentos, mud);
+  return mud.length > 0;
+}
+
 function preencherCadastros(t) {
   var mudou = false;
   [['contas', 'ativa'], ['cartoes', 'ativo'], ['categorias', 'ativa']].forEach(function (par) {
@@ -327,7 +351,8 @@ function preencherTudo(t, hoje, agora) {
   var a = preencherCadastros(t);
   var b = preencherRecorrencias(t, agora);
   var c = preencherLancamentos(t, cfg, contas, hoje, agora);
-  return a || b || c;
+  var d = preencherOrcamentos(t, agora);
+  return a || b || c || d;
 }
 
 /* ------------------------------- recorrências que entram sozinhas, por dia */
@@ -631,7 +656,7 @@ function completarLinha(nome, dados, quem, agora, atual, t) {
 // Troca um nome de conta, cartão ou categoria em todas as linhas que o usam.
 function renomearReferencias(ss, abaOrigem, de, para, quem, agora) {
   var alvos = abaOrigem === 'categorias'
-    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']]]
+    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']]]
     : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']]];
   alvos.forEach(function (alvo) {
     var t = lerAba(ss, alvo[0]), mud = [];
@@ -811,7 +836,7 @@ function editarAMao(e, sh, nome) {
     var ini = Math.max(2, r0), fim = r0 + n - 1;
     var mud = [];
 
-    if (nome === 'lancamentos' || nome === 'recorrencias') {
+    if (nome === 'lancamentos' || nome === 'recorrencias' || nome === 'orcamentos') {
       var cfg = Regras.configDasLinhas(t.configuracoes.linhas), contas = mapaContas(t);
       var contagem = {}, usados = {};
       tab.linhas.forEach(function (l) { var k = l.codigo; if (k) { contagem[k] = (contagem[k] || 0) + 1; usados[k] = true; } });
@@ -926,42 +951,59 @@ var LISTAS_FIXAS = {
   recorrencias: { tipo: ['despesa', 'receita'], deQuem: ['Casal', 'Eduardo', 'Geovana'], frequencia: ['mensal', 'anual'], valorE: ['fixo', 'estimado'], automatica: ['sim', 'não'] },
   contas: { tipo: ['conta corrente', 'VR'], dono: Regras.PESSOAS, ativa: ['sim', 'não'] },
   cartoes: { dono: Regras.PESSOAS, ativo: ['sim', 'não'] },
-  categorias: { tipo: ['despesa', 'receita'], ativa: ['sim', 'não'] }
+  categorias: { tipo: ['despesa', 'receita'], ativa: ['sim', 'não'] },
+  orcamentos: { dono: Regras.DONOS_ORCAMENTO }
 };
+
+// Cabeçalho, formatos, larguras e listas fixas de uma aba. Cria a aba na
+// posição pedida se ela não existe; coluna que falta entra no fim.
+function montarAba(ss, nome, posicao) {
+  var def = DEF[nome], sh = ss.getSheetByName(def.aba);
+  if (!sh) sh = ss.insertSheet(def.aba, posicao);
+  if (sh.getMaxRows() < 1000) sh.insertRowsAfter(sh.getMaxRows(), 1000 - sh.getMaxRows());
+  var largura = Math.max(sh.getLastColumn(), 1);
+  var cab = sh.getRange(1, 1, 1, largura).getValues()[0];
+  var existentes = {};
+  cab.forEach(function (h) { if (String(h).trim()) existentes[normalizarCabecalho(h)] = true; });
+  var vazio = !Object.keys(existentes).length;
+  var proxima = vazio ? 1 : sh.getLastColumn() + 1;
+  def.colunas.forEach(function (c) {
+    if (existentes[normalizarCabecalho(c[1])]) return;
+    if (proxima > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), 1);
+    sh.getRange(1, proxima).setValue(c[1]);
+    proxima++;
+  });
+  var mapa = mapearCabecalho(sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], def).mapa;
+  sh.setFrozenRows(1);
+  sh.getRange(1, 1, 1, sh.getLastColumn()).setFontWeight('bold').setBackground('#E3EFEC').setFontColor('#17191C');
+  var linhas = sh.getMaxRows() - 1;
+  def.colunas.forEach(function (c) {
+    var col = mapa[c[0]] + 1, faixa = sh.getRange(2, col, linhas, 1);
+    var f = formatoDoCampo(c[0], c[2]);
+    if (f) faixa.setNumberFormat(f);
+    sh.setColumnWidth(col, c[3]);
+    var lista = LISTAS_FIXAS[nome] && LISTAS_FIXAS[nome][c[0]];
+    if (lista) faixa.setDataValidation(listaFixa(lista));
+  });
+  return sh;
+}
+
+// Aba que uma versão nova do script trouxe e a planilha ainda não tem: entra
+// antes de configurações, já com cabeçalho, formatos e listas. As outras abas
+// não mudam.
+function criarAbaNova(ss, nome) {
+  var nomes = ss.getSheets().map(function (s) { return s.getName(); });
+  var pos = nomes.indexOf(DEF.configuracoes.aba);
+  var sh = montarAba(ss, nome, pos >= 0 ? pos : nomes.length);
+  try { atualizarListas(ss); } catch (e) { registrar('listas da aba ' + DEF[nome].aba, e); }
+  return sh;
+}
 
 function preparar() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   ss.setSpreadsheetTimeZone(FUSO);
   ss.setSpreadsheetLocale('pt_BR');
-  ORDEM_ABAS.forEach(function (nome, i) {
-    var def = DEF[nome], sh = ss.getSheetByName(def.aba);
-    if (!sh) sh = ss.insertSheet(def.aba, i);
-    if (sh.getMaxRows() < 1000) sh.insertRowsAfter(sh.getMaxRows(), 1000 - sh.getMaxRows());
-    var largura = Math.max(sh.getLastColumn(), 1);
-    var cab = sh.getRange(1, 1, 1, largura).getValues()[0];
-    var existentes = {};
-    cab.forEach(function (h) { if (String(h).trim()) existentes[normalizarCabecalho(h)] = true; });
-    var vazio = !Object.keys(existentes).length;
-    var proxima = vazio ? 1 : sh.getLastColumn() + 1;
-    def.colunas.forEach(function (c) {
-      if (existentes[normalizarCabecalho(c[1])]) return;
-      if (proxima > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), 1);
-      sh.getRange(1, proxima).setValue(c[1]);
-      proxima++;
-    });
-    var mapa = mapearCabecalho(sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], def).mapa;
-    sh.setFrozenRows(1);
-    sh.getRange(1, 1, 1, sh.getLastColumn()).setFontWeight('bold').setBackground('#E3EFEC').setFontColor('#17191C');
-    var linhas = sh.getMaxRows() - 1;
-    def.colunas.forEach(function (c) {
-      var col = mapa[c[0]] + 1, faixa = sh.getRange(2, col, linhas, 1);
-      var f = formatoDoCampo(c[0], c[2]);
-      if (f) faixa.setNumberFormat(f);
-      sh.setColumnWidth(col, c[3]);
-      var lista = LISTAS_FIXAS[nome] && LISTAS_FIXAS[nome][c[0]];
-      if (lista) faixa.setDataValidation(listaFixa(lista));
-    });
-  });
+  ORDEM_ABAS.forEach(function (nome, i) { montarAba(ss, nome, i); });
   var semUso = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
   if (semUso && semUso.getLastRow() === 0 && ss.getSheets().length > ORDEM_ABAS.length) ss.deleteSheet(semUso);
 
@@ -990,10 +1032,13 @@ function atualizarListas(ss) {
   var contas = t.contas.linhas.filter(function (c) { return c.nome; }).map(function (c) { return c.nome; });
   var cartoes = t.cartoes.linhas.filter(function (c) { return c.nome; }).map(function (c) { return c.nome; });
   var cats = t.categorias.linhas.filter(function (c) { return c.nome; }).map(function (c) { return c.nome; });
+  // Orçamento só existe em categoria de despesa.
+  var catsDespesa = t.categorias.linhas.filter(function (c) { return c.nome && c.tipo === 'despesa'; }).map(function (c) { return c.nome; });
   var todas = contas.concat(cartoes);
   function aplicar(nome, campo, lista) {
     if (!lista.length) return;
     var sh = ss.getSheetByName(DEF[nome].aba);
+    if (!sh) return;
     var mapa = mapearCabecalho(sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], DEF[nome]).mapa;
     if (mapa[campo] === undefined) return;
     sh.getRange(2, mapa[campo] + 1, sh.getMaxRows() - 1, 1).setDataValidation(listaFixa(lista));
@@ -1004,6 +1049,7 @@ function atualizarListas(ss) {
   aplicar('recorrencias', 'categoria', cats);
   aplicar('recorrencias', 'conta', todas);
   aplicar('cartoes', 'contaPaga', contas);
+  aplicar('orcamentos', 'categoria', catsDespesa);
 }
 
 var COR_PROBLEMA = '#fbe3e1';
@@ -1022,7 +1068,7 @@ function destacarProblemas(ss, t, sempre) {
   var props = PropertiesService.getScriptProperties();
   if (!sempre && !algum && props.getProperty('LINHAS_VERMELHAS') === '0') return;
   var sobrouVermelha = false;
-  ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias'].forEach(function (nome) {
+  ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos'].forEach(function (nome) {
     var sh = t[nome].sh, largura = Math.max(sh.getLastColumn(), 1), total = sh.getMaxRows() - 1;
     if (nome === 'lancamentos') tirarRegraDeCorAntiga(sh);
     if (total < 1) return;
@@ -1104,14 +1150,15 @@ function verProblemas() {
 
 function apagarDadosDeTeste() {
   var ui = SpreadsheetApp.getUi();
-  var r = ui.alert('Apagar dados de teste', 'Isso apaga todos os lançamentos, recorrências, contas e cartões e zera as configurações. As categorias ficam. Use só antes do ponto de partida. Continuar?', ui.ButtonSet.YES_NO);
+  var r = ui.alert('Apagar dados de teste', 'Isso apaga todos os lançamentos, recorrências, orçamentos, contas e cartões e zera as configurações. As categorias ficam. Use só antes do ponto de partida. Continuar?', ui.ButtonSet.YES_NO);
   if (r !== ui.Button.YES) return;
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    ['lancamentos', 'recorrencias', 'contas', 'cartoes'].forEach(function (n) {
+    ['lancamentos', 'recorrencias', 'orcamentos', 'contas', 'cartoes'].forEach(function (n) {
       var sh = ss.getSheetByName(DEF[n].aba);
+      if (!sh) return;
       if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();
     });
     var t = lerAba(ss, 'configuracoes'), mud = [];

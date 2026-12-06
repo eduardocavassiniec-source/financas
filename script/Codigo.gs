@@ -24,6 +24,9 @@ var Regras = (function () {
 
   var PESSOAS = ['Eduardo', 'Geovana'];
   var CASAL = 'Casal';
+  var DONOS_ORCAMENTO = ['Casal', 'Eduardo', 'Geovana'];
+  // O orçamento avisa quando o gasto chega a 80% do limite.
+  var AVISO_ORCAMENTO = 80;
   var TIPOS = ['despesa', 'receita', 'transferência', 'acerto', 'pagamento de fatura', 'ajuste'];
   var SITUACOES = ['efetivado', 'previsto'];
   var ALFABETO = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -402,6 +405,24 @@ var Regras = (function () {
     return p;
   }
 
+  // Orçamento: uma linha por categoria e dono, com o limite do mês e os meses
+  // em que ele vale. Mudar o limite fecha a linha antiga e abre outra.
+  function problemasDoOrcamento(o, ctx) {
+    var p = [];
+    var cat = ctx.categorias[o.categoria];
+    if (vazio(o.categoria)) p.push('sem categoria');
+    else if (!cat) p.push('categoria "' + o.categoria + '" que não existe');
+    else if (cat.tipo !== 'despesa') p.push('orçamento numa categoria de receita');
+    if (DONOS_ORCAMENTO.indexOf(o.dono) < 0) p.push('dono vazio ou desconhecido (use Casal, Eduardo ou Geovana)');
+    if (!ehNumero(o.limite) || cent(o.limite) <= 0) p.push('limite que não é um número maior que zero');
+    if (!ehMes(o.desde)) p.push('"desde" vazio ou inválido');
+    if (!vazio(o.ate) && !ehMes(o.ate)) p.push('"até" inválido');
+    else if (ehMes(o.desde) && ehMes(o.ate) && o.ate < o.desde) p.push('"até" antes de "desde"');
+    return p;
+  }
+
+  function rotuloDoDono(dono) { return dono === CASAL ? 'dos dois' : dono === 'Eduardo' ? 'do Eduardo' : dono === 'Geovana' ? 'da Geovana' : ''; }
+
   /* ------------------------------------------------------------ contexto */
 
   function buscarContaOuCartao(ctx, nome) {
@@ -531,7 +552,46 @@ var Regras = (function () {
         adicionar(ctx.pagamentos[l.destino], l.fatura, l);
       }
     });
+
+    lerOrcamentos(ctx, abas.orcamentos || []);
     return ctx;
+  }
+
+  // Orçamentos válidos vão para a conta. Dois do mesmo dono e da mesma categoria
+  // valendo no mesmo mês: fica o que começou antes, e o outro vai para os problemas.
+  function lerOrcamentos(ctx, linhas) {
+    ctx.orcamentos = []; ctx.todosOrcamentos = [];
+    var validos = [];
+    linhas.forEach(function (b) {
+      var o = {
+        codigo: texto(b.codigo), categoria: texto(b.categoria), dono: texto(b.dono), limite: b.limite,
+        desde: texto(b.desde), ate: texto(b.ate), _linha: b._linha, _bruta: b
+      };
+      ctx.todosOrcamentos.push(o);
+      var p = problemasDoOrcamento(o, ctx);
+      if (!o.codigo) p.push('sem código');
+      if (p.length) { marcarOrcamento(ctx, o, p); return; }
+      o._limite = cent(o.limite);
+      o._ate = ehMes(o.ate) ? o.ate : '9999-12';
+      validos.push(o);
+    });
+    validos.sort(function (a, b) { return a.desde < b.desde ? -1 : a.desde > b.desde ? 1 : (a._linha || 0) - (b._linha || 0); });
+    validos.forEach(function (o) {
+      var outro = null;
+      ctx.orcamentos.forEach(function (x) {
+        if (!outro && x.categoria === o.categoria && x.dono === o.dono && x.desde <= o._ate && o.desde <= x._ate) outro = x;
+      });
+      if (outro) {
+        marcarOrcamento(ctx, o, ['já vale outro orçamento ' + rotuloDoDono(o.dono) + ' em ' + o.categoria + ' nesses meses, desde ' + mesCurto(outro.desde) + (ehMes(outro.ate) ? ' até ' + mesCurto(outro.ate) : ', sem fim')]);
+        return;
+      }
+      ctx.orcamentos.push(o);
+    });
+  }
+
+  function marcarOrcamento(ctx, o, motivos) {
+    o.motivos = motivos;
+    ctx.problemas.push({ aba: 'orcamentos', chave: o.codigo, linha: o._linha, motivos: motivos, nome: ((o.categoria || 'Orçamento') + ' ' + rotuloDoDono(o.dono)).trim() });
   }
 
   function prepararItem(ctx, l) {
@@ -660,6 +720,124 @@ var Regras = (function () {
       return c;
     }).sort(function (a, b) { return b.total - a.total; });
     return r;
+  }
+
+  /* ------------------------------------------------- orçamento por dono */
+
+  // O orçamento que vale para a categoria e o dono naquele mês, se houver.
+  function orcamentoNoMes(ctx, categoria, dono, mes) {
+    for (var i = 0; i < ctx.orcamentos.length; i++) {
+      var o = ctx.orcamentos[i];
+      if (o.categoria === categoria && o.dono === dono && o.desde <= mes && mes <= o._ate) return o;
+    }
+    return null;
+  }
+
+  // Gastos do mês por categoria e por dono do gasto, pelo valor inteiro: é o que
+  // cada orçamento recebe. O de um dono não recebe nada do outro.
+  function gastosPorDono(ctx, mes) {
+    ctx._porDono = ctx._porDono || {};
+    if (ctx._porDono[mes]) return ctx._porDono[mes];
+    var res = {};
+    itensDoMes(ctx, mes).forEach(function (it) {
+      if (it.tipo !== 'despesa' || !it._c || DONOS_ORCAMENTO.indexOf(it.deQuem) < 0) return;
+      var c = res[it.categoria] = res[it.categoria] || {};
+      somar(c[it.deQuem] = c[it.deQuem] || somador(), statusDoItem(it, ctx.hoje), it._c);
+    });
+    ctx._porDono[mes] = res;
+    return res;
+  }
+
+  // Como está um orçamento no mês: efetivado mais previsto contra o limite.
+  // A partir de 80% está perto; acima do limite, passou.
+  function situacaoDoOrcamento(ctx, o, mes) {
+    var g = ((gastosPorDono(ctx, mes)[o.categoria] || {})[o.dono]) || somador();
+    var lim = o._limite, total = g.total;
+    // Conta em centavos inteiros, para 80% cravado já contar como perto.
+    var nivel = total > lim ? 'passou' : (total * 100 >= lim * AVISO_ORCAMENTO ? 'perto' : 'ok');
+    var fracao = total / lim;
+    var pct = Math.max(0, nivel === 'passou' ? Math.ceil(fracao * 100 - 1e-9) : Math.floor(fracao * 100 + 1e-9));
+    return {
+      orcamento: o, categoria: o.categoria, dono: o.dono, limite: lim, desde: o.desde, ate: ehMes(o.ate) ? o.ate : '',
+      efetivado: g.efetivado, previsto: g.previsto, total: total, pct: pct, nivel: nivel,
+      falta: Math.max(0, lim - total), passou: Math.max(0, total - lim)
+    };
+  }
+
+  // Todos os orçamentos que valem no mês, com a situação de cada um.
+  function orcamentosDoMes(ctx, mes) {
+    return ctx.orcamentos.filter(function (o) { return o.desde <= mes && mes <= o._ate; })
+      .map(function (o) { return situacaoDoOrcamento(ctx, o, mes); })
+      .sort(function (a, b) {
+        return a.categoria.localeCompare(b.categoria, 'pt-BR') || DONOS_ORCAMENTO.indexOf(a.dono) - DONOS_ORCAMENTO.indexOf(b.dono);
+      });
+  }
+
+  // Avisos de orçamento de um celular: os dos dois e os da pessoa dele.
+  // O que passou vem antes do que está perto.
+  function avisosDeOrcamento(ctx, mes, pessoa) {
+    return orcamentosDoMes(ctx, mes).filter(function (s) {
+      return s.nivel !== 'ok' && (s.dono === CASAL || s.dono === pessoa);
+    }).sort(function (a, b) { return (a.nivel === 'passou' ? 0 : 1) - (b.nivel === 'passou' ? 0 : 1); });
+  }
+
+  /* -------------------------------------------- comparação com a média */
+
+  // Primeiro mês inteiro dentro do app: o do ponto de partida, quando ele cai
+  // no dia 1, ou o seguinte. Sem ponto de partida, conta do primeiro lançamento.
+  function primeiroMesCompleto(ctx) {
+    var inicio = ctx.config.ponto;
+    if (!inicio) ctx.linhas.forEach(function (l) { if (!inicio || l.data < inicio) inicio = l.data; });
+    if (!inicio) return null;
+    return inicio.slice(8, 10) === '01' ? mesDe(inicio) : somaMesesAoMes(mesDe(inicio), 1);
+  }
+
+  // Mês em que a comparação com a média começa: depois de três meses completos.
+  function mesDaPrimeiraMedia(ctx) {
+    var p = primeiroMesCompleto(ctx);
+    return p ? somaMesesAoMes(p, 3) : null;
+  }
+
+  // Num mês futuro, os três anteriores ainda não terminaram: não há média.
+  function temMedia(ctx, mes) {
+    var m = mesDaPrimeiraMedia(ctx);
+    return !!m && mes >= m && mes <= mesDe(ctx.hoje);
+  }
+
+  // Média dos três meses completos anteriores, por categoria, na mesma visão
+  // (casal pelo valor inteiro, pessoa pela parte dela). Categoria sem gasto num
+  // desses meses conta zero nele. Sem os três meses, devolve null.
+  function mediasDoMes(ctx, mes, visao) {
+    if (!temMedia(ctx, mes)) return null;
+    ctx._medias = ctx._medias || {};
+    var chave = mes + '|' + visao;
+    if (ctx._medias[chave]) return ctx._medias[chave];
+    var soma = {};
+    for (var k = 1; k <= 3; k++) {
+      resumoDoMes(ctx, somaMesesAoMes(mes, -k), visao).categorias.forEach(function (c) { soma[c.nome] = (soma[c.nome] || 0) + c.total; });
+    }
+    var res = {};
+    Object.keys(soma).forEach(function (n) { res[n] = Math.round(soma[n] / 3); });
+    ctx._medias[chave] = res;
+    return res;
+  }
+
+  // Média do que um dono gastou na categoria nos três meses completos
+  // anteriores, pelo valor inteiro: referência para escolher o limite.
+  function mediaDoDono(ctx, mes, categoria, dono) {
+    if (!temMedia(ctx, mes)) return null;
+    var soma = 0;
+    for (var k = 1; k <= 3; k++) {
+      var g = (gastosPorDono(ctx, somaMesesAoMes(mes, -k))[categoria] || {})[dono];
+      if (g) soma += g.total;
+    }
+    return Math.round(soma / 3);
+  }
+
+  // Diferença do mês para a média, em percentual inteiro. Sem média, null.
+  function diferencaDaMedia(atual, media) {
+    if (!media || media <= 0) return null;
+    return Math.round((atual - media) / media * 100);
   }
 
   /* -------------------------------------------------------------- faturas */
@@ -999,7 +1177,11 @@ var Regras = (function () {
     limiteDisponivel: limiteDisponivel, efeito: efeito, saldoDaConta: saldoDaConta, saldoVR: saldoVR, usoVR: usoVR,
     proximoCreditoVR: proximoCreditoVR, pendentes: pendentes, saldoFimDoMes: saldoFimDoMes, saldoNoFimDoMes: saldoNoFimDoMes,
     deltaDivida: deltaDivida, divida: divida, avisos: avisos, quando: quando, faltaPagarReceber: faltaPagarReceber,
-    lancamentosDoMes: lancamentosDoMes, nomesSugeridos: nomesSugeridos, ultimoUso: ultimoUso
+    lancamentosDoMes: lancamentosDoMes, nomesSugeridos: nomesSugeridos, ultimoUso: ultimoUso,
+    DONOS_ORCAMENTO: DONOS_ORCAMENTO, AVISO_ORCAMENTO: AVISO_ORCAMENTO, problemasDoOrcamento: problemasDoOrcamento,
+    rotuloDoDono: rotuloDoDono, orcamentoNoMes: orcamentoNoMes, gastosPorDono: gastosPorDono, situacaoDoOrcamento: situacaoDoOrcamento,
+    orcamentosDoMes: orcamentosDoMes, avisosDeOrcamento: avisosDeOrcamento, primeiroMesCompleto: primeiroMesCompleto,
+    mesDaPrimeiraMedia: mesDaPrimeiraMedia, temMedia: temMedia, mediasDoMes: mediasDoMes, mediaDoDono: mediaDoDono, diferencaDaMedia: diferencaDaMedia
   };
 })();
 
@@ -1022,14 +1204,15 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Regras; 
   - ao editar à mão: carimba quem alterou, dá código a linha nova, refaz as
     partes quando o valor ou "de quem" muda e refaz a fatura quando a data ou
     o cartão muda;
-  - uma vez por dia, cria as linhas das recorrências no cartão.
+  - uma vez por dia, cria as linhas das recorrências no cartão;
+  - cria sozinho a aba de orçamentos numa planilha que ainda não tem.
 */
 
 /** @OnlyCurrentDoc */
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-06.3';
+var VERSAO_DO_SCRIPT = '2026-12-06.4';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -1065,11 +1248,18 @@ var DEF = {
   categorias: { aba: 'categorias', chave: 'nome', colunas: [
     ['nome', 'nome', 'texto', 170], ['tipo', 'tipo', 'texto', 90], ['ativa', 'ativa', 'texto', 60]
   ] },
+  // Aba da segunda etapa: "nova" quer dizer que o script cria sozinho onde ela faltar.
+  orcamentos: { aba: 'orçamentos', chave: 'codigo', prefixo: 'O', nova: true, colunas: [
+    ['codigo', 'código', 'texto', 95], ['categoria', 'categoria', 'texto', 130], ['dono', 'dono', 'texto', 90],
+    ['limite', 'limite mensal', 'numero', 115], ['desde', 'desde', 'mes', 85], ['ate', 'até', 'mes', 85],
+    ['criadoPor', 'criado por', 'texto', 90], ['criadoEm', 'criado em', 'momento', 135],
+    ['alteradoPor', 'alterado por', 'texto', 90], ['alteradoEm', 'alterado em', 'momento', 135]
+  ] },
   configuracoes: { aba: 'configurações', chave: 'chave', colunas: [
     ['chave', 'configuração', 'texto', 260], ['valor', 'valor', 'livre', 120], ['explicacao', 'explicação', 'texto', 520]
   ] }
 };
-var ORDEM_ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'configuracoes'];
+var ORDEM_ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'configuracoes'];
 var CATEGORIAS_INICIAIS = [
   ['Moradia', 'despesa'], ['Alimentação', 'despesa'], ['Transporte', 'despesa'], ['Saúde', 'despesa'],
   ['Lazer', 'despesa'], ['Compras', 'despesa'], ['Assinaturas', 'despesa'], ['Salário', 'receita'], ['VR', 'receita']
@@ -1199,6 +1389,7 @@ function objetoDaLinha(arr, mapa, def) {
 function lerAba(ss, nome) {
   var def = DEF[nome];
   var sh = ss.getSheetByName(def.aba);
+  if (!sh && def.nova) sh = criarAbaNova(ss, nome);
   if (!sh) throw new Error('A aba "' + def.aba + '" não existe. Rode o menu App financeiro > Preparar a planilha.');
   var valores = sh.getDataRange().getValues();
   var cab = valores.length ? valores[0] : [];
@@ -1224,7 +1415,7 @@ function abasParaRegras(t) {
   return {
     config: Regras.configDasLinhas(t.configuracoes.linhas),
     categorias: t.categorias.linhas, contas: t.contas.linhas, cartoes: t.cartoes.linhas,
-    recorrencias: t.recorrencias.linhas, lancamentos: t.lancamentos.linhas
+    recorrencias: t.recorrencias.linhas, lancamentos: t.lancamentos.linhas, orcamentos: t.orcamentos.linhas
   };
 }
 
@@ -1316,6 +1507,21 @@ function preencherRecorrencias(t, agora) {
   return mud.length > 0;
 }
 
+// Orçamento colado sem código ganha um, e todo orçamento ganha o carimbo de quem fez.
+function preencherOrcamentos(t, agora) {
+  var usados = {}, vistos = {}, mud = [];
+  t.orcamentos.linhas.forEach(function (o) { if (o.codigo) usados[o.codigo] = true; });
+  t.orcamentos.linhas.forEach(function (o) {
+    function por(campo, valor) { o[campo] = valor; mud.push({ linha: o._linha, campo: campo, valor: valor }); }
+    if (!o.codigo || vistos[o.codigo]) por('codigo', codigoNovo('O', usados));
+    vistos[o.codigo] = true;
+    if (!o.criadoPor) { por('criadoPor', DONO_DA_PLANILHA); por('criadoEm', agora); }
+    if (!o.alteradoPor) { por('alteradoPor', DONO_DA_PLANILHA); por('alteradoEm', agora); }
+  });
+  escreverCampos(t.orcamentos, mud);
+  return mud.length > 0;
+}
+
 function preencherCadastros(t) {
   var mudou = false;
   [['contas', 'ativa'], ['cartoes', 'ativo'], ['categorias', 'ativa']].forEach(function (par) {
@@ -1335,7 +1541,8 @@ function preencherTudo(t, hoje, agora) {
   var a = preencherCadastros(t);
   var b = preencherRecorrencias(t, agora);
   var c = preencherLancamentos(t, cfg, contas, hoje, agora);
-  return a || b || c;
+  var d = preencherOrcamentos(t, agora);
+  return a || b || c || d;
 }
 
 /* ------------------------------- recorrências que entram sozinhas, por dia */
@@ -1639,7 +1846,7 @@ function completarLinha(nome, dados, quem, agora, atual, t) {
 // Troca um nome de conta, cartão ou categoria em todas as linhas que o usam.
 function renomearReferencias(ss, abaOrigem, de, para, quem, agora) {
   var alvos = abaOrigem === 'categorias'
-    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']]]
+    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']]]
     : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']]];
   alvos.forEach(function (alvo) {
     var t = lerAba(ss, alvo[0]), mud = [];
@@ -1819,7 +2026,7 @@ function editarAMao(e, sh, nome) {
     var ini = Math.max(2, r0), fim = r0 + n - 1;
     var mud = [];
 
-    if (nome === 'lancamentos' || nome === 'recorrencias') {
+    if (nome === 'lancamentos' || nome === 'recorrencias' || nome === 'orcamentos') {
       var cfg = Regras.configDasLinhas(t.configuracoes.linhas), contas = mapaContas(t);
       var contagem = {}, usados = {};
       tab.linhas.forEach(function (l) { var k = l.codigo; if (k) { contagem[k] = (contagem[k] || 0) + 1; usados[k] = true; } });
@@ -1934,42 +2141,59 @@ var LISTAS_FIXAS = {
   recorrencias: { tipo: ['despesa', 'receita'], deQuem: ['Casal', 'Eduardo', 'Geovana'], frequencia: ['mensal', 'anual'], valorE: ['fixo', 'estimado'], automatica: ['sim', 'não'] },
   contas: { tipo: ['conta corrente', 'VR'], dono: Regras.PESSOAS, ativa: ['sim', 'não'] },
   cartoes: { dono: Regras.PESSOAS, ativo: ['sim', 'não'] },
-  categorias: { tipo: ['despesa', 'receita'], ativa: ['sim', 'não'] }
+  categorias: { tipo: ['despesa', 'receita'], ativa: ['sim', 'não'] },
+  orcamentos: { dono: Regras.DONOS_ORCAMENTO }
 };
+
+// Cabeçalho, formatos, larguras e listas fixas de uma aba. Cria a aba na
+// posição pedida se ela não existe; coluna que falta entra no fim.
+function montarAba(ss, nome, posicao) {
+  var def = DEF[nome], sh = ss.getSheetByName(def.aba);
+  if (!sh) sh = ss.insertSheet(def.aba, posicao);
+  if (sh.getMaxRows() < 1000) sh.insertRowsAfter(sh.getMaxRows(), 1000 - sh.getMaxRows());
+  var largura = Math.max(sh.getLastColumn(), 1);
+  var cab = sh.getRange(1, 1, 1, largura).getValues()[0];
+  var existentes = {};
+  cab.forEach(function (h) { if (String(h).trim()) existentes[normalizarCabecalho(h)] = true; });
+  var vazio = !Object.keys(existentes).length;
+  var proxima = vazio ? 1 : sh.getLastColumn() + 1;
+  def.colunas.forEach(function (c) {
+    if (existentes[normalizarCabecalho(c[1])]) return;
+    if (proxima > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), 1);
+    sh.getRange(1, proxima).setValue(c[1]);
+    proxima++;
+  });
+  var mapa = mapearCabecalho(sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], def).mapa;
+  sh.setFrozenRows(1);
+  sh.getRange(1, 1, 1, sh.getLastColumn()).setFontWeight('bold').setBackground('#E3EFEC').setFontColor('#17191C');
+  var linhas = sh.getMaxRows() - 1;
+  def.colunas.forEach(function (c) {
+    var col = mapa[c[0]] + 1, faixa = sh.getRange(2, col, linhas, 1);
+    var f = formatoDoCampo(c[0], c[2]);
+    if (f) faixa.setNumberFormat(f);
+    sh.setColumnWidth(col, c[3]);
+    var lista = LISTAS_FIXAS[nome] && LISTAS_FIXAS[nome][c[0]];
+    if (lista) faixa.setDataValidation(listaFixa(lista));
+  });
+  return sh;
+}
+
+// Aba que uma versão nova do script trouxe e a planilha ainda não tem: entra
+// antes de configurações, já com cabeçalho, formatos e listas. As outras abas
+// não mudam.
+function criarAbaNova(ss, nome) {
+  var nomes = ss.getSheets().map(function (s) { return s.getName(); });
+  var pos = nomes.indexOf(DEF.configuracoes.aba);
+  var sh = montarAba(ss, nome, pos >= 0 ? pos : nomes.length);
+  try { atualizarListas(ss); } catch (e) { registrar('listas da aba ' + DEF[nome].aba, e); }
+  return sh;
+}
 
 function preparar() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   ss.setSpreadsheetTimeZone(FUSO);
   ss.setSpreadsheetLocale('pt_BR');
-  ORDEM_ABAS.forEach(function (nome, i) {
-    var def = DEF[nome], sh = ss.getSheetByName(def.aba);
-    if (!sh) sh = ss.insertSheet(def.aba, i);
-    if (sh.getMaxRows() < 1000) sh.insertRowsAfter(sh.getMaxRows(), 1000 - sh.getMaxRows());
-    var largura = Math.max(sh.getLastColumn(), 1);
-    var cab = sh.getRange(1, 1, 1, largura).getValues()[0];
-    var existentes = {};
-    cab.forEach(function (h) { if (String(h).trim()) existentes[normalizarCabecalho(h)] = true; });
-    var vazio = !Object.keys(existentes).length;
-    var proxima = vazio ? 1 : sh.getLastColumn() + 1;
-    def.colunas.forEach(function (c) {
-      if (existentes[normalizarCabecalho(c[1])]) return;
-      if (proxima > sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), 1);
-      sh.getRange(1, proxima).setValue(c[1]);
-      proxima++;
-    });
-    var mapa = mapearCabecalho(sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], def).mapa;
-    sh.setFrozenRows(1);
-    sh.getRange(1, 1, 1, sh.getLastColumn()).setFontWeight('bold').setBackground('#E3EFEC').setFontColor('#17191C');
-    var linhas = sh.getMaxRows() - 1;
-    def.colunas.forEach(function (c) {
-      var col = mapa[c[0]] + 1, faixa = sh.getRange(2, col, linhas, 1);
-      var f = formatoDoCampo(c[0], c[2]);
-      if (f) faixa.setNumberFormat(f);
-      sh.setColumnWidth(col, c[3]);
-      var lista = LISTAS_FIXAS[nome] && LISTAS_FIXAS[nome][c[0]];
-      if (lista) faixa.setDataValidation(listaFixa(lista));
-    });
-  });
+  ORDEM_ABAS.forEach(function (nome, i) { montarAba(ss, nome, i); });
   var semUso = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
   if (semUso && semUso.getLastRow() === 0 && ss.getSheets().length > ORDEM_ABAS.length) ss.deleteSheet(semUso);
 
@@ -1998,10 +2222,13 @@ function atualizarListas(ss) {
   var contas = t.contas.linhas.filter(function (c) { return c.nome; }).map(function (c) { return c.nome; });
   var cartoes = t.cartoes.linhas.filter(function (c) { return c.nome; }).map(function (c) { return c.nome; });
   var cats = t.categorias.linhas.filter(function (c) { return c.nome; }).map(function (c) { return c.nome; });
+  // Orçamento só existe em categoria de despesa.
+  var catsDespesa = t.categorias.linhas.filter(function (c) { return c.nome && c.tipo === 'despesa'; }).map(function (c) { return c.nome; });
   var todas = contas.concat(cartoes);
   function aplicar(nome, campo, lista) {
     if (!lista.length) return;
     var sh = ss.getSheetByName(DEF[nome].aba);
+    if (!sh) return;
     var mapa = mapearCabecalho(sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], DEF[nome]).mapa;
     if (mapa[campo] === undefined) return;
     sh.getRange(2, mapa[campo] + 1, sh.getMaxRows() - 1, 1).setDataValidation(listaFixa(lista));
@@ -2012,6 +2239,7 @@ function atualizarListas(ss) {
   aplicar('recorrencias', 'categoria', cats);
   aplicar('recorrencias', 'conta', todas);
   aplicar('cartoes', 'contaPaga', contas);
+  aplicar('orcamentos', 'categoria', catsDespesa);
 }
 
 var COR_PROBLEMA = '#fbe3e1';
@@ -2030,7 +2258,7 @@ function destacarProblemas(ss, t, sempre) {
   var props = PropertiesService.getScriptProperties();
   if (!sempre && !algum && props.getProperty('LINHAS_VERMELHAS') === '0') return;
   var sobrouVermelha = false;
-  ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias'].forEach(function (nome) {
+  ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos'].forEach(function (nome) {
     var sh = t[nome].sh, largura = Math.max(sh.getLastColumn(), 1), total = sh.getMaxRows() - 1;
     if (nome === 'lancamentos') tirarRegraDeCorAntiga(sh);
     if (total < 1) return;
@@ -2112,14 +2340,15 @@ function verProblemas() {
 
 function apagarDadosDeTeste() {
   var ui = SpreadsheetApp.getUi();
-  var r = ui.alert('Apagar dados de teste', 'Isso apaga todos os lançamentos, recorrências, contas e cartões e zera as configurações. As categorias ficam. Use só antes do ponto de partida. Continuar?', ui.ButtonSet.YES_NO);
+  var r = ui.alert('Apagar dados de teste', 'Isso apaga todos os lançamentos, recorrências, orçamentos, contas e cartões e zera as configurações. As categorias ficam. Use só antes do ponto de partida. Continuar?', ui.ButtonSet.YES_NO);
   if (r !== ui.Button.YES) return;
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    ['lancamentos', 'recorrencias', 'contas', 'cartoes'].forEach(function (n) {
+    ['lancamentos', 'recorrencias', 'orcamentos', 'contas', 'cartoes'].forEach(function (n) {
       var sh = ss.getSheetByName(DEF[n].aba);
+      if (!sh) return;
       if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();
     });
     var t = lerAba(ss, 'configuracoes'), mud = [];

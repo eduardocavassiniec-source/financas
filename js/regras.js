@@ -13,6 +13,9 @@ var Regras = (function () {
 
   var PESSOAS = ['Eduardo', 'Geovana'];
   var CASAL = 'Casal';
+  var DONOS_ORCAMENTO = ['Casal', 'Eduardo', 'Geovana'];
+  // O orçamento avisa quando o gasto chega a 80% do limite.
+  var AVISO_ORCAMENTO = 80;
   var TIPOS = ['despesa', 'receita', 'transferência', 'acerto', 'pagamento de fatura', 'ajuste'];
   var SITUACOES = ['efetivado', 'previsto'];
   var ALFABETO = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -391,6 +394,24 @@ var Regras = (function () {
     return p;
   }
 
+  // Orçamento: uma linha por categoria e dono, com o limite do mês e os meses
+  // em que ele vale. Mudar o limite fecha a linha antiga e abre outra.
+  function problemasDoOrcamento(o, ctx) {
+    var p = [];
+    var cat = ctx.categorias[o.categoria];
+    if (vazio(o.categoria)) p.push('sem categoria');
+    else if (!cat) p.push('categoria "' + o.categoria + '" que não existe');
+    else if (cat.tipo !== 'despesa') p.push('orçamento numa categoria de receita');
+    if (DONOS_ORCAMENTO.indexOf(o.dono) < 0) p.push('dono vazio ou desconhecido (use Casal, Eduardo ou Geovana)');
+    if (!ehNumero(o.limite) || cent(o.limite) <= 0) p.push('limite que não é um número maior que zero');
+    if (!ehMes(o.desde)) p.push('"desde" vazio ou inválido');
+    if (!vazio(o.ate) && !ehMes(o.ate)) p.push('"até" inválido');
+    else if (ehMes(o.desde) && ehMes(o.ate) && o.ate < o.desde) p.push('"até" antes de "desde"');
+    return p;
+  }
+
+  function rotuloDoDono(dono) { return dono === CASAL ? 'dos dois' : dono === 'Eduardo' ? 'do Eduardo' : dono === 'Geovana' ? 'da Geovana' : ''; }
+
   /* ------------------------------------------------------------ contexto */
 
   function buscarContaOuCartao(ctx, nome) {
@@ -520,7 +541,46 @@ var Regras = (function () {
         adicionar(ctx.pagamentos[l.destino], l.fatura, l);
       }
     });
+
+    lerOrcamentos(ctx, abas.orcamentos || []);
     return ctx;
+  }
+
+  // Orçamentos válidos vão para a conta. Dois do mesmo dono e da mesma categoria
+  // valendo no mesmo mês: fica o que começou antes, e o outro vai para os problemas.
+  function lerOrcamentos(ctx, linhas) {
+    ctx.orcamentos = []; ctx.todosOrcamentos = [];
+    var validos = [];
+    linhas.forEach(function (b) {
+      var o = {
+        codigo: texto(b.codigo), categoria: texto(b.categoria), dono: texto(b.dono), limite: b.limite,
+        desde: texto(b.desde), ate: texto(b.ate), _linha: b._linha, _bruta: b
+      };
+      ctx.todosOrcamentos.push(o);
+      var p = problemasDoOrcamento(o, ctx);
+      if (!o.codigo) p.push('sem código');
+      if (p.length) { marcarOrcamento(ctx, o, p); return; }
+      o._limite = cent(o.limite);
+      o._ate = ehMes(o.ate) ? o.ate : '9999-12';
+      validos.push(o);
+    });
+    validos.sort(function (a, b) { return a.desde < b.desde ? -1 : a.desde > b.desde ? 1 : (a._linha || 0) - (b._linha || 0); });
+    validos.forEach(function (o) {
+      var outro = null;
+      ctx.orcamentos.forEach(function (x) {
+        if (!outro && x.categoria === o.categoria && x.dono === o.dono && x.desde <= o._ate && o.desde <= x._ate) outro = x;
+      });
+      if (outro) {
+        marcarOrcamento(ctx, o, ['já vale outro orçamento ' + rotuloDoDono(o.dono) + ' em ' + o.categoria + ' nesses meses, desde ' + mesCurto(outro.desde) + (ehMes(outro.ate) ? ' até ' + mesCurto(outro.ate) : ', sem fim')]);
+        return;
+      }
+      ctx.orcamentos.push(o);
+    });
+  }
+
+  function marcarOrcamento(ctx, o, motivos) {
+    o.motivos = motivos;
+    ctx.problemas.push({ aba: 'orcamentos', chave: o.codigo, linha: o._linha, motivos: motivos, nome: ((o.categoria || 'Orçamento') + ' ' + rotuloDoDono(o.dono)).trim() });
   }
 
   function prepararItem(ctx, l) {
@@ -649,6 +709,124 @@ var Regras = (function () {
       return c;
     }).sort(function (a, b) { return b.total - a.total; });
     return r;
+  }
+
+  /* ------------------------------------------------- orçamento por dono */
+
+  // O orçamento que vale para a categoria e o dono naquele mês, se houver.
+  function orcamentoNoMes(ctx, categoria, dono, mes) {
+    for (var i = 0; i < ctx.orcamentos.length; i++) {
+      var o = ctx.orcamentos[i];
+      if (o.categoria === categoria && o.dono === dono && o.desde <= mes && mes <= o._ate) return o;
+    }
+    return null;
+  }
+
+  // Gastos do mês por categoria e por dono do gasto, pelo valor inteiro: é o que
+  // cada orçamento recebe. O de um dono não recebe nada do outro.
+  function gastosPorDono(ctx, mes) {
+    ctx._porDono = ctx._porDono || {};
+    if (ctx._porDono[mes]) return ctx._porDono[mes];
+    var res = {};
+    itensDoMes(ctx, mes).forEach(function (it) {
+      if (it.tipo !== 'despesa' || !it._c || DONOS_ORCAMENTO.indexOf(it.deQuem) < 0) return;
+      var c = res[it.categoria] = res[it.categoria] || {};
+      somar(c[it.deQuem] = c[it.deQuem] || somador(), statusDoItem(it, ctx.hoje), it._c);
+    });
+    ctx._porDono[mes] = res;
+    return res;
+  }
+
+  // Como está um orçamento no mês: efetivado mais previsto contra o limite.
+  // A partir de 80% está perto; acima do limite, passou.
+  function situacaoDoOrcamento(ctx, o, mes) {
+    var g = ((gastosPorDono(ctx, mes)[o.categoria] || {})[o.dono]) || somador();
+    var lim = o._limite, total = g.total;
+    // Conta em centavos inteiros, para 80% cravado já contar como perto.
+    var nivel = total > lim ? 'passou' : (total * 100 >= lim * AVISO_ORCAMENTO ? 'perto' : 'ok');
+    var fracao = total / lim;
+    var pct = Math.max(0, nivel === 'passou' ? Math.ceil(fracao * 100 - 1e-9) : Math.floor(fracao * 100 + 1e-9));
+    return {
+      orcamento: o, categoria: o.categoria, dono: o.dono, limite: lim, desde: o.desde, ate: ehMes(o.ate) ? o.ate : '',
+      efetivado: g.efetivado, previsto: g.previsto, total: total, pct: pct, nivel: nivel,
+      falta: Math.max(0, lim - total), passou: Math.max(0, total - lim)
+    };
+  }
+
+  // Todos os orçamentos que valem no mês, com a situação de cada um.
+  function orcamentosDoMes(ctx, mes) {
+    return ctx.orcamentos.filter(function (o) { return o.desde <= mes && mes <= o._ate; })
+      .map(function (o) { return situacaoDoOrcamento(ctx, o, mes); })
+      .sort(function (a, b) {
+        return a.categoria.localeCompare(b.categoria, 'pt-BR') || DONOS_ORCAMENTO.indexOf(a.dono) - DONOS_ORCAMENTO.indexOf(b.dono);
+      });
+  }
+
+  // Avisos de orçamento de um celular: os dos dois e os da pessoa dele.
+  // O que passou vem antes do que está perto.
+  function avisosDeOrcamento(ctx, mes, pessoa) {
+    return orcamentosDoMes(ctx, mes).filter(function (s) {
+      return s.nivel !== 'ok' && (s.dono === CASAL || s.dono === pessoa);
+    }).sort(function (a, b) { return (a.nivel === 'passou' ? 0 : 1) - (b.nivel === 'passou' ? 0 : 1); });
+  }
+
+  /* -------------------------------------------- comparação com a média */
+
+  // Primeiro mês inteiro dentro do app: o do ponto de partida, quando ele cai
+  // no dia 1, ou o seguinte. Sem ponto de partida, conta do primeiro lançamento.
+  function primeiroMesCompleto(ctx) {
+    var inicio = ctx.config.ponto;
+    if (!inicio) ctx.linhas.forEach(function (l) { if (!inicio || l.data < inicio) inicio = l.data; });
+    if (!inicio) return null;
+    return inicio.slice(8, 10) === '01' ? mesDe(inicio) : somaMesesAoMes(mesDe(inicio), 1);
+  }
+
+  // Mês em que a comparação com a média começa: depois de três meses completos.
+  function mesDaPrimeiraMedia(ctx) {
+    var p = primeiroMesCompleto(ctx);
+    return p ? somaMesesAoMes(p, 3) : null;
+  }
+
+  // Num mês futuro, os três anteriores ainda não terminaram: não há média.
+  function temMedia(ctx, mes) {
+    var m = mesDaPrimeiraMedia(ctx);
+    return !!m && mes >= m && mes <= mesDe(ctx.hoje);
+  }
+
+  // Média dos três meses completos anteriores, por categoria, na mesma visão
+  // (casal pelo valor inteiro, pessoa pela parte dela). Categoria sem gasto num
+  // desses meses conta zero nele. Sem os três meses, devolve null.
+  function mediasDoMes(ctx, mes, visao) {
+    if (!temMedia(ctx, mes)) return null;
+    ctx._medias = ctx._medias || {};
+    var chave = mes + '|' + visao;
+    if (ctx._medias[chave]) return ctx._medias[chave];
+    var soma = {};
+    for (var k = 1; k <= 3; k++) {
+      resumoDoMes(ctx, somaMesesAoMes(mes, -k), visao).categorias.forEach(function (c) { soma[c.nome] = (soma[c.nome] || 0) + c.total; });
+    }
+    var res = {};
+    Object.keys(soma).forEach(function (n) { res[n] = Math.round(soma[n] / 3); });
+    ctx._medias[chave] = res;
+    return res;
+  }
+
+  // Média do que um dono gastou na categoria nos três meses completos
+  // anteriores, pelo valor inteiro: referência para escolher o limite.
+  function mediaDoDono(ctx, mes, categoria, dono) {
+    if (!temMedia(ctx, mes)) return null;
+    var soma = 0;
+    for (var k = 1; k <= 3; k++) {
+      var g = (gastosPorDono(ctx, somaMesesAoMes(mes, -k))[categoria] || {})[dono];
+      if (g) soma += g.total;
+    }
+    return Math.round(soma / 3);
+  }
+
+  // Diferença do mês para a média, em percentual inteiro. Sem média, null.
+  function diferencaDaMedia(atual, media) {
+    if (!media || media <= 0) return null;
+    return Math.round((atual - media) / media * 100);
   }
 
   /* -------------------------------------------------------------- faturas */
@@ -988,7 +1166,11 @@ var Regras = (function () {
     limiteDisponivel: limiteDisponivel, efeito: efeito, saldoDaConta: saldoDaConta, saldoVR: saldoVR, usoVR: usoVR,
     proximoCreditoVR: proximoCreditoVR, pendentes: pendentes, saldoFimDoMes: saldoFimDoMes, saldoNoFimDoMes: saldoNoFimDoMes,
     deltaDivida: deltaDivida, divida: divida, avisos: avisos, quando: quando, faltaPagarReceber: faltaPagarReceber,
-    lancamentosDoMes: lancamentosDoMes, nomesSugeridos: nomesSugeridos, ultimoUso: ultimoUso
+    lancamentosDoMes: lancamentosDoMes, nomesSugeridos: nomesSugeridos, ultimoUso: ultimoUso,
+    DONOS_ORCAMENTO: DONOS_ORCAMENTO, AVISO_ORCAMENTO: AVISO_ORCAMENTO, problemasDoOrcamento: problemasDoOrcamento,
+    rotuloDoDono: rotuloDoDono, orcamentoNoMes: orcamentoNoMes, gastosPorDono: gastosPorDono, situacaoDoOrcamento: situacaoDoOrcamento,
+    orcamentosDoMes: orcamentosDoMes, avisosDeOrcamento: avisosDeOrcamento, primeiroMesCompleto: primeiroMesCompleto,
+    mesDaPrimeiraMedia: mesDaPrimeiraMedia, temMedia: temMedia, mediasDoMes: mediasDoMes, mediaDoDono: mediaDoDono, diferencaDaMedia: diferencaDaMedia
   };
 })();
 

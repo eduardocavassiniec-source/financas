@@ -19,7 +19,8 @@ function abasBase(ponto, dividaInicial) {
       { nome: 'C6 Geovana', dono: 'Geovana', limite: 6000, fechamento: 5, vencimento: 12, contaPaga: 'Nubank Geovana', ativo: 'sim' }
     ],
     recorrencias: [],
-    lancamentos: []
+    lancamentos: [],
+    orcamentos: []
   };
 }
 
@@ -76,7 +77,15 @@ function rec(abas, o) {
   return r;
 }
 
+// Orçamento de uma categoria e de um dono, com o limite e os meses em que vale.
+function orc(abas, o) {
+  const x = Object.assign({ codigo: R.novoCodigo('O'), categoria: 'Alimentação', dono: 'Casal', limite: 1000, desde: '2026-12', ate: '' }, o);
+  x._linha = abas.orcamentos.length + 2;
+  abas.orcamentos.push(x);
+  return x;
+}
+
 const ctx = (abas, hoje) => R.criarContexto(abas, hoje);
 const reais = c => Math.round(c) / 100;
 
-module.exports = { R, abasBase, lanc, parcelada, rec, ctx, reais, dono };
+module.exports = { R, abasBase, lanc, parcelada, rec, orc, ctx, reais, dono };

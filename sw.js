@@ -1,14 +1,14 @@
 // Guarda as telas no celular para o app abrir na hora, mesmo sem internet.
 // A cada publicação, mude a VERSAO (a mesma de js/config.js): é ela que faz
 // os celulares baixarem a versão nova.
-const VERSAO = '2026-12-06.6';
+const VERSAO = '2026-12-06.7';
 const CACHE = 'financas-' + VERSAO;
 const ARQUIVOS = [
   './', 'index.html', 'estilo.css', 'manifest.webmanifest',
   'js/regras.js', 'js/app.js', 'js/config.js', 'js/formato.js', 'js/dados.js', 'js/sincronia.js', 'js/acoes.js',
   'js/telas/comum.js', 'js/telas/inicio.js', 'js/telas/lancamentos.js', 'js/telas/contas.js', 'js/telas/mais.js',
   'js/telas/divida.js', 'js/telas/lancar.js', 'js/telas/recorrencias.js', 'js/telas/cadastros.js', 'js/telas/ponto.js',
-  'js/telas/entrada.js',
+  'js/telas/entrada.js', 'js/telas/categoria.js',
   'fontes/Inter-Regular.woff2', 'fontes/Inter-Medium.woff2', 'fontes/Inter-SemiBold.woff2', 'fontes/Inter-Bold.woff2',
   'icones/icone-180.png', 'icones/icone-192.png', 'icones/icone-512.png', 'icones/atalho-lancar-96.png'
 ];

@@ -58,7 +58,8 @@ async function noBanco(modo, fazer) {
 export async function carregar() {
   try {
     const salvo = await noBanco('readonly', s => s.get('estado'));
-    if (salvo && salvo.servidor) estado = Object.assign(S.estadoVazio(), salvo);
+    // A cópia pode ter sido guardada por uma versão anterior, sem as abas novas.
+    if (salvo && salvo.servidor) estado = S.completarEstado(salvo);
   } catch (e) { console.warn('Sem banco no navegador, seguindo só na memória.', e); }
   estado.pendentes.forEach(o => { delete o.enviando; });
   cacheVista = null;
@@ -79,6 +80,8 @@ export function vista() {
 export function temCopia() { return Object.keys(estado.servidor.categorias).length > 0; }
 export function quantasPendentes() { return estado.pendentes.length; }
 export function linhaDoServidor(aba, chave) { return estado.servidor[aba][chave]; }
+// O script da planilha já tem a aba? Script antigo não tem a de orçamentos.
+export function scriptConhece(aba) { return S.scriptConhece(estado, aba); }
 export function estadoAtual() { return estado; }
 
 /* ------------------------------------------------------------ gravação */
