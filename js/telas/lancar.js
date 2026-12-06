@@ -206,7 +206,7 @@ export function render(app) {
   if (f.modo === 'compra') h += `<p class="explica">As ${f.parcelasOriginais.length} parcelas são refeitas a partir do valor total, da data da compra e do número de parcelas.</p>`;
   h += `<div class="valor-grande"><p class="lbl">${rotuloValor(app, f)}</p><p class="mostra num${f.valorCent ? '' : ' vazio-valor'}" data-mostra="valor">${mostraValor(f)}</p>
     <input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-campo="valor" value="${f.valorCent || ''}" aria-label="${rotuloValor(app, f)}"></div>`;
-  if (f.erro) h += `<p class="erro-texto">${esc(f.erro)}</p>`;
+  if (f.erro && !f.erroCampo) h += `<p class="erro-texto">${esc(f.erro)}</p>`;
 
   if (dm) {
     const cats = ctx.listaCategorias.filter(x => x.tipo === f.tipo && (x.ativa || x.nome === f.categoria)).map(x => x.nome);
@@ -223,7 +223,7 @@ export function render(app) {
       h += `<div class="campo" style="min-height:64px"><span class="rot">Parcelas</span>
         <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">
           <div class="passo"><button data-acao="parcelas" data-delta="-1" aria-label="Menos uma parcela">${ICONE.menos}</button><span class="num">${f.parcelas}x</span><button data-acao="parcelas" data-delta="1" aria-label="Mais uma parcela">${ICONE.mais}</button></div>
-          <span class="lbl" style="text-align:right;font-size:12px" data-dica="parcelas">${dicaParcelas(app, f)}</span></div></div>`;
+          <span class="lbl" style="text-align:right" data-dica="parcelas">${dicaParcelas(app, f)}</span></div></div>`;
     }
     h += `</div><div class="form">
       <div class="campo"><span class="rot">De quem</span><div class="pilulas" role="group" aria-label="De quem">
@@ -271,6 +271,31 @@ export function render(app) {
 
 export function aoMontar(app, raiz) {
   atualizarSugestoes(app, raiz);
+  marcarErro(app, raiz);
+}
+
+// Aviso de campo faltando: aparece em vermelho no próprio campo, que vem para o meio da tela.
+function marcarErro(app, raiz) {
+  const f = app.form;
+  if (!f || !f.erro || !f.erroCampo) return;
+  const campo = raiz.querySelector(`[data-campo="${f.erroCampo}"]`);
+  const caixa = campo && (campo.closest('.valor-grande') || campo.closest('.campo'));
+  if (!caixa) return;
+  const aviso = document.createElement('p');
+  aviso.className = 'erro-campo';
+  aviso.setAttribute('role', 'alert');
+  aviso.textContent = f.erro;
+  if (caixa.classList.contains('valor-grande')) caixa.appendChild(aviso);
+  else { caixa.classList.add('erro'); caixa.insertAdjacentElement('afterend', aviso); }
+  caixa.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function limparErro(app, campo) {
+  const f = app.form;
+  if (!f || !f.erroCampo || f.erroCampo !== campo) return;
+  f.erro = ''; f.erroCampo = '';
+  document.querySelectorAll('.erro-campo').forEach(e => e.remove());
+  document.querySelectorAll('.campo.erro').forEach(e => e.classList.remove('erro'));
 }
 
 /* ----------------------------------------------------------- digitação */
@@ -315,6 +340,7 @@ export function aoDigitar(app, alvo, ev) {
   if (!f) return;
   const campo = alvo.dataset.campo;
   const raiz = document.getElementById('app');
+  limparErro(app, campo);
   if (campo === 'valor') {
     f.valorCent = centavosDeDigitos(alvo.value);
     alvo.value = f.valorCent || '';
@@ -393,7 +419,7 @@ export const acoes = {
   tipo(app, alvo) {
     const f = app.form;
     f.tipo = alvo.dataset.valor;
-    f.erro = '';
+    f.erro = ''; f.erroCampo = '';
     f.repete = false;
     f.parcelas = 1;
     if (f.tipo === 'acerto') preencherAcerto(app, f);
@@ -437,7 +463,12 @@ export const acoes = {
     // Toque duplo no Salvar: o segundo não faz nada.
     if (!f) return;
     const erro = validar(app, f);
-    if (erro) { f.erro = erro; app.redesenhar(); window.scrollTo(0, 0); return; }
+    if (erro) {
+      f.erro = erro.texto; f.erroCampo = erro.campo;
+      app.redesenhar();
+      if (!erro.campo) window.scrollTo(0, 0);
+      return;
+    }
     const ops = montarOps(app, f);
     app.form = null;
     app.salvar(ops, f.modo === 'novo' ? 'Lançado' : 'Salvo');
@@ -452,6 +483,12 @@ function folhaDivisao(app) {
   app.abrirFolha({
     manter: true,
     html: `<h2>Divisão entre os dois</h2>
+      <div><p class="lbl" style="margin-bottom:8px">Eduardo / Geovana</p>
+        <div class="atalhos" role="group" aria-label="Atalhos de divisão">${[70, 60, 50, 40, 30].map(e => {
+          const marcado = f.divisao.modo !== 'valores' && Number(pct) === e;
+          return `<button data-acao="atalho" data-pct="${e}" aria-pressed="${marcado}" aria-label="${e}% Eduardo, ${100 - e}% Geovana">${e}/${100 - e}</button>`;
+        }).join('')}</div>
+        <div class="atalhos-legenda" aria-hidden="true"><span>mais Eduardo</span><span>metade</span><span>mais Geovana</span></div></div>
       <button class="opcao" data-acao="padrao"><span>Padrão do casal<br><span class="lbl">${app.ctx.config.divisaoPadrao}% do Eduardo</span></span></button>
       <div class="campo-coluna" style="padding:8px 0"><span class="lbl">Outro percentual para o Eduardo</span>
         <div class="botoes"><input class="entrada num" inputmode="decimal" data-folha="pct" value="${String(pct).replace('.', ',')}"><button class="botao-borda" data-acao="usar-pct">Usar</button></div></div>
@@ -460,6 +497,11 @@ function folhaDivisao(app) {
       <p class="erro-texto" data-folha="erro"></p>`,
     acoes: {
       padrao: () => { f.divisao = { modo: 'padrao', pct: app.ctx.config.divisaoPadrao, parteECent: 0 }; app.fecharFolha(); app.redesenhar(); },
+      atalho: alvo => {
+        const e = Number(alvo.dataset.pct);
+        f.divisao = e === Number(app.ctx.config.divisaoPadrao) ? { modo: 'padrao', pct: e, parteECent: 0 } : { modo: 'pct', pct: e, parteECent: 0 };
+        app.fecharFolha(); app.redesenhar();
+      },
       'usar-pct': (alvo, ev, el) => {
         const n = lerNumero(el.querySelector('[data-folha="pct"]').value);
         if (n === null || n < 0 || n > 100) { el.querySelector('[data-folha="erro"]').textContent = 'Use um número de 0 a 100.'; return; }
@@ -478,24 +520,27 @@ function folhaDivisao(app) {
 
 /* ------------------------------------------------------------- gravação */
 
+// Devolve o aviso e o campo onde ele aparece ('' quando está tudo certo).
 function validar(app, f) {
-  if (!f.valorCent) return 'Digite o valor.';
+  const aviso = (campo, texto) => ({ campo, texto });
+  if (!f.valorCent) return aviso('valor', 'Digite o valor.');
   const c = contaObj(app, f.conta);
   if (f.tipo === 'despesa' || f.tipo === 'receita') {
-    if (!f.nome.trim()) return 'Falta o nome: o estabelecimento ou o tipo de gasto.';
-    if (!f.categoria || !app.ctx.categorias[f.categoria]) return 'Escolha a categoria.';
-    if (!c) return 'Escolha a conta ou o cartão.';
-    if (f.tipo === 'receita' && c.ehCartao) return 'Receita entra numa conta, não num cartão.';
-    if (!R.ehData(f.data)) return 'Escolha a data.';
+    if (!f.nome.trim()) return aviso('nome', 'Falta o nome: o estabelecimento ou o tipo de gasto.');
+    if (!f.categoria || !app.ctx.categorias[f.categoria]) return aviso('categoria', 'Escolha a categoria.');
+    if (!c) return aviso('conta', 'Escolha a conta ou o cartão.');
+    if (f.tipo === 'receita' && c.ehCartao) return aviso('conta', 'Receita entra numa conta, não num cartão.');
+    if (!R.ehData(f.data)) return aviso('data', 'Escolha a data.');
     return '';
   }
-  if (f.tipo === 'ajuste') return c ? '' : 'A conta deste ajuste não existe mais.';
+  if (f.tipo === 'ajuste') return c ? '' : aviso('', 'A conta deste ajuste não existe mais.');
   const d = contaObj(app, f.destino);
-  if (f.tipo === 'pagamento de fatura') return c && d ? '' : 'A conta ou o cartão deste pagamento não existe mais.';
-  if (!c || !d) return f.tipo === 'acerto' ? 'Escolha de que conta sai e em qual entra.' : 'Escolha as duas contas.';
-  if (c.ehCartao || d.ehCartao) return 'Use contas, não cartões.';
-  if (f.tipo === 'transferência' && c.dono !== d.dono) return 'Transferência é entre contas da mesma pessoa. Entre vocês dois, use o acerto.';
-  if (f.tipo === 'acerto' && c.dono === d.dono) return 'O acerto é de uma pessoa para a outra.';
+  if (f.tipo === 'pagamento de fatura') return c && d ? '' : aviso('', 'A conta ou o cartão deste pagamento não existe mais.');
+  if (!c) return aviso('conta', f.tipo === 'acerto' ? 'Escolha de que conta sai.' : 'Escolha a conta de onde sai.');
+  if (!d) return aviso('destino', f.tipo === 'acerto' ? 'Escolha em qual conta entra.' : 'Escolha a conta para onde vai.');
+  if (c.ehCartao || d.ehCartao) return aviso('conta', 'Use contas, não cartões.');
+  if (f.tipo === 'transferência' && c.dono !== d.dono) return aviso('destino', 'Transferência é entre contas da mesma pessoa. Entre vocês dois, use o acerto.');
+  if (f.tipo === 'acerto' && c.dono === d.dono) return aviso('destino', 'O acerto é de uma pessoa para a outra.');
   return '';
 }
 

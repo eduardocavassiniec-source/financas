@@ -79,7 +79,7 @@ test('preparar cria as abas, os cabeçalhos, as listas e os gatilhos', () => {
   assert.equal(amb.aba('recorrências').cabecalho()[13], 'lançada até');
   assert.equal(amb.aba('recorrências').cabecalho()[14], 'entra sozinha');
   assert.equal(amb.aba('categorias').getLastRow(), 10);
-  assert.equal(amb.aba('configurações').getLastRow(), 4);
+  assert.equal(amb.aba('configurações').getLastRow(), 5);
   assert.deepEqual(amb.gatilhos.map(g => g.getHandlerFunction()).sort(), ['aoEditar', 'aoMudar', 'rotinaDiaria']);
   // O vermelho das linhas com problema é pintado pelo script, sem formatação condicional.
   assert.equal(amb.aba('lançamentos').regras.length, 0);
@@ -527,4 +527,25 @@ test('erros ficam anotados na aba registro', () => {
   for (let i = 0; i < 420; i++) amb.contexto.registrar('teste', 'erro ' + i);
   assert.ok(reg.getLastRow() <= 401);
   assert.equal(reg.linha(reg.getLastRow())[3], 'erro 419');
+});
+
+test('apagar os dados de teste zera as configurações, mas guarda a mensagem de boas-vindas', () => {
+  const { amb, edu } = montar();
+  const cfg = amb.aba('configurações');
+  const linhaDe = rotulo => cfg.dados.findIndex(r => String(r[0]).toLowerCase() === rotulo.toLowerCase()) + 1;
+  // Preparar já cria a linha da mensagem, vazia; aqui ela ganha a frase.
+  edu.ler();
+  const msg = edu.vista().configuracoes.find(l => R.mesmoRotulo(l.chave, 'mensagem de boas-vindas para a Geovana'));
+  edu.fazer([S.opAlterar(edu.estado, 'configuracoes', msg.chave, Object.assign({}, msg, { valor: 'Frase de teste para a Geovana ❤️' }), 'g1')]);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  amb.editar('configurações', linhaDe('divisão padrão (% do Eduardo)'), 2, [[60]]);
+  edu.ler();
+  assert.equal(R.configDasLinhas(edu.vista().configuracoes).divisaoPadrao, 60, 'a divisão mudada na planilha vale no app');
+  amb.contexto.apagarDadosDeTeste();
+  assert.equal(cfg.linha(linhaDe('divisão padrão (% do Eduardo)'))[1], 50, 'a divisão volta ao padrão');
+  assert.equal(cfg.linha(linhaDe('mensagem de boas-vindas para a Geovana'))[1], 'Frase de teste para a Geovana ❤️', 'a mensagem fica');
+  // Preparar de novo não duplica linha de configuração.
+  const antes = cfg.getLastRow();
+  amb.contexto.preparar();
+  assert.equal(cfg.getLastRow(), antes);
 });

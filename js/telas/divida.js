@@ -25,7 +25,7 @@ export function render(app) {
   const linhas = itens.map(x => `<button class="item" data-acao="abrir-item" data-codigo="${esc(x.item.codigo)}" style="display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;padding:10px 0;border-left:0;border-right:0">
       <span class="lbl num">${dataCurta(x.item.data)}</span>
       <span class="meio"><span class="nome">${esc(x.item.nome)}${x.item.parcela ? ' ' + esc(x.item.parcela) : ''}</span><span class="lbl">${esc(explicacao(app, x.item))}</span></span>
-      <span class="num forte" style="color:${x.delta * sinal > 0 ? 'var(--verde)' : 'var(--texto)'}">${moedaComSinal(x.delta * sinal)}</span></button>`).join('');
+      <span class="num forte" style="color:${x.delta * sinal > 0 ? 'var(--verde-texto)' : 'var(--texto)'}">${moedaComSinal(x.delta * sinal)}</span></button>`).join('');
   const outroQueDeve = app.pessoa === 'Eduardo' ? 'ela deve a você' : 'ele deve a você';
   return `<div class="tela sem-barra">
     ${topoVolta('Quem deve a quem')}

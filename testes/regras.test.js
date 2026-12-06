@@ -424,3 +424,15 @@ test('recorrência que entra sozinha: sem confirmação, conta na dívida e na p
   assert.equal(reais(R.saldoFimDoMes(c, 'Inter Eduardo')), 5000 - 2000 - 200);
   assert.equal(reais(R.saldoNoFimDoMes(c, 'Inter Eduardo', '2027-01')), 5000 - 4000 - 400);
 });
+
+test('configurações: o rótulo vale sem diferença de maiúsculas (a divisão padrão era ignorada)', () => {
+  const cfg = R.configDasLinhas([
+    { chave: 'divisão padrão (% do Eduardo)', valor: 60 },
+    { chave: '  DATA DO PONTO DE PARTIDA ', valor: '2026-12-01' },
+    { chave: 'mensagem de boas-vindas para a Geovana', valor: 'Oi' }
+  ]);
+  assert.equal(cfg.divisaoPadrao, 60);
+  assert.equal(cfg.ponto, '2026-12-01');
+  assert.equal(cfg.boasVindasGeovana, 'Oi');
+  assert.equal(cfg.dividaInicial, 0);
+});

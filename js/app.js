@@ -53,9 +53,13 @@ export const app = {
   get visaoRegras() { return this.visao === 'eu' ? this.pessoa : 'casal'; },
 
   _profundidade: 0,
+  // Como a próxima tela entra: da direita (abrir), da esquerda (voltar) ou suave (abas).
+  _entrada: '',
   ir(rota, opcoes = {}) {
     const hash = '#/' + rota;
     if (location.hash === hash) { this.render(true); return; }
+    const aba = ABAS_DE_BAIXO.includes(rota) && ABAS_DE_BAIXO.includes(this.rota);
+    this._entrada = aba || opcoes.trocar ? 'entra-suave' : 'entra-direita';
     if (opcoes.trocar) history.replaceState(null, '', hash);
     else { history.pushState(null, '', hash); this._profundidade++; }
     this.aoMudarRota(opcoes.manterRolagem);
@@ -66,6 +70,14 @@ export const app = {
   },
   aoMudarRota(manterRolagem) {
     const partes = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+    // Atalho do ícone no Android: abre direto num lançamento novo, com o Início por baixo.
+    if (partes[0] === 'novo') {
+      history.replaceState(null, '', '#/inicio');
+      this.rota = 'inicio'; this.partes = [];
+      this.render(true);
+      if (Dados.preferencia('chave')) Lancar.novo(this, {});
+      return;
+    }
     this.rota = TELAS[partes[0]] ? partes[0] : 'inicio';
     this.partes = partes.slice(1);
     this.fecharFolha();
@@ -87,6 +99,7 @@ export const app = {
       html = tela.render(this);
     } catch (e) {
       console.error(e);
+      Dados.registrarErro('tela ' + rota, e);
       html = `<div class="tela"><div class="faixa-erro">Algo deu errado ao montar esta tela: ${esc(e.message)}</div><button class="botao" data-acao="ir" data-rota="inicio">Voltar ao Início</button></div>`;
     }
     const barra = !precisaEntrar && ABAS_DE_BAIXO.includes(rota) ? barraDeBaixo(rota) : '';
@@ -94,6 +107,10 @@ export const app = {
     const y = window.scrollY;
     raiz.innerHTML = html + barra;
     if (!trocouDeTela) window.scrollTo(0, y);
+    // Só anima quando a tela muda de verdade, nunca num redesenho.
+    const nova = raiz.firstElementChild;
+    if (this._entrada && nova) { nova.classList.add(this._entrada); nova.addEventListener('animationend', () => nova.classList.remove('entra-direita', 'entra-esquerda', 'entra-suave'), { once: true }); }
+    this._entrada = '';
     if (tela.aoMontar) tela.aoMontar(this, raiz);
   },
 
@@ -171,25 +188,177 @@ export const app = {
     document.body.appendChild(fundo);
     document.body.style.overflow = 'hidden';
     this.folhaAberta = { el: fundo, manter };
+    arrastarParaFechar(this, fundo);
     if (aoMontar) aoMontar(fundo);
     return fundo;
   },
-  fecharFolha() {
-    if (this.folhaAberta) { this.folhaAberta.el.remove(); this.folhaAberta = null; document.body.style.overflow = ''; }
+  // Fecha com a folha descendo. Uma folha nova pode abrir na hora, sem esperar.
+  fecharFolha(animar = true) {
+    if (!this.folhaAberta) return;
+    const el = this.folhaAberta.el;
+    this.folhaAberta = null;
+    document.body.style.overflow = '';
+    const semMovimento = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!animar || semMovimento) { el.remove(); return; }
+    el.classList.add('saindo');
+    el.style.pointerEvents = 'none';
+    setTimeout(() => el.remove(), 210);
   },
 
+  // A linha de situação só aparece quando há o que avisar: sem conexão, erro ou
+  // mudança esperando. Atualizando, quem mostra é o círculo no topo.
   linhaSituacao() {
-    const s = Dados.situacao, pend = Dados.quantasPendentes();
-    if (s.tipo === 'sincronizando') return '<p class="situacao">Atualizando…</p>';
-    if (s.tipo === 'sem-conexao') {
-      return `<p class="situacao atencao">Sem conexão com a planilha. Mostrando a cópia do celular${pend ? ', com ' + pend + (pend === 1 ? ' mudança esperando' : ' mudanças esperando') + ' para salvar' : ''}.</p>`;
-    }
-    if (s.tipo === 'erro') return `<p class="situacao atencao">${esc(s.texto)}</p>`;
-    if (pend) return `<p class="situacao atencao">${pend === 1 ? '1 mudança esperando' : pend + ' mudanças esperando'} para salvar.</p>`;
-    if (s.quando) return `<p class="situacao">Atualizado às ${horaSP(s.quando)}. Puxe a tela para atualizar.</p>`;
-    return '<p class="situacao"></p>';
+    return `<div class="situacao-lugar">${textoSituacao()}</div>`;
+  },
+
+  // Atualização pedida pela pessoa (puxar a tela, botões de Mais): círculo
+  // girando no topo e a tela meio transparente até terminar.
+  async atualizarPeloUsuario(fazer = () => Dados.sincronizar()) {
+    if (this._atualizando) return;
+    this._atualizando = true;
+    const el = circuloDoTopo();
+    el.style.transition = 'transform .2s, opacity .2s';
+    el.style.opacity = '1';
+    el.style.transform = 'translateY(52px)';
+    el.classList.add('girando');
+    document.body.classList.add('atualizando-tela');
+    esconderMiniCirculo();
+    const t0 = Date.now();
+    try { await fazer(); } catch (e) { /* a situação mostra o problema */ }
+    await espera(Math.max(0, 450 - (Date.now() - t0)));
+    document.body.classList.remove('atualizando-tela');
+    el.classList.remove('girando');
+    el.classList.add(Dados.situacao.tipo === 'ok' ? 'feito' : 'falhou');
+    await espera(500);
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(-56px)';
+    await espera(220);
+    el.remove();
+    this._atualizando = false;
   }
 };
+
+function espera(ms) { return new Promise(ok => setTimeout(ok, ms)); }
+
+function textoSituacao() {
+  const s = Dados.situacao, pend = Dados.quantasPendentes();
+  if (s.tipo === 'sem-conexao') {
+    return `<p class="situacao atencao">Sem conexão com a planilha. Mostrando a cópia do celular${pend ? ', com ' + pend + (pend === 1 ? ' mudança esperando' : ' mudanças esperando') + ' para salvar' : ''}.</p>`;
+  }
+  if (s.tipo === 'erro') return `<p class="situacao atencao">${esc(s.texto)}</p>`;
+  if (pend && s.tipo !== 'sincronizando') return `<p class="situacao atencao">${pend === 1 ? '1 mudança esperando' : pend + ' mudanças esperando'} para salvar.</p>`;
+  return '';
+}
+
+/* ----------------------------------------------- círculos de atualizando */
+
+const SVG_CIRCULO = `<svg viewBox="0 0 24 24" aria-hidden="true">
+  <circle class="arco" cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+  <path class="marca ok" d="M7 12.5l3.2 3.2L17 9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path class="marca falha" d="M12 7.5v5.5M12 16.5v.01" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+</svg>`;
+
+function circuloDoTopo() {
+  let el = document.querySelector('.puxador');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'puxador';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-label', 'Atualizando');
+    el.innerHTML = SVG_CIRCULO;
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+// Atualização automática: só um círculo pequeno no topo, sem apagar a tela.
+// Aparece depois de um instante, para não piscar quando a resposta é rápida.
+let miniTempo = null;
+function mostrarMiniCirculo() {
+  if (miniTempo || document.querySelector('.mini-carregando') || app._atualizando || document.body.classList.contains('atualizando-tela')) return;
+  miniTempo = setTimeout(() => {
+    miniTempo = null;
+    if (Dados.situacao.tipo !== 'sincronizando' || app._atualizando) return;
+    const el = document.createElement('div');
+    el.className = 'mini-carregando';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-label', 'Atualizando');
+    el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="56.5" stroke-dashoffset="16"/></svg>';
+    document.body.appendChild(el);
+  }, 350);
+}
+function esconderMiniCirculo() {
+  clearTimeout(miniTempo); miniTempo = null;
+  const el = document.querySelector('.mini-carregando');
+  if (el) el.remove();
+}
+
+/* -------------------------------------------- folha que fecha arrastando */
+
+function arrastarParaFechar(app, fundo) {
+  const folha = fundo.querySelector('.folha');
+  let y0 = null, dy = 0, t0 = 0;
+  folha.addEventListener('touchstart', ev => {
+    // Só arrasta a folha inteira quando ela está no topo da própria rolagem.
+    if (folha.scrollTop > 0 || ev.target.closest('input, select, textarea')) { y0 = null; return; }
+    y0 = ev.touches[0].clientY; dy = 0; t0 = Date.now();
+    folha.style.transition = 'none';
+  }, { passive: true });
+  folha.addEventListener('touchmove', ev => {
+    if (y0 === null) return;
+    dy = ev.touches[0].clientY - y0;
+    if (dy <= 0) { folha.style.transform = ''; return; }
+    if (ev.cancelable) ev.preventDefault();
+    folha.style.transform = `translateY(${dy}px)`;
+    fundo.style.background = `rgba(0, 0, 0, ${Math.max(0, 0.4 - dy / 900)})`;
+  }, { passive: false });
+  folha.addEventListener('touchend', () => {
+    if (y0 === null) return;
+    const rapido = dy > 40 && dy / Math.max(1, Date.now() - t0) > 0.6;
+    y0 = null;
+    if (dy > 110 || rapido) {
+      folha.style.transition = 'transform .18s ease-in';
+      folha.style.transform = 'translateY(100%)';
+      fundo.style.transition = 'opacity .18s'; fundo.style.opacity = '0';
+      if (app.folhaAberta && app.folhaAberta.el === fundo) { app.folhaAberta = null; document.body.style.overflow = ''; }
+      setTimeout(() => fundo.remove(), 190);
+    } else {
+      folha.style.transition = 'transform .2s cubic-bezier(.2, .8, .2, 1)';
+      folha.style.transform = '';
+      fundo.style.background = '';
+    }
+  });
+}
+
+/* ------------------------------------------------------------- boas-vindas */
+
+// Boas-vindas da Geovana: uma vez em cada celular, no Início, sem interromper nada.
+export function talvezBoasVindas(app) {
+  if (app.pessoa !== 'Geovana' || Dados.preferencia('boasVindas:Geovana') || app.folhaAberta || app.rota !== 'inicio') return;
+  setTimeout(() => { if (!app.folhaAberta && app.rota === 'inicio' && !Dados.preferencia('boasVindas:Geovana')) boasVindas(app); }, 400);
+}
+
+// A última palavra da frase não fica sozinha na linha de baixo (nem o emoji do fim).
+function semPalavraSozinha(texto) {
+  return texto.replace(/ (\S+)$/, '\u00A0$1');
+}
+
+export function boasVindas(app) {
+  const frase = String(app.ctx.config.boasVindasGeovana || '').trim();
+  const ela = app.pessoa === 'Geovana';
+  app.abrirFolha({
+    html: `<div class="boas-vindas">
+      <h2 style="font-size:22px">${ela ? 'Bem-vinda, Geovana' : 'Bem-vindo, Eduardo'}</h2>
+      ${ela && frase ? `<div><p class="frase">${esc(semPalavraSozinha(frase))}</p><p class="lbl" style="text-align:right;margin-top:6px">do Eduardo</p></div>` : ''}
+      <div class="dica">${ICONE.inicio}<p>No topo do Início fica quem deve a quem, e em Acertar você registra o Pix.</p></div>
+      <div class="dica">${ICONE.mais}<p>O botão + lança um gasto em poucos toques, e pelo nome o app lembra a categoria e a conta.</p></div>
+      <div class="dica">${ICONE.atualizar}<p>O que um lança aparece no celular do outro, e puxar a tela para baixo atualiza na hora.</p></div>
+      <button class="botao" data-acao="comecar">Começar</button>
+    </div>`,
+    acoes: { comecar: () => app.fecharFolha() }
+  });
+  Dados.guardarPreferencia('boasVindas:' + app.pessoa, '1');
+}
 
 function barraDeBaixo(atual) {
   const aba = (rota, nome, icone) => `<button class="aba" data-acao="ir" data-rota="${rota}" ${atual === rota ? 'aria-current="page"' : ''}>${icone}<span>${nome}</span></button>`;
@@ -216,7 +385,7 @@ const ACOES_GERAIS = {
     app.mes = R.somaMesesAoMes(app.mes, +alvo.dataset.delta);
     app.render(false);
   },
-  atualizar(app) { Dados.sincronizar(); app.recado('Atualizando…'); },
+  atualizar(app) { app.atualizarPeloUsuario(); },
   'abrir-item'(app, alvo) { Acoes.folhaDoItem(app, alvo.dataset.codigo); },
   confirmar(app, alvo) {
     const it = Acoes.itemPorCodigo(app, alvo.dataset.codigo);
@@ -243,28 +412,41 @@ function digitacaoGeral(ev) {
 /* ------------------------------------------------- puxar para atualizar */
 
 function puxarParaAtualizar() {
-  let inicio = null, distancia = 0, aviso = null;
+  const LIMITE = 80;
+  let inicio = null, distancia = 0, el = null;
   window.addEventListener('touchstart', ev => {
-    if (window.scrollY > 0 || app.folhaAberta || !ABAS_DE_BAIXO.includes(app.rota)) { inicio = null; return; }
+    if (window.scrollY > 0 || app.folhaAberta || app._atualizando || !ABAS_DE_BAIXO.includes(app.rota)) { inicio = null; return; }
     inicio = ev.touches[0].clientY;
     distancia = 0;
   }, { passive: true });
   window.addEventListener('touchmove', ev => {
     if (inicio === null) return;
     distancia = ev.touches[0].clientY - inicio;
-    if (distancia <= 0) return;
-    if (!aviso) {
-      aviso = document.createElement('div');
-      aviso.className = 'puxar';
-      document.getElementById('app').prepend(aviso);
-    }
-    aviso.style.height = Math.min(70, distancia / 2) + 'px';
-    aviso.textContent = distancia > 110 ? 'Solte para atualizar' : 'Puxe para atualizar';
+    if (distancia <= 4) { if (el) { el.style.opacity = '0'; } return; }
+    // O círculo desce com o dedo, o arco cresce e gira até completar a volta.
+    const p = Math.min(1, distancia / LIMITE);
+    el = circuloDoTopo();
+    el.style.transition = 'none';
+    el.style.opacity = String(Math.min(1, p * 1.4));
+    el.style.transform = `translateY(${Math.min(distancia * 0.55, 60) - 4}px) rotate(${Math.round(p * 300)}deg)`;
+    el.querySelector('.arco').style.strokeDashoffset = String(56.5 * (1 - 0.75 * p));
   }, { passive: true });
   window.addEventListener('touchend', () => {
-    if (aviso) { aviso.remove(); aviso = null; }
-    if (inicio !== null && distancia > 110) Dados.sincronizar();
+    if (inicio === null) return;
     inicio = null;
+    if (!el) return;
+    const circulo = el;
+    el = null;
+    if (distancia >= LIMITE) {
+      circulo.querySelector('.arco').style.strokeDashoffset = '';
+      circulo.style.transform = circulo.style.transform.replace(/rotate\([^)]*\)/, '');
+      app.atualizarPeloUsuario();
+    } else {
+      circulo.style.transition = 'transform .2s, opacity .2s';
+      circulo.style.opacity = '0';
+      circulo.style.transform = 'translateY(-56px)';
+      setTimeout(() => { if (!app._atualizando) circulo.remove(); }, 220);
+    }
   });
 }
 
@@ -296,9 +478,12 @@ async function comecar() {
   Dados.ouvir(ev => {
     if (ev.tipo === 'dados') app.dadosMudaram();
     if (ev.tipo === 'situacao') {
+      document.body.dataset.sincronia = Dados.situacao.tipo;
       if (Dados.situacao.tipo === 'chave') { app.render(true); return; }
-      const el = document.querySelector('.situacao');
-      if (el) el.outerHTML = app.linhaSituacao();
+      if (Dados.situacao.tipo === 'sincronizando') mostrarMiniCirculo(); else esconderMiniCirculo();
+      const el = document.querySelector('.situacao-lugar');
+      if (el) el.innerHTML = textoSituacao();
+      if (Dados.situacao.tipo === 'ok') talvezBoasVindas(app);
     }
     if (ev.tipo === 'conflitos') {
       const n = ev.conflitos.length;
@@ -310,7 +495,7 @@ async function comecar() {
   document.addEventListener('click', cliqueGeral);
   document.addEventListener('input', digitacaoGeral);
   document.addEventListener('change', digitacaoGeral);
-  window.addEventListener('popstate', () => { app._profundidade = Math.max(0, app._profundidade - 1); app.aoMudarRota(); });
+  window.addEventListener('popstate', () => { app._profundidade = Math.max(0, app._profundidade - 1); app._entrada = 'entra-esquerda'; app.aoMudarRota(); });
   window.addEventListener('online', () => Dados.sincronizar());
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { app._sujo = true; Dados.sincronizar(); } });
   setInterval(() => { if (!document.hidden) Dados.sincronizar(); }, 90000);

@@ -2,7 +2,7 @@
 // categorias e o que falta pagar e receber.
 
 import { R, esc, moeda, ICONE, dataCurta, nomeMes, mesCurto } from '../formato.js';
-import { seletorVisao, navegacaoMes, barraVR } from './comum.js';
+import { linhaMesVisao, barraVR } from './comum.js';
 import * as Acoes from '../acoes.js';
 
 export function textoDivida(app, total) {
@@ -141,7 +141,7 @@ export function render(app) {
   const r = R.resumoDoMes(app.ctx, app.mes, app.visaoRegras);
   const semCadastro = !app.ctx.listaContas.length && !app.ctx.listaCartoes.length;
   return `<div class="tela">
-    <header class="cabeca">${cartaoDivida(app)}${seletorVisao(app)}${navegacaoMes(app)}</header>
+    <header class="cabeca">${cartaoDivida(app)}${linhaMesVisao(app)}</header>
     ${app.linhaSituacao()}
     ${semCadastro ? `<button class="faixa-erro" data-acao="ir" data-rota="ponto" style="background:var(--verde-claro);color:var(--verde-escuro)"><span><strong>Falta o ponto de partida.</strong> Cadastre contas, cartões e saldos para começar.</span><span>Abrir</span></button>` : ''}
     ${faixaProblemas(app)}

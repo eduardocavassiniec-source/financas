@@ -7,7 +7,7 @@ BASE = 'http://localhost:8787/index.html?script=http://localhost:8787/exec'
 SAIDA = sys.argv[1] if len(sys.argv) > 1 else '/tmp/conferencia'
 os.makedirs(SAIDA, exist_ok=True)
 CHAVE = 'chave de teste local'
-erros, resultados = [], []
+erros, resultados, boas_vindas = [], [], []
 
 def teste(api, corpo=None):
     req = urllib.request.Request('http://localhost:8787/__teste/' + api, data=json.dumps(corpo or {}).encode(), method='POST')
@@ -37,6 +37,12 @@ def celular(nav, pessoa, largura, altura):
     p.fill('[data-campo="chave"]', CHAVE)
     p.click('[data-acao="entrar"]')
     p.wait_for_selector('.divida')
+    if pessoa == 'Geovana':
+        # Primeira abertura dela: a tela de boas-vindas aparece e é fechada no Começar.
+        p.wait_for_selector('.boas-vindas', timeout=8000)
+        boas_vindas.append(p.inner_text('.boas-vindas'))
+        p.click('[data-acao="comecar"]')
+        p.wait_for_timeout(300)
     return ctx, p
 
 def esperar_salvar(p):

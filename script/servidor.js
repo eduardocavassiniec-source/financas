@@ -21,7 +21,7 @@
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-06.2';
+var VERSAO_DO_SCRIPT = '2026-12-06.3';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -971,7 +971,7 @@ function preparar() {
   }
   var temConfig = {};
   t.configuracoes.linhas.forEach(function (l) { temConfig[normalizarCabecalho(l.chave)] = true; });
-  acrescentarLinhas(t.configuracoes, Regras.CONFIGS.filter(function (c) { return !temConfig[c.rotulo]; }).map(function (c) {
+  acrescentarLinhas(t.configuracoes, Regras.CONFIGS.filter(function (c) { return !temConfig[normalizarCabecalho(c.rotulo)]; }).map(function (c) {
     return { chave: c.rotulo, valor: c.padrao, explicacao: c.explicacao };
   }));
   t.configuracoes.sh.getRange(2, 3, Math.max(1, t.configuracoes.sh.getMaxRows() - 1), 1).setWrap(true);
@@ -1116,7 +1116,8 @@ function apagarDadosDeTeste() {
     });
     var t = lerAba(ss, 'configuracoes'), mud = [];
     t.linhas.forEach(function (l) {
-      Regras.CONFIGS.forEach(function (c) { if (normalizarCabecalho(l.chave) === c.rotulo) mud.push({ linha: l._linha, campo: 'valor', valor: c.padrao }); });
+      // A mensagem de boas-vindas não é dado de teste: fica.
+      Regras.CONFIGS.forEach(function (c) { if (!c.soNaPlanilha && Regras.mesmoRotulo(l.chave, c.rotulo)) mud.push({ linha: l._linha, campo: 'valor', valor: c.padrao }); });
     });
     escreverCampos(t, mud);
     PropertiesService.getScriptProperties().deleteProperty('ULTIMA_ROTINA');

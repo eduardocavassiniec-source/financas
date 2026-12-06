@@ -1,7 +1,7 @@
 // Lançamentos do mês, por dia, com filtros. Os previstos ficam num grupo próprio.
 
 import { R, esc, moeda, ICONE, rotuloDoDia } from '../formato.js';
-import { seletorVisao, navegacaoMes, itemLista, listaDeContas } from './comum.js';
+import { linhaMesVisao, itemLista, listaDeContas } from './comum.js';
 
 const FILTROS = [['categoria', 'Categoria'], ['nome', 'Nome'], ['pessoa', 'Pessoa'], ['conta', 'Conta ou cartão']];
 
@@ -41,7 +41,7 @@ export function render(app) {
   if (!itens.length) corpo = `<p class="vazio">Nenhum lançamento ${Object.keys(app.filtros).length ? 'com esses filtros ' : ''}neste mês.</p>`;
   const n = itens.length;
   return `<div class="tela">
-    <header class="cabeca"><h1>Lançamentos</h1>${seletorVisao(app)}${navegacaoMes(app)}${chips(app)}</header>
+    <header class="cabeca"><h1>Lançamentos</h1>${linhaMesVisao(app)}${chips(app)}</header>
     ${app.linhaSituacao()}
     <p class="lbl" style="padding-left:4px">${n === 1 ? '1 lançamento' : n + ' lançamentos'} no mês, ${moeda(gastos)} em gastos</p>
     ${corpo}

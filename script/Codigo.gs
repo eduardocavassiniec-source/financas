@@ -37,16 +37,20 @@ var Regras = (function () {
     { campo: 'ponto', rotulo: 'data do ponto de partida', padrao: '',
       explicacao: 'Dia em que vocês trocaram o Balance pelo app. O que aconteceu antes já está nos saldos e na dívida de partida.' },
     { campo: 'dividaInicial', rotulo: 'dívida no ponto de partida', padrao: 0,
-      explicacao: 'Quanto um devia ao outro nesse dia. Positivo quando a Geovana deve ao Eduardo, negativo quando o Eduardo deve à Geovana.' }
+      explicacao: 'Quanto um devia ao outro nesse dia. Positivo quando a Geovana deve ao Eduardo, negativo quando o Eduardo deve à Geovana.' },
+    { campo: 'boasVindasGeovana', rotulo: 'mensagem de boas-vindas para a Geovana', padrao: '', soNaPlanilha: true,
+      explicacao: 'Frase que aparece para a Geovana na primeira vez que ela abre o app. Pode apagar depois.' }
   ];
+
+  // O rótulo é comparado sem diferença de maiúsculas e espaços nas pontas.
+  function mesmoRotulo(a, b) { return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(); }
 
   function configDasLinhas(linhas) {
     var cfg = {};
     CONFIGS.forEach(function (c) { cfg[c.campo] = c.padrao; });
     (linhas || []).forEach(function (l) {
-      var rotulo = String(l.chave || '').trim().toLowerCase();
       CONFIGS.forEach(function (c) {
-        if (c.rotulo === rotulo && l.valor !== '' && l.valor !== null && l.valor !== undefined) cfg[c.campo] = l.valor;
+        if (mesmoRotulo(c.rotulo, l.chave) && l.valor !== '' && l.valor !== null && l.valor !== undefined) cfg[c.campo] = l.valor;
       });
     });
     return cfg;
@@ -423,7 +427,8 @@ var Regras = (function () {
     ctx.config = {
       divisaoPadrao: num(cfg.divisaoPadrao, 50),
       ponto: ehData(cfg.ponto) ? cfg.ponto : '',
-      dividaInicial: num(cfg.dividaInicial, 0)
+      dividaInicial: num(cfg.dividaInicial, 0),
+      boasVindasGeovana: cfg.boasVindasGeovana === undefined || cfg.boasVindasGeovana === null ? '' : String(cfg.boasVindasGeovana)
     };
 
     (abas.categorias || []).forEach(function (c) {
@@ -977,7 +982,7 @@ var Regras = (function () {
   return {
     PESSOAS: PESSOAS, CASAL: CASAL, TIPOS: TIPOS, SITUACOES: SITUACOES, ALFABETO: ALFABETO,
     MESES: MESES, MESES_CURTOS: MESES_CURTOS, GRUPOS_LANCAMENTOS: GRUPOS_LANCAMENTOS,
-    CONFIGS: CONFIGS, configDasLinhas: configDasLinhas, temLinhaNoPeriodo: temLinhaNoPeriodo,
+    CONFIGS: CONFIGS, configDasLinhas: configDasLinhas, mesmoRotulo: mesmoRotulo, temLinhaNoPeriodo: temLinhaNoPeriodo,
     ehNumero: ehNumero, num: num, cent: cent, real: real,
     pad: pad, ehData: ehData, ehMes: ehMes, diasNoMes: diasNoMes, mesDe: mesDe, somaMesesAoMes: somaMesesAoMes,
     dataNoMes: dataNoMes, ultimoDiaDoMes: ultimoDiaDoMes, somaMeses: somaMeses, somaDias: somaDias,
@@ -1024,7 +1029,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Regras; 
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-06.2';
+var VERSAO_DO_SCRIPT = '2026-12-06.3';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -1974,7 +1979,7 @@ function preparar() {
   }
   var temConfig = {};
   t.configuracoes.linhas.forEach(function (l) { temConfig[normalizarCabecalho(l.chave)] = true; });
-  acrescentarLinhas(t.configuracoes, Regras.CONFIGS.filter(function (c) { return !temConfig[c.rotulo]; }).map(function (c) {
+  acrescentarLinhas(t.configuracoes, Regras.CONFIGS.filter(function (c) { return !temConfig[normalizarCabecalho(c.rotulo)]; }).map(function (c) {
     return { chave: c.rotulo, valor: c.padrao, explicacao: c.explicacao };
   }));
   t.configuracoes.sh.getRange(2, 3, Math.max(1, t.configuracoes.sh.getMaxRows() - 1), 1).setWrap(true);
@@ -2119,7 +2124,8 @@ function apagarDadosDeTeste() {
     });
     var t = lerAba(ss, 'configuracoes'), mud = [];
     t.linhas.forEach(function (l) {
-      Regras.CONFIGS.forEach(function (c) { if (normalizarCabecalho(l.chave) === c.rotulo) mud.push({ linha: l._linha, campo: 'valor', valor: c.padrao }); });
+      // A mensagem de boas-vindas não é dado de teste: fica.
+      Regras.CONFIGS.forEach(function (c) { if (!c.soNaPlanilha && Regras.mesmoRotulo(l.chave, c.rotulo)) mud.push({ linha: l._linha, campo: 'valor', valor: c.padrao }); });
     });
     escreverCampos(t, mud);
     PropertiesService.getScriptProperties().deleteProperty('ULTIMA_ROTINA');

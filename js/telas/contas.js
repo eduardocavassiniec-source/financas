@@ -1,7 +1,7 @@
 // Contas e cartões: saldos de hoje e do fim do mês, limites e faturas.
 
 import { R, esc, moeda, ICONE, mesCurto, dataCurta } from '../formato.js';
-import { seletorVisao, barraVR } from './comum.js';
+import { tituloComVisao, barraVR } from './comum.js';
 import * as Acoes from '../acoes.js';
 import * as Lancar from './lancar.js';
 
@@ -88,7 +88,7 @@ export function render(app) {
   const ctx = app.ctx;
   const cartoes = ctx.listaCartoes.filter(c => c.ativo && (!app.quemVe || c.dono === app.quemVe));
   return `<div class="tela">
-    <header class="cabeca"><h1>Contas e cartões</h1>${seletorVisao(app)}</header>
+    <header class="cabeca">${tituloComVisao(app, 'Contas e cartões')}</header>
     ${app.linhaSituacao()}
     ${contas(app)}
     ${cartoes.length ? `<h2 style="padding:6px 4px 0">Cartões</h2>${cartoes.map(c => cartao(app, c)).join('')}` : ''}

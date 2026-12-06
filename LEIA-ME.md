@@ -37,6 +37,13 @@ Coluna nova e gatilho novo não pedem nada no menu: na primeira conversa com o a
 - Ao abrir o app, a primeira conversa sempre compara tudo, por segurança. Em Mais, "Trazer a planilha inteira de novo" também.
 - O vermelho das linhas com problema só faz o script olhar as cores quando há problema ou linha vermelha para limpar.
 
+## O que o app faz sozinho na tela
+
+- Segue o tema do celular: claro ou escuro, sem botão para trocar.
+- Puxar a tela para baixo atualiza: aparece um círculo no topo e o resto da tela fica apagado até a planilha responder. A atualização automática mostra só um círculo pequeno, e só se demorar.
+- No Android, segurar o ícone do app mostra o atalho Lançar, que abre direto no valor. O atalho pode levar até um dia para aparecer depois da instalação.
+- Na primeira vez que a Geovana abre o app aparece uma tela de boas-vindas com a frase da linha "mensagem de boas-vindas para a Geovana", na aba configurações. A frase mora na planilha, e não no código, porque o código é público. Em Mais, Boas-vindas, a tela abre de novo. "Apagar dados de teste" não apaga essa linha.
+
 ## Corrigir algo direto na planilha
 
 - Pode editar qualquer célula, ordenar, filtrar e apagar linhas. O app acha cada linha pelo código, nunca pela posição, e percebe a mudança comparando o conteúdo.
@@ -55,6 +62,7 @@ Coluna nova e gatilho novo não pedem nada no menu: na primeira conversa com o a
 - No navegador, com o script imitado: `node testes/servidor-local.js` e abra `http://localhost:8787/index.html?script=http://localhost:8787/exec` (chave de teste: `chave de teste local`).
 - Conferência pelas telas com dois celulares: `python3 testes/conferencia.py`, com o servidor local rodando.
 - Segunda rodada (VR em barra, desfazer, entra sozinha, caminho rápido): `python3 testes/rodada2.py`, com o servidor local rodando.
+- Terceira rodada (tela compacta, círculo de atualizar, tema escuro, folhas que fecham arrastando, erro no próprio campo, atalhos da divisão, boas-vindas, atalho do ícone): `python3 testes/rodada3.py`, com o servidor local rodando.
 - Ponto de partida numa planilha vazia: `VAZIO=1 PORTA=8788 node testes/servidor-local.js` e `python3 testes/ponto.py`.
 
 ## Pastas
@@ -63,4 +71,5 @@ Coluna nova e gatilho novo não pedem nada no menu: na primeira conversa com o a
 - `js/`: o app. `regras.js` faz as contas, `sincronia.js` guarda a cópia e as gravações pendentes, `dados.js` conversa com o script, `telas/` tem cada tela.
 - `script/`: o script da planilha.
 - `testes/` e `ferramentas/`: só para quem mexe no código.
+- `icones/`: os ícones do app e o do atalho Lançar.
 - `fontes/`: a fonte Inter, com a licença dela em `fontes/LICENCA-Inter.txt`.

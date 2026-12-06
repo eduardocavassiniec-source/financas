@@ -204,8 +204,9 @@ function salvarConfig(app) {
   if (divida === null || divida < 0) { f.erro = 'Digite quanto se devia, por exemplo 626,25.'; app.redesenhar(); return; }
   const valores = { divisaoPadrao: div, ponto: f.ponto || '', dividaInicial: f.quemDeve === 'Geovana' ? divida : -divida };
   const g = app.grupo(), ops = [];
-  R.CONFIGS.forEach(c => {
-    const linha = cfgLinhas.find(l => String(l.chave).trim().toLowerCase() === c.rotulo);
+  // Só as três configurações desta tela; a mensagem de boas-vindas mora só na planilha.
+  R.CONFIGS.filter(c => c.campo in valores).forEach(c => {
+    const linha = cfgLinhas.find(l => R.mesmoRotulo(l.chave, c.rotulo));
     const dados = { chave: c.rotulo, valor: valores[c.campo], explicacao: linha ? linha.explicacao : c.explicacao };
     if (!linha) ops.push(Dados.op.inserir('configuracoes', dados, g));
     else if (String(linha.valor) !== String(dados.valor)) ops.push(Dados.op.alterar('configuracoes', linha.chave, dados, g));

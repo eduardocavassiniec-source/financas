@@ -78,7 +78,7 @@ export function folhaDoItem(app, codigo) {
 function apagar(app, linhas, oque) {
   app.abrirFolha({
     html: `<h2>Apagar ${esc(oque)}?</h2><p class="explica">A linha sai da planilha. Logo depois, dá para desfazer por alguns segundos.</p>
-      <div class="botoes"><button class="botao-borda" data-acao="fechar-folha">Cancelar</button><button class="botao medio" data-acao="sim" style="background:var(--erro-texto)">Apagar</button></div>`,
+      <div class="botoes"><button class="botao-borda" data-acao="fechar-folha">Cancelar</button><button class="botao medio perigo" data-acao="sim">Apagar</button></div>`,
     acoes: {
       sim: () => {
         app.fecharFolha();

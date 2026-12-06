@@ -18,7 +18,7 @@ export function render(app) {
     <label class="campo-coluna" style="padding:0"><span class="lbl">Chave do casal</span>
       <input class="entrada chave-entrada" data-campo="chave" value="${esc(f.chave)}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="as palavras combinadas"></label>
     ${f.erro ? `<p class="erro-texto">${esc(f.erro)}</p>` : ''}
-    <button class="botao" data-acao="entrar" ${f.enviando || semEndereco ? 'disabled' : ''}>${f.enviando ? 'Conferindo…' : 'Entrar'}</button>
+    <button class="botao" data-acao="entrar" ${f.enviando || semEndereco ? 'disabled' : ''} ${f.enviando ? 'aria-busy="true"' : ''}>${f.enviando ? '<span class="girador" aria-hidden="true"></span><span class="oculto">Conferindo a chave</span>' : 'Entrar'}</button>
   </div>`;
 }
 
@@ -39,6 +39,7 @@ export const acoes = {
       app.formEntrada = null;
       app._sujo = true;
       app.ir('inicio', { trocar: true });
+      import('../app.js').then(m => m.talvezBoasVindas(app));
     } catch (e) {
       f.enviando = false;
       f.erro = e.tipo === 'chave' ? 'Chave do casal não confere. Confira com o Eduardo.' : e.message;

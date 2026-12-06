@@ -1,6 +1,6 @@
 // Mais: recorrências, categorias, cadastros, configurações e problemas da planilha.
 
-import { esc, ICONE } from '../formato.js';
+import { esc, ICONE, horaSP } from '../formato.js';
 import * as Dados from '../dados.js';
 
 function opcao(rota, titulo, sub, acao = 'ir') {
@@ -26,15 +26,16 @@ export function render(app) {
     <div class="lista">
       ${opcao('', 'Atualizar agora', 'traz o que mudou na planilha', 'atualizar')}
       ${opcao('', 'Trazer a planilha inteira de novo', 'se algo parecer fora do lugar', 'releitura')}
+      ${opcao('', 'Boas-vindas', 'ver de novo a tela de boas-vindas', 'boas-vindas')}
     </div>
-    <p class="lbl" style="text-align:center">Você está como ${esc(app.pessoa)}. Versão ${esc(app.versao)}.</p>
+    <p class="lbl" style="text-align:center">Você está como ${esc(app.pessoa)}. Versão ${esc(app.versao)}.${Dados.situacao.quando ? '<br>Atualizado às ' + horaSP(Dados.situacao.quando) + '.' : ''}</p>
   </div>`;
 }
 
 export const acoes = {
   async releitura(app) {
-    app.recado('Trazendo a planilha inteira…');
-    await Dados.releituraCompleta();
+    await app.atualizarPeloUsuario(() => Dados.releituraCompleta());
     app.recado(Dados.situacao.tipo === 'ok' ? 'Pronto, tudo igual à planilha.' : 'Não deu agora: ' + Dados.situacao.texto);
-  }
+  },
+  'boas-vindas'(app) { import('../app.js').then(m => m.boasVindas(app)); }
 };

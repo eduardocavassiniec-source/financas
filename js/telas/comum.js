@@ -2,17 +2,29 @@
 
 import { R, esc, moeda, ICONE, nomeMes, mesCurto, rotuloDeQuem, dataCurta } from '../formato.js';
 
-export function seletorVisao(app) {
-  return `<div class="seg" role="group" aria-label="Visão">
+export function seletorVisao(app, mini = false) {
+  return `<div class="seg${mini ? ' mini' : ''}" role="group" aria-label="Visão">
     <button data-acao="visao" data-valor="casal" aria-pressed="${app.visao === 'casal'}">Casal</button>
     <button data-acao="visao" data-valor="eu" aria-pressed="${app.visao === 'eu'}">Eu</button>
   </div>`;
 }
 
-export function navegacaoMes(app) {
+// Casal ou Eu e os meses na mesma linha, para o cabeçalho ficar baixo.
+export function linhaMesVisao(app) {
+  return `<div class="mes-visao">${navegacaoMes(app, true)}${seletorVisao(app, true)}</div>`;
+}
+
+// Título da tela com Casal ou Eu do lado.
+export function tituloComVisao(app, titulo) {
+  return `<div class="titulo-visao"><h1>${esc(titulo)}</h1>${seletorVisao(app, true)}</div>`;
+}
+
+// No cabeçalho baixo, o mês vai sem o "de" ("Dezembro 2026") para caber inteiro.
+export function navegacaoMes(app, compacto = false) {
+  const nome = compacto ? nomeMes(app.mes).replace(' de ', ' ') : nomeMes(app.mes);
   return `<div class="mes-nav">
     <button class="icone-botao" data-acao="mes" data-delta="-1" aria-label="Mês anterior">${ICONE.voltar}</button>
-    <p>${esc(nomeMes(app.mes))}</p>
+    <p>${esc(nome)}</p>
     <button class="icone-botao" data-acao="mes" data-delta="1" aria-label="Próximo mês">${ICONE.avancar}</button>
   </div>`;
 }

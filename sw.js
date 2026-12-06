@@ -1,7 +1,7 @@
 // Guarda as telas no celular para o app abrir na hora, mesmo sem internet.
 // A cada publicação, mude a VERSAO (a mesma de js/config.js): é ela que faz
 // os celulares baixarem a versão nova.
-const VERSAO = '2026-12-06.2';
+const VERSAO = '2026-12-06.3';
 const CACHE = 'financas-' + VERSAO;
 const ARQUIVOS = [
   './', 'index.html', 'estilo.css', 'manifest.webmanifest',
@@ -10,7 +10,7 @@ const ARQUIVOS = [
   'js/telas/divida.js', 'js/telas/lancar.js', 'js/telas/recorrencias.js', 'js/telas/cadastros.js', 'js/telas/ponto.js',
   'js/telas/entrada.js',
   'fontes/Inter-Regular.woff2', 'fontes/Inter-Medium.woff2', 'fontes/Inter-SemiBold.woff2', 'fontes/Inter-Bold.woff2',
-  'icones/icone-180.png', 'icones/icone-192.png', 'icones/icone-512.png'
+  'icones/icone-180.png', 'icones/icone-192.png', 'icones/icone-512.png', 'icones/atalho-lancar-96.png'
 ];
 
 self.addEventListener('install', ev => {

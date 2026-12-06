@@ -71,6 +71,9 @@ function semear() {
 
 semear();
 
+// Tempo que o script imitado leva para responder. Dá para mudar nos testes.
+let atrasoAtual = +(process.env.ATRASO || 300);
+
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.json': 'application/json', '.gs': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
 
 http.createServer((req, res) => {
@@ -79,12 +82,11 @@ http.createServer((req, res) => {
     let corpo = '';
     req.on('data', c => { corpo += c; });
     req.on('end', () => {
-      const atraso = +(process.env.ATRASO || 300);
       setTimeout(() => {
         const out = amb.contexto.doPost({ postData: { contents: corpo } }).getContent();
         res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
         res.end(out);
-      }, atraso);
+      }, atrasoAtual);
     });
     return;
   }
@@ -96,6 +98,7 @@ http.createServer((req, res) => {
       try {
         const o = corpo ? JSON.parse(corpo) : {};
         if (url.pathname === '/__teste/agora') amb.definirAgora(o.agora);
+        if (url.pathname === '/__teste/atraso') atrasoAtual = +o.ms;
         if (url.pathname === '/__teste/semear') semear();
         if (url.pathname === '/__teste/editar') {
           const aba = amb.aba(o.aba);

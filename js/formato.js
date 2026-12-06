@@ -74,5 +74,6 @@ export const ICONE = {
   lista: svg('<path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01"/>', 2.2),
   cartao: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/>'),
   pontos: svg('<path d="M5 12h.01M12 12h.01M19 12h.01"/>', 2.6),
-  chevron: svg('<path d="M9 6l6 6-6 6"/>', 2)
+  chevron: svg('<path d="M9 6l6 6-6 6"/>', 2),
+  atualizar: svg('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3l2.2 1.5"/><path d="M19.5 4.5v3.7h-3.7"/>')
 };
