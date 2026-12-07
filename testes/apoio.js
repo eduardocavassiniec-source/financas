@@ -20,7 +20,8 @@ function abasBase(ponto, dividaInicial) {
     ],
     recorrencias: [],
     lancamentos: [],
-    orcamentos: []
+    orcamentos: [],
+    planejados: []
   };
 }
 
@@ -85,7 +86,16 @@ function orc(abas, o) {
   return x;
 }
 
+// Gasto planejado: nasce desligado, como no app.
+function plan(abas, o) {
+  const x = Object.assign({ codigo: R.novoCodigo('P'), nome: 'Planejado', categoria: 'Compras', valor: 1000, data: '2026-12-20',
+    conta: 'Inter Eduardo', parcelas: 1, deQuem: 'Casal', pctE: '', obs: '', ligado: 'não', lancamento: '' }, o);
+  x._linha = abas.planejados.length + 2;
+  abas.planejados.push(x);
+  return x;
+}
+
 const ctx = (abas, hoje) => R.criarContexto(abas, hoje);
 const reais = c => Math.round(c) / 100;
 
-module.exports = { R, abasBase, lanc, parcelada, rec, orc, ctx, reais, dono };
+module.exports = { R, abasBase, lanc, parcelada, rec, orc, plan, ctx, reais, dono };

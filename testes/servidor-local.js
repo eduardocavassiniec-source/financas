@@ -1,12 +1,15 @@
 // Servidor local para testar o app no navegador: serve os arquivos do site e
 // imita o script da planilha com a planilha falsa. Só para testes.
 // Rodar com: node testes/servidor-local.js  (porta 8787)
+// Com TELAS=/pasta, serve as telas dessa pasta (por exemplo, as da versão
+// publicada) com o script desta: é assim que se confere tela antiga com script novo.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
 
 const raiz = path.join(__dirname, '..');
+const raizTelas = process.env.TELAS ? path.resolve(process.env.TELAS) : raiz;
 execSync('node ferramentas/montar-script.js', { cwd: raiz });
 global.Regras = require('../js/regras.js');
 const R = global.Regras;
@@ -74,21 +77,22 @@ semear();
 // Tempo que o script imitado leva para responder. Dá para mudar nos testes.
 let atrasoAtual = +(process.env.ATRASO || 300);
 
-// Imita o script anterior à aba de orçamentos (2026-12-06.3): ele não manda a
-// aba e devolve como conflito qualquer gravação nela, como o script antigo faz.
-let scriptAntigo = false;
+// Imita um script antigo, que não conhece as abas de "sem": ele não manda essas
+// abas e devolve como conflito qualquer gravação nelas, como o script antigo faz.
+// Sem orçamentos nem planejados é o 2026-12-06.3; só sem planejados, o 2026-12-06.4.
+let scriptAntigo = false, abasQueFaltam = ['orcamentos', 'planejados'];
 function comoScriptAntigo(corpo) {
   const req = JSON.parse(corpo);
-  if (req.grupos) delete req.grupos.orcamentos;
+  if (req.grupos) abasQueFaltam.forEach(a => { delete req.grupos[a]; });
   const conflitos = [];
   if (Array.isArray(req.ops)) {
-    const ruins = new Set(req.ops.filter(o => o.aba === 'orcamentos').map(o => o.grupo));
+    const ruins = new Set(req.ops.filter(o => abasQueFaltam.includes(o.aba)).map(o => o.grupo));
     req.ops.filter(o => ruins.has(o.grupo)).forEach(o => conflitos.push({ grupo: o.grupo, aba: o.aba, chave: o.chave, motivo: 'aba', atual: null }));
     req.ops = req.ops.filter(o => !ruins.has(o.grupo));
   }
   const out = JSON.parse(amb.contexto.doPost({ postData: { contents: JSON.stringify(req) } }).getContent());
-  if (out.abas) delete out.abas.orcamentos;
-  if (out.versao) out.versao = '2026-12-06.3';
+  if (out.abas) abasQueFaltam.forEach(a => { delete out.abas[a]; });
+  if (out.versao) out.versao = abasQueFaltam.includes('orcamentos') ? '2026-12-06.3' : '2026-12-06.4';
   if (out.conflitos) out.conflitos = out.conflitos.concat(conflitos);
   return JSON.stringify(out);
 }
@@ -118,7 +122,7 @@ http.createServer((req, res) => {
         const o = corpo ? JSON.parse(corpo) : {};
         if (url.pathname === '/__teste/agora') amb.definirAgora(o.agora);
         if (url.pathname === '/__teste/atraso') atrasoAtual = +o.ms;
-        if (url.pathname === '/__teste/script-antigo') scriptAntigo = !!o.ligado;
+        if (url.pathname === '/__teste/script-antigo') { scriptAntigo = !!o.ligado; abasQueFaltam = o.sem || ['orcamentos', 'planejados']; }
         if (url.pathname === '/__teste/semear') semear();
         if (url.pathname === '/__teste/editar') {
           const aba = amb.aba(o.aba);
@@ -140,9 +144,9 @@ http.createServer((req, res) => {
     });
     return;
   }
-  let arquivo = path.join(raiz, decodeURIComponent(url.pathname));
+  let arquivo = path.join(raizTelas, decodeURIComponent(url.pathname));
   if (arquivo.endsWith('/')) arquivo += 'index.html';
-  if (!arquivo.startsWith(raiz) || !fs.existsSync(arquivo)) { res.writeHead(404); res.end('não achei'); return; }
+  if (!arquivo.startsWith(raizTelas) || !fs.existsSync(arquivo)) { res.writeHead(404); res.end('não achei'); return; }
   res.writeHead(200, { 'Content-Type': TIPOS[path.extname(arquivo)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
   fs.createReadStream(arquivo).pipe(res);
 }).listen(+(process.env.PORTA || 8787), () => console.log('Servidor local em http://localhost:' + (process.env.PORTA || 8787)));

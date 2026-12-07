@@ -106,9 +106,10 @@ export function tagsDoItem(it, hoje) {
   if (it.motivos) t += '<span class="tag erro">problema</span>';
   if (it.parcela) t += `<span class="tag">${esc(it.parcela)}</span>`;
   if (it.recorrencia) t += '<span class="tag">recorrência</span>';
+  if (it.planejado) t += '<span class="tag">planejado</span>';
   if (it.tipo === 'despesa' && R.cent(it.valor) < 0) t += '<span class="tag verde">estorno</span>';
   if (it.estimado) t += '<span class="tag">estimado</span>';
-  if (!it._ehCartao && it.situacao === 'previsto' && it.data < hoje) t += '<span class="tag alerta">atrasado</span>';
+  if ((!it._ehCartao || it.planejado) && it.situacao === 'previsto' && it.data < hoje) t += '<span class="tag alerta">atrasado</span>';
   if (it._pendente || (it._bruta && it._bruta._pendente)) t += '<span class="tag alerta">não salvo</span>';
   return t;
 }

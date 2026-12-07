@@ -225,7 +225,8 @@ function falta(app) {
   const lista = R.faltaPagarReceber(app.ctx, app.mes).filter(it => !app.quemVe || it._dono === app.quemVe);
   const linhas = lista.map(it => {
     const atrasado = it.data < app.hoje;
-    const quando = (it.tipo === 'receita' ? (atrasado ? 'era para ' : 'recebe ') : (atrasado ? 'venceu ' : 'vence ')) + dataCurta(it.data);
+    const quando = it.planejado ? 'planejado para ' + dataCurta(it.data)
+      : (it.tipo === 'receita' ? (atrasado ? 'era para ' : 'recebe ') : (atrasado ? 'venceu ' : 'vence ')) + dataCurta(it.data);
     // O valor é o que sai ou entra na conta, igual ao aviso e à confirmação. Na
     // visão individual, a parte da pessoa vai embaixo quando é diferente.
     const parte = app.quemVe && (it.tipo === 'despesa' || it.tipo === 'receita') ? (app.quemVe === 'Eduardo' ? it._e : it._g) : null;
@@ -236,7 +237,7 @@ function falta(app) {
     return `<div class="falta"><button class="meio" data-acao="abrir-item" data-codigo="${esc(it.codigo)}" style="border:0;background:transparent;text-align:left;padding:0">
         <p style="font-weight:500">${esc(it.nome)}</p>
         <p class="lbl">${esc(quando)}${tag}</p>
-        <p class="lbl">${esc(it.conta + (it.estimado ? ', estimado' : ''))}${suaParte}</p></button>
+        <p class="lbl">${esc(it.conta + (it.inteiro ? ', em ' + it.parcelas + 'x' : '') + (it.estimado ? ', estimado' : ''))}${suaParte}</p></button>
       <p class="num forte">${moeda(it._c)}</p>
       <button class="botao-borda pilula" data-acao="confirmar" data-codigo="${esc(it.codigo)}">Confirmar</button></div>`;
   }).join('');

@@ -412,6 +412,29 @@ var Regras = (function () {
 
   function rotuloDoDono(dono) { return dono === CASAL ? 'dos dois' : dono === 'Eduardo' ? 'do Eduardo' : dono === 'Geovana' ? 'da Geovana' : ''; }
 
+  // Gasto planejado: os campos de um lançamento, mais ligado e o código do
+  // lançamento que nasceu dele quando foi confirmado.
+  function problemasDoPlanejado(p, ctx) {
+    var r = [];
+    if (vazio(p.nome)) r.push('sem nome');
+    var cat = ctx.categorias[p.categoria];
+    if (vazio(p.categoria)) r.push('sem categoria');
+    else if (!cat) r.push('categoria "' + p.categoria + '" que não existe');
+    else if (cat.tipo !== 'despesa') r.push('categoria de receita num gasto planejado');
+    if (!ehNumero(p.valor) || cent(p.valor) <= 0) r.push('valor que não é um número maior que zero');
+    if (!ehData(p.data)) r.push('data vazia ou inválida');
+    var conta = buscarContaOuCartao(ctx, p.conta);
+    if (vazio(p.conta)) r.push('sem conta ou cartão');
+    else if (!conta) r.push('conta ou cartão "' + p.conta + '" que não existe');
+    var n = vazio(p.parcelas) ? 1 : p.parcelas;
+    if (!ehNumero(n) || n < 1 || n > 48 || n % 1) r.push('parcelas fora de 1 a 48');
+    else if (n > 1 && conta && !conta.ehCartao) r.push('parcelas numa conta (só o cartão parcela)');
+    if (p.deQuem !== CASAL && PESSOAS.indexOf(p.deQuem) < 0) r.push('"de quem" vazio ou desconhecido');
+    if (p.deQuem === CASAL && !vazio(p.pctE) && (!ehNumero(p.pctE) || p.pctE < 0 || p.pctE > 100)) r.push('% Eduardo fora de 0 a 100');
+    if (!vazio(p.ligado) && p.ligado !== 'sim' && p.ligado !== 'não') r.push('"ligado" diferente de sim ou não');
+    return r;
+  }
+
   /* ------------------------------------------------------------ contexto */
 
   function buscarContaOuCartao(ctx, nome) {
@@ -543,6 +566,7 @@ var Regras = (function () {
     });
 
     lerOrcamentos(ctx, abas.orcamentos || []);
+    lerPlanejados(ctx, abas.planejados || []);
     return ctx;
   }
 
@@ -575,6 +599,40 @@ var Regras = (function () {
         return;
       }
       ctx.orcamentos.push(o);
+    });
+  }
+
+  // Planejados válidos vão para a conta; os com problema, para a lista.
+  function lerPlanejados(ctx, linhas) {
+    ctx.planejados = []; ctx.todosPlanejados = [];
+    // O que foi lançado ao confirmar: o código do lançamento ou o da compra parcelada.
+    var feitos = {};
+    ctx.todas.forEach(function (l) { if (l.codigo) feitos[l.codigo] = true; if (l.compra) feitos[l.compra] = true; });
+    linhas.forEach(function (b) {
+      var p = {
+        codigo: texto(b.codigo), nome: texto(b.nome), categoria: texto(b.categoria), valor: b.valor, data: b.data,
+        conta: texto(b.conta), parcelas: b.parcelas, deQuem: b.deQuem, pctE: b.pctE, obs: texto(b.obs),
+        ligado: texto(b.ligado), lancamento: texto(b.lancamento), _linha: b._linha, _bruta: b
+      };
+      ctx.todosPlanejados.push(p);
+      var motivos = problemasDoPlanejado(p, ctx);
+      if (!p.codigo) motivos.push('sem código');
+      if (motivos.length) {
+        p.motivos = motivos;
+        ctx.problemas.push({ aba: 'planejados', chave: p.codigo, linha: b._linha, motivos: motivos, nome: p.nome || 'Planejado', data: p.data });
+        return;
+      }
+      p._conta = buscarContaOuCartao(ctx, p.conta);
+      p._ehCartao = !!p._conta.ehCartao;
+      p._dono = p._conta.dono;
+      p._n = vazio(p.parcelas) ? 1 : p.parcelas;
+      p._c = cent(p.valor);
+      // Nasce desligado: só "sim" liga.
+      p._ligado = p.ligado === 'sim';
+      // Se o lançamento for apagado, o planejado volta a esperar confirmação.
+      p._lancado = !!p.lancamento && !!feitos[p.lancamento];
+      p._fracE = p.deQuem === CASAL ? (vazio(p.pctE) ? ctx.config.divisaoPadrao : p.pctE) / 100 : fracaoPadrao(p.deQuem);
+      ctx.planejados.push(p);
     });
   }
 
@@ -652,8 +710,56 @@ var Regras = (function () {
     return res;
   }
 
+  /* ------------------------------------------------------ gasto planejado */
+
+  // Itens previstos de um planejado: um na conta; no cartão, uma parcela por
+  // mês, cada uma na sua fatura, como uma compra parcelada.
+  function itensDoPlanejado(ctx, p) {
+    if (p._itens) return p._itens;
+    var parcelas = gerarParcelas({ data: p.data, valor: real(p._c), n: p._n, cartao: p._ehCartao ? p._conta : null, fracE: p._fracE, pagador: p._dono });
+    p._itens = parcelas.map(function (q, k) {
+      return prepararItem(ctx, {
+        virtual: true, planejado: true, codigo: '~p~' + p.codigo + '~' + (k + 1), data: q.data, tipo: 'despesa',
+        nome: p.nome, categoria: p.categoria, valor: q.valor, conta: p.conta, destino: '', deQuem: p.deQuem,
+        parteE: q.parteE, parteG: q.parteG, situacao: 'previsto', parcela: q.parcela, compra: '', recorrencia: '',
+        obs: p.obs, fatura: q.fatura, _plano: p
+      });
+    });
+    return p._itens;
+  }
+
+  // O planejado inteiro, para confirmar: na conta é o próprio item; no cartão,
+  // a compra toda, com o valor total e o número de parcelas.
+  function itemDoPlanejado(ctx, p) {
+    var itens = itensDoPlanejado(ctx, p);
+    if (p._n === 1) return itens[0];
+    var d = dividir(p._c, p._fracE, p._dono);
+    return prepararItem(ctx, {
+      virtual: true, planejado: true, inteiro: true, codigo: '~p~' + p.codigo + '~0', data: p.data, tipo: 'despesa',
+      nome: p.nome, categoria: p.categoria, valor: real(p._c), conta: p.conta, destino: '', deQuem: p.deQuem,
+      parteE: real(d.e), parteG: real(d.g), situacao: 'previsto', parcela: '', compra: '', recorrencia: '',
+      obs: p.obs, fatura: itens[0].fatura, parcelas: p._n, _plano: p
+    });
+  }
+
+  // Planejados que contam: ligados e que ainda não viraram lançamento.
+  function planejadosQueContam(ctx, filtro) {
+    return ctx.planejados.filter(function (p) { return p._ligado && !p._lancado && (!filtro || filtro(p)); });
+  }
+
+  // Parcelas previstas dos planejados ligados entre "de" e "ate".
+  function planejadosVirtuais(ctx, de, ate, filtro) {
+    var res = [];
+    planejadosQueContam(ctx, filtro).forEach(function (p) {
+      itensDoPlanejado(ctx, p).forEach(function (it) { if (it.data >= de && it.data <= ate) res.push(it); });
+    });
+    return res;
+  }
+
   // Efetivado: já aconteceu. Previsto: ainda vai acontecer ou espera confirmação.
+  // Planejado só deixa de ser previsto quando vira lançamento de verdade.
   function statusDoItem(item, hoje) {
+    if (item.planejado) return 'previsto';
     if (item._ehCartao) return item.data <= hoje ? 'efetivado' : 'previsto';
     if (item.situacao === 'previsto') return 'previsto';
     return item.data <= hoje ? 'efetivado' : 'previsto';
@@ -662,7 +768,7 @@ var Regras = (function () {
   function itensDoMes(ctx, mes) {
     var ini = mes + '-01', fim = ultimoDiaDoMes(mes);
     var res = ctx.linhas.filter(function (l) { return l.data >= ini && l.data <= fim; });
-    return res.concat(ocorrenciasVirtuais(ctx, ini, fim));
+    return res.concat(ocorrenciasVirtuais(ctx, ini, fim), planejadosVirtuais(ctx, ini, fim));
   }
 
   /* --------------------------------------------------------- visão do mês */
@@ -838,6 +944,13 @@ var Regras = (function () {
     var fimFech = fechamentoDaFatura(cartao, mes);
     var virt = ocorrenciasVirtuais(ctx, ini, somaDias(fimFech, -1), function (rec) { return rec.conta === nome; })
       .filter(function (v) { return v.fatura === mes; });
+    // Planejado ligado entra nas faturas que ainda não fecharam. Na fechada vale
+    // o que o banco cobrou: o planejado que não virou compra fica de fora.
+    if (ctx.hoje < fimFech) {
+      planejadosQueContam(ctx, function (p) { return p.conta === nome; }).forEach(function (p) {
+        itensDoPlanejado(ctx, p).forEach(function (it) { if (it.fatura === mes) virt.push(it); });
+      });
+    }
     var pagamentos = ((ctx.pagamentos[nome] || {})[mes] || []).slice();
     var totalReal = 0, total = 0, pago = 0;
     reais.forEach(function (l) { totalReal += l._c; });
@@ -962,7 +1075,9 @@ var Regras = (function () {
     var virt = ocorrenciasVirtuais(ctx, desde, ate, function (rec) {
       return !rec._ehCartao && (!filtroConta || filtroConta(rec.conta));
     });
-    return res.concat(virt).sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+    // Planejado ligado numa conta espera confirmação como os outros previstos.
+    var plan = planejadosVirtuais(ctx, desde, ate, function (p) { return !p._ehCartao && (!filtroConta || filtroConta(p.conta)); });
+    return res.concat(virt, plan).sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
   }
 
   // Previsto para o fim do mês: o saldo de hoje mais os previstos do mês e
@@ -1062,12 +1177,18 @@ var Regras = (function () {
     var hoje = ctx.hoje, lim = somaDias(hoje, 3), res = [];
     function minha(dono) { return !pessoa || dono === pessoa; }
     pendentes(ctx, '0000-01-01', lim).forEach(function (it) {
-      if (it.auto || !minha(it._dono)) return;
+      if (it.auto || it.planejado || !minha(it._dono)) return;
       if (it.data < hoje) {
         res.push({ tipo: 'atrasado', destaque: it.nome, texto: 'passou da data sem confirmação', valor: it._c, item: it, ordem: 0 });
       } else if (it.tipo === 'despesa') {
         res.push({ tipo: 'vence', destaque: it.nome, texto: 'vence ' + quando(hoje, it.data), valor: it._c, item: it, ordem: 2 });
       }
+    });
+    // Planejado ligado, na conta ou no cartão: perto da data e depois dela.
+    planejadosQueContam(ctx, function (p) { return p.data <= lim && minha(p._dono); }).forEach(function (p) {
+      var it = itemDoPlanejado(ctx, p);
+      if (p.data < hoje) res.push({ tipo: 'atrasado', destaque: p.nome, texto: 'passou da data sem confirmação', valor: it._c, item: it, ordem: 0 });
+      else res.push({ tipo: 'planejado', destaque: p.nome, texto: 'planejado para ' + quando(hoje, p.data).replace(/^em /, 'daqui a '), valor: it._c, item: it, ordem: 2 });
     });
     ctx.listaCartoes.forEach(function (c) {
       if (!c.ativo || !minha(c.dono)) return;
@@ -1092,8 +1213,12 @@ var Regras = (function () {
   // O que falta pagar e receber no mês. No mês atual entram também os atrasados.
   // A recorrência que entra sozinha não espera confirmação, então não aparece aqui.
   function faltaPagarReceber(ctx, mes) {
-    var de = mes === mesDe(ctx.hoje) ? '0000-01-01' : mes + '-01';
-    return pendentes(ctx, de, ultimoDiaDoMes(mes)).filter(function (it) { return !it.auto; });
+    var de = mes === mesDe(ctx.hoje) ? '0000-01-01' : mes + '-01', ate = ultimoDiaDoMes(mes);
+    // A compra planejada no cartão aparece inteira, no mês da data dela.
+    var cartao = planejadosQueContam(ctx, function (p) { return p._ehCartao && p.data >= de && p.data <= ate; })
+      .map(function (p) { return itemDoPlanejado(ctx, p); });
+    return pendentes(ctx, de, ate).filter(function (it) { return !it.auto; }).concat(cartao)
+      .sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
   }
 
   /* ---------------------------------------------------------- lançamentos */
@@ -1170,7 +1295,9 @@ var Regras = (function () {
     DONOS_ORCAMENTO: DONOS_ORCAMENTO, AVISO_ORCAMENTO: AVISO_ORCAMENTO, problemasDoOrcamento: problemasDoOrcamento,
     rotuloDoDono: rotuloDoDono, orcamentoNoMes: orcamentoNoMes, gastosPorDono: gastosPorDono, situacaoDoOrcamento: situacaoDoOrcamento,
     orcamentosDoMes: orcamentosDoMes, avisosDeOrcamento: avisosDeOrcamento, primeiroMesCompleto: primeiroMesCompleto,
-    mesDaPrimeiraMedia: mesDaPrimeiraMedia, temMedia: temMedia, mediasDoMes: mediasDoMes, mediaDoDono: mediaDoDono, diferencaDaMedia: diferencaDaMedia
+    mesDaPrimeiraMedia: mesDaPrimeiraMedia, temMedia: temMedia, mediasDoMes: mediasDoMes, mediaDoDono: mediaDoDono, diferencaDaMedia: diferencaDaMedia,
+    problemasDoPlanejado: problemasDoPlanejado, itensDoPlanejado: itensDoPlanejado, itemDoPlanejado: itemDoPlanejado,
+    planejadosQueContam: planejadosQueContam, planejadosVirtuais: planejadosVirtuais
   };
 })();
 

@@ -576,3 +576,117 @@ test('média dos três meses completos anteriores, na visão do casal e na de ca
   assert.equal(R.mesDaPrimeiraMedia(meio), '2027-01');
   assert.equal(R.temMedia(meio, '2026-12'), false);
 });
+
+/* ------------------------------------------- segunda etapa, parte 2 */
+
+const { plan } = require('./apoio.js');
+
+test('gasto planejado desligado não mexe em número nenhum', () => {
+  const abas = abasBase('2026-12-01');
+  plan(abas, { nome: 'Geladeira', valor: 3000, data: '2026-12-20' });
+  plan(abas, { nome: 'Sofá', valor: 4500, data: '2026-12-20', conta: 'Nubank Eduardo', parcelas: 6 });
+  const c = ctx(abas, '2026-12-10');
+  assert.equal(R.resumoDoMes(c, '2026-12', 'casal').gastos.total, 0);
+  assert.equal(reais(R.saldoFimDoMes(c, 'Inter Eduardo')), 5000);
+  assert.equal(R.faltaPagarReceber(c, '2026-12').length, 0);
+  assert.equal(R.faturaDoCartao(c, 'Nubank Eduardo', '2027-01').total, 0);
+  assert.equal(R.avisos(c).length, 0);
+});
+
+test('planejado ligado na conta: previsto no mês, em falta pagar, no saldo do fim do mês e nos avisos, sem dívida', () => {
+  const abas = abasBase('2026-12-01');
+  const g = plan(abas, { nome: 'Geladeira', valor: 3000, data: '2026-12-20', ligado: 'sim' });
+  let c = ctx(abas, '2026-12-10');
+  const r = R.resumoDoMes(c, '2026-12', 'casal');
+  assert.deepEqual([reais(r.gastos.previsto), reais(r.categorias[0].previsto), r.categorias[0].nome], [3000, 3000, 'Compras']);
+  assert.equal(reais(R.resumoDoMes(c, '2026-12', 'Eduardo').gastos.total), 1500);
+  const falta = R.faltaPagarReceber(c, '2026-12');
+  assert.deepEqual(falta.map(i => [i.nome, i.planejado, reais(i._c), i.codigo]), [['Geladeira', true, 3000, '~p~' + g.codigo + '~1']]);
+  assert.equal(reais(R.saldoFimDoMes(c, 'Inter Eduardo')), 2000);
+  assert.equal(R.divida(c).total, 0);
+  assert.equal(R.lancamentosDoMes(c, '2026-12', {}).filter(i => i.planejado).length, 1);
+  c = ctx(abas, '2026-12-18');
+  assert.deepEqual(R.avisos(c).map(a => a.texto), ['planejado para daqui a 2 dias']);
+  // Passou da data sem confirmação: atrasado, e continua esperando.
+  c = ctx(abas, '2026-12-22');
+  assert.deepEqual(R.avisos(c).map(a => [a.tipo, a.texto]), [['atrasado', 'passou da data sem confirmação']]);
+  assert.equal(R.statusDoItem(R.faltaPagarReceber(c, '2026-12')[0], c.hoje), 'previsto');
+  assert.equal(R.divida(c).total, 0);
+});
+
+test('planejado ligado no cartão: cada parcela na sua fatura, sem descontar o limite', () => {
+  const abas = abasBase('2026-12-01');
+  const s = plan(abas, { nome: 'Sofá', valor: 4500, data: '2026-12-20', conta: 'Nubank Eduardo', parcelas: 6, ligado: 'sim' });
+  let c = ctx(abas, '2026-12-10');
+  const itens = R.itensDoPlanejado(c, c.planejados[0]);
+  assert.deepEqual(itens.map(i => [i.fatura, reais(i._c), i.parcela]),
+    [['2027-01', 750, '1/6'], ['2027-02', 750, '2/6'], ['2027-03', 750, '3/6'], ['2027-04', 750, '4/6'], ['2027-05', 750, '5/6'], ['2027-06', 750, '6/6']]);
+  assert.equal(reais(R.faturaDoCartao(c, 'Nubank Eduardo', '2027-01').total), 750);
+  assert.equal(reais(R.faturaDoCartao(c, 'Nubank Eduardo', '2027-06').total), 750);
+  assert.equal(reais(R.limiteDisponivel(c, 'Nubank Eduardo').disponivel), 12000);
+  assert.equal(reais(R.resumoDoMes(c, '2026-12', 'casal').gastos.previsto), 750);
+  assert.equal(reais(R.resumoDoMes(c, '2027-03', 'casal').gastos.previsto), 750);
+  // Em falta pagar, a compra aparece inteira, no mês da data dela.
+  const [inteiro] = R.faltaPagarReceber(c, '2026-12');
+  assert.deepEqual([inteiro.nome, inteiro.inteiro, reais(inteiro._c), inteiro.parcelas, inteiro.codigo], ['Sofá', true, 4500, 6, '~p~' + s.codigo + '~0']);
+  assert.equal(R.faltaPagarReceber(c, '2027-01').length, 0);
+  // A fatura de janeiro vence em 05/01 e sai da Inter no saldo de janeiro.
+  assert.equal(reais(R.saldoNoFimDoMes(c, 'Inter Eduardo', '2027-01')), 5000 - 750);
+  // Depois do fechamento (28/12), a fatura fechada fica com o que o banco cobrou.
+  c = ctx(abas, '2026-12-29');
+  assert.equal(R.faturaDoCartao(c, 'Nubank Eduardo', '2027-01').total, 0);
+  assert.equal(reais(R.faturaDoCartao(c, 'Nubank Eduardo', '2027-02').total), 750);
+  assert.equal(R.divida(c).total, 0);
+  assert.deepEqual(R.avisos(c).filter(a => a.item && a.item.planejado).map(a => a.tipo), ['atrasado']);
+});
+
+test('planejado que virou lançamento sai das previsões, e volta se o lançamento for apagado', () => {
+  const abas = abasBase('2026-12-01');
+  const l = lanc(abas, { data: '2026-12-08', nome: 'Geladeira', valor: 2890, conta: 'Inter Eduardo' });
+  plan(abas, { nome: 'Geladeira', valor: 3000, data: '2026-12-20', ligado: 'sim', lancamento: l.codigo });
+  let c = ctx(abas, '2026-12-10');
+  assert.equal(reais(R.resumoDoMes(c, '2026-12', 'casal').gastos.total), 2890);
+  assert.equal(R.faltaPagarReceber(c, '2026-12').length, 0);
+  assert.equal(reais(R.saldoFimDoMes(c, 'Inter Eduardo')), 5000 - 2890);
+  assert.equal(c.planejados[0]._lancado, true);
+  // Compra parcelada: o planejado guarda o código da compra.
+  const compra = parcelada(abas, { data: '2026-12-09', nome: 'Sofá', valor: 4200, n: 6, conta: 'Nubank Eduardo' })[0].compra;
+  plan(abas, { nome: 'Sofá', valor: 4500, data: '2026-12-20', conta: 'Nubank Eduardo', parcelas: 6, ligado: 'sim', lancamento: compra });
+  c = ctx(abas, '2026-12-10');
+  assert.deepEqual(c.planejados.map(p => p._lancado), [true, true]);
+  // Apagaram o lançamento da geladeira: ela volta para falta pagar.
+  abas.lancamentos = abas.lancamentos.filter(x => x.codigo !== l.codigo);
+  c = ctx(abas, '2026-12-10');
+  assert.deepEqual(c.planejados.map(p => p._lancado), [false, true]);
+  assert.deepEqual(R.faltaPagarReceber(c, '2026-12').map(i => i.nome), ['Geladeira']);
+});
+
+test('orçamento conta o planejado ligado como previsto', () => {
+  const abas = abasBase('2026-12-01');
+  orc(abas, { categoria: 'Compras', limite: 1000 });
+  plan(abas, { nome: 'Cadeira', valor: 850, data: '2026-12-20', ligado: 'sim' });
+  const c = ctx(abas, '2026-12-10');
+  const [s] = R.orcamentosDoMes(c, '2026-12');
+  assert.deepEqual([reais(s.previsto), s.pct, s.nivel], [850, 85, 'perto']);
+});
+
+test('linha de planejado com problema fica fora e vai para a lista', () => {
+  const abas = abasBase('2026-12-01');
+  plan(abas, { nome: '' });
+  plan(abas, { categoria: 'Salário' });
+  plan(abas, { valor: 0 });
+  plan(abas, { data: '20/12/2026' });
+  plan(abas, { conta: 'Itaú' });
+  plan(abas, { parcelas: 3 });
+  plan(abas, { conta: 'Nubank Eduardo', parcelas: 60 });
+  plan(abas, { deQuem: 'Os dois' });
+  plan(abas, { ligado: 'talvez' });
+  const bom = plan(abas, { conta: 'Nubank Eduardo', parcelas: 3, ligado: 'sim' });
+  const c = ctx(abas, '2026-12-10');
+  assert.deepEqual(c.problemas.filter(p => p.aba === 'planejados').map(p => p.motivos[0]), [
+    'sem nome', 'categoria de receita num gasto planejado', 'valor que não é um número maior que zero', 'data vazia ou inválida',
+    'conta ou cartão "Itaú" que não existe', 'parcelas numa conta (só o cartão parcela)', 'parcelas fora de 1 a 48',
+    '"de quem" vazio ou desconhecido', '"ligado" diferente de sim ou não'
+  ]);
+  assert.deepEqual(c.planejados.map(p => p.codigo), [bom.codigo]);
+});

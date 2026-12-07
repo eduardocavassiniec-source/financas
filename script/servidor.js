@@ -15,14 +15,14 @@
     partes quando o valor ou "de quem" muda e refaz a fatura quando a data ou
     o cartão muda;
   - uma vez por dia, cria as linhas das recorrências no cartão;
-  - cria sozinho a aba de orçamentos numa planilha que ainda não tem.
+  - cria sozinho as abas de orçamentos e de planejados numa planilha que ainda não tem.
 */
 
 /** @OnlyCurrentDoc */
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-06.4';
+var VERSAO_DO_SCRIPT = '2026-12-06.5';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -65,11 +65,20 @@ var DEF = {
     ['criadoPor', 'criado por', 'texto', 90], ['criadoEm', 'criado em', 'momento', 135],
     ['alteradoPor', 'alterado por', 'texto', 90], ['alteradoEm', 'alterado em', 'momento', 135]
   ] },
+  // Gasto planejado: nasce desligado; "lançamento" guarda o código do que foi lançado quando ele se confirmou.
+  planejados: { aba: 'planejados', chave: 'codigo', prefixo: 'P', nova: true, colunas: [
+    ['codigo', 'código', 'texto', 95], ['nome', 'nome', 'texto', 160], ['categoria', 'categoria', 'texto', 115],
+    ['valor', 'valor estimado', 'numero', 110], ['data', 'data', 'data', 90], ['conta', 'conta ou cartão', 'texto', 145],
+    ['parcelas', 'parcelas', 'numero', 75], ['deQuem', 'de quem', 'texto', 85], ['pctE', '% Eduardo', 'numero', 85],
+    ['obs', 'observação', 'texto', 180], ['ligado', 'ligado', 'texto', 70], ['lancamento', 'lançamento', 'texto', 105],
+    ['criadoPor', 'criado por', 'texto', 90], ['criadoEm', 'criado em', 'momento', 135],
+    ['alteradoPor', 'alterado por', 'texto', 90], ['alteradoEm', 'alterado em', 'momento', 135]
+  ] },
   configuracoes: { aba: 'configurações', chave: 'chave', colunas: [
     ['chave', 'configuração', 'texto', 260], ['valor', 'valor', 'livre', 120], ['explicacao', 'explicação', 'texto', 520]
   ] }
 };
-var ORDEM_ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'configuracoes'];
+var ORDEM_ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados', 'configuracoes'];
 var CATEGORIAS_INICIAIS = [
   ['Moradia', 'despesa'], ['Alimentação', 'despesa'], ['Transporte', 'despesa'], ['Saúde', 'despesa'],
   ['Lazer', 'despesa'], ['Compras', 'despesa'], ['Assinaturas', 'despesa'], ['Salário', 'receita'], ['VR', 'receita']
@@ -225,7 +234,8 @@ function abasParaRegras(t) {
   return {
     config: Regras.configDasLinhas(t.configuracoes.linhas),
     categorias: t.categorias.linhas, contas: t.contas.linhas, cartoes: t.cartoes.linhas,
-    recorrencias: t.recorrencias.linhas, lancamentos: t.lancamentos.linhas, orcamentos: t.orcamentos.linhas
+    recorrencias: t.recorrencias.linhas, lancamentos: t.lancamentos.linhas, orcamentos: t.orcamentos.linhas,
+    planejados: t.planejados.linhas
   };
 }
 
@@ -332,6 +342,22 @@ function preencherOrcamentos(t, agora) {
   return mud.length > 0;
 }
 
+// Planejado colado sem código ganha um; sem "ligado", nasce desligado.
+function preencherPlanejados(t, agora) {
+  var usados = {}, vistos = {}, mud = [];
+  t.planejados.linhas.forEach(function (p) { if (p.codigo) usados[p.codigo] = true; });
+  t.planejados.linhas.forEach(function (p) {
+    function por(campo, valor) { p[campo] = valor; mud.push({ linha: p._linha, campo: campo, valor: valor }); }
+    if (!p.codigo || vistos[p.codigo]) por('codigo', codigoNovo('P', usados));
+    vistos[p.codigo] = true;
+    if (!p.ligado) por('ligado', 'não');
+    if (!p.criadoPor) { por('criadoPor', DONO_DA_PLANILHA); por('criadoEm', agora); }
+    if (!p.alteradoPor) { por('alteradoPor', DONO_DA_PLANILHA); por('alteradoEm', agora); }
+  });
+  escreverCampos(t.planejados, mud);
+  return mud.length > 0;
+}
+
 function preencherCadastros(t) {
   var mudou = false;
   [['contas', 'ativa'], ['cartoes', 'ativo'], ['categorias', 'ativa']].forEach(function (par) {
@@ -352,7 +378,8 @@ function preencherTudo(t, hoje, agora) {
   var b = preencherRecorrencias(t, agora);
   var c = preencherLancamentos(t, cfg, contas, hoje, agora);
   var d = preencherOrcamentos(t, agora);
-  return a || b || c || d;
+  var e = preencherPlanejados(t, agora);
+  return a || b || c || d || e;
 }
 
 /* ------------------------------- recorrências que entram sozinhas, por dia */
@@ -656,8 +683,8 @@ function completarLinha(nome, dados, quem, agora, atual, t) {
 // Troca um nome de conta, cartão ou categoria em todas as linhas que o usam.
 function renomearReferencias(ss, abaOrigem, de, para, quem, agora) {
   var alvos = abaOrigem === 'categorias'
-    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']]]
-    : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']]];
+    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']], ['planejados', ['categoria']]]
+    : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']], ['planejados', ['conta']]];
   alvos.forEach(function (alvo) {
     var t = lerAba(ss, alvo[0]), mud = [];
     t.linhas.forEach(function (l) {
@@ -836,7 +863,7 @@ function editarAMao(e, sh, nome) {
     var ini = Math.max(2, r0), fim = r0 + n - 1;
     var mud = [];
 
-    if (nome === 'lancamentos' || nome === 'recorrencias' || nome === 'orcamentos') {
+    if (nome === 'lancamentos' || nome === 'recorrencias' || nome === 'orcamentos' || nome === 'planejados') {
       var cfg = Regras.configDasLinhas(t.configuracoes.linhas), contas = mapaContas(t);
       var contagem = {}, usados = {};
       tab.linhas.forEach(function (l) { var k = l.codigo; if (k) { contagem[k] = (contagem[k] || 0) + 1; usados[k] = true; } });
@@ -856,6 +883,8 @@ function editarAMao(e, sh, nome) {
         if (!l.criadoPor) { por('criadoPor', DONO_DA_PLANILHA); por('criadoEm', agora); }
         por('alteradoPor', DONO_DA_PLANILHA);
         por('alteradoEm', agora);
+        // Planejado colado sem "ligado" nasce desligado, como no app.
+        if (nome === 'planejados' && !l.ligado) por('ligado', 'não');
         if (nome === 'lancamentos') {
           var dm = l.tipo === 'despesa' || l.tipo === 'receita';
           var pagador = contas.donos[l.conta] || 'Eduardo', div = Regras.num(cfg.divisaoPadrao, 50);
@@ -937,7 +966,7 @@ function formatoDoCampo(campo, tipo) {
   if (tipo === 'data') return 'dd/mm/yyyy';
   if (tipo === 'mes') return 'mmm/yyyy';
   if (tipo === 'momento') return 'dd/mm/yyyy hh:mm';
-  if (tipo === 'numero') return (campo === 'pctE' || campo === 'fechamento' || campo === 'vencimento') ? '0' : '#,##0.00';
+  if (tipo === 'numero') return (campo === 'pctE' || campo === 'fechamento' || campo === 'vencimento' || campo === 'parcelas') ? '0' : '#,##0.00';
   if (tipo === 'texto') return '@';
   return null;
 }
@@ -952,7 +981,8 @@ var LISTAS_FIXAS = {
   contas: { tipo: ['conta corrente', 'VR'], dono: Regras.PESSOAS, ativa: ['sim', 'não'] },
   cartoes: { dono: Regras.PESSOAS, ativo: ['sim', 'não'] },
   categorias: { tipo: ['despesa', 'receita'], ativa: ['sim', 'não'] },
-  orcamentos: { dono: Regras.DONOS_ORCAMENTO }
+  orcamentos: { dono: Regras.DONOS_ORCAMENTO },
+  planejados: { deQuem: ['Casal', 'Eduardo', 'Geovana'], ligado: ['sim', 'não'] }
 };
 
 // Cabeçalho, formatos, larguras e listas fixas de uma aba. Cria a aba na
@@ -989,12 +1019,14 @@ function montarAba(ss, nome, posicao) {
 }
 
 // Aba que uma versão nova do script trouxe e a planilha ainda não tem: entra
-// antes de configurações, já com cabeçalho, formatos e listas. As outras abas
-// não mudam.
+// no lugar dela na ordem das abas (antes da primeira que vem depois dela), já
+// com cabeçalho, formatos e listas. As outras abas não mudam.
 function criarAbaNova(ss, nome) {
   var nomes = ss.getSheets().map(function (s) { return s.getName(); });
-  var pos = nomes.indexOf(DEF.configuracoes.aba);
-  var sh = montarAba(ss, nome, pos >= 0 ? pos : nomes.length);
+  var depois = ORDEM_ABAS.slice(ORDEM_ABAS.indexOf(nome) + 1).map(function (n) { return DEF[n].aba; });
+  var pos = nomes.length;
+  for (var i = 0; i < nomes.length; i++) if (depois.indexOf(nomes[i]) >= 0) { pos = i; break; }
+  var sh = montarAba(ss, nome, pos);
   try { atualizarListas(ss); } catch (e) { registrar('listas da aba ' + DEF[nome].aba, e); }
   return sh;
 }
@@ -1050,6 +1082,8 @@ function atualizarListas(ss) {
   aplicar('recorrencias', 'conta', todas);
   aplicar('cartoes', 'contaPaga', contas);
   aplicar('orcamentos', 'categoria', catsDespesa);
+  aplicar('planejados', 'categoria', catsDespesa);
+  aplicar('planejados', 'conta', todas);
 }
 
 var COR_PROBLEMA = '#fbe3e1';
@@ -1068,7 +1102,7 @@ function destacarProblemas(ss, t, sempre) {
   var props = PropertiesService.getScriptProperties();
   if (!sempre && !algum && props.getProperty('LINHAS_VERMELHAS') === '0') return;
   var sobrouVermelha = false;
-  ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos'].forEach(function (nome) {
+  ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados'].forEach(function (nome) {
     var sh = t[nome].sh, largura = Math.max(sh.getLastColumn(), 1), total = sh.getMaxRows() - 1;
     if (nome === 'lancamentos') tirarRegraDeCorAntiga(sh);
     if (total < 1) return;
@@ -1150,13 +1184,13 @@ function verProblemas() {
 
 function apagarDadosDeTeste() {
   var ui = SpreadsheetApp.getUi();
-  var r = ui.alert('Apagar dados de teste', 'Isso apaga todos os lançamentos, recorrências, orçamentos, contas e cartões e zera as configurações. As categorias ficam. Use só antes do ponto de partida. Continuar?', ui.ButtonSet.YES_NO);
+  var r = ui.alert('Apagar dados de teste', 'Isso apaga todos os lançamentos, recorrências, orçamentos, planejados, contas e cartões e zera as configurações. As categorias ficam. Use só antes do ponto de partida. Continuar?', ui.ButtonSet.YES_NO);
   if (r !== ui.Button.YES) return;
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    ['lancamentos', 'recorrencias', 'orcamentos', 'contas', 'cartoes'].forEach(function (n) {
+    ['lancamentos', 'recorrencias', 'orcamentos', 'planejados', 'contas', 'cartoes'].forEach(function (n) {
       var sh = ss.getSheetByName(DEF[n].aba);
       if (!sh) return;
       if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();

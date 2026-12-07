@@ -3,8 +3,8 @@
 
 const R = () => globalThis.Regras;
 
-export const ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'configuracoes'];
-export const CHAVE = { lancamentos: 'codigo', recorrencias: 'codigo', contas: 'nome', cartoes: 'nome', categorias: 'nome', orcamentos: 'codigo', configuracoes: 'chave' };
+export const ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados', 'configuracoes'];
+export const CHAVE = { lancamentos: 'codigo', recorrencias: 'codigo', contas: 'nome', cartoes: 'nome', categorias: 'nome', orcamentos: 'codigo', planejados: 'codigo', configuracoes: 'chave' };
 export const CAMPOS = {
   lancamentos: ['codigo', 'data', 'tipo', 'nome', 'categoria', 'valor', 'conta', 'destino', 'fatura', 'deQuem', 'parteE', 'parteG', 'situacao', 'parcela', 'compra', 'recorrencia', 'obs'],
   recorrencias: ['codigo', 'nome', 'tipo', 'categoria', 'conta', 'deQuem', 'pctE', 'frequencia', 'inicio', 'fim', 'valor', 'valorE', 'anterior', 'lancadaAte', 'automatica', 'obs'],
@@ -12,6 +12,7 @@ export const CAMPOS = {
   cartoes: ['nome', 'dono', 'limite', 'fechamento', 'vencimento', 'contaPaga', 'ativo'],
   categorias: ['nome', 'tipo', 'ativa'],
   orcamentos: ['codigo', 'categoria', 'dono', 'limite', 'desde', 'ate'],
+  planejados: ['codigo', 'nome', 'categoria', 'valor', 'data', 'conta', 'parcelas', 'deQuem', 'pctE', 'obs', 'ligado', 'lancamento'],
   configuracoes: ['chave', 'valor', 'explicacao']
 };
 
@@ -170,8 +171,8 @@ export function concluirEnvio(estado, resp) {
 
 function renomearLocal(mapas, aba, de, para) {
   const alvos = aba === 'categorias'
-    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']]]
-    : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']]];
+    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']], ['planejados', ['categoria']]]
+    : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']], ['planejados', ['conta']]];
   alvos.forEach(([a, campos]) => {
     Object.keys(mapas[a]).forEach(k => {
       const l = mapas[a][k];
@@ -210,5 +211,5 @@ export function vista(estado) {
 }
 
 export function abasParaRegras(v) {
-  return { config: v.config, categorias: v.categorias, contas: v.contas, cartoes: v.cartoes, recorrencias: v.recorrencias, lancamentos: v.lancamentos, orcamentos: v.orcamentos };
+  return { config: v.config, categorias: v.categorias, contas: v.contas, cartoes: v.cartoes, recorrencias: v.recorrencias, lancamentos: v.lancamentos, orcamentos: v.orcamentos, planejados: v.planejados };
 }

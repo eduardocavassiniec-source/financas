@@ -1,4 +1,4 @@
-// Mais: recorrências, categorias, cadastros, configurações e problemas da planilha.
+// Mais: recorrências, planejados, categorias, cadastros, configurações e problemas da planilha.
 
 import { esc, ICONE, horaSP } from '../formato.js';
 import * as Dados from '../dados.js';
@@ -12,11 +12,16 @@ export function render(app) {
   const nRec = ctx.recs.filter(r => !r.fim || r.fim >= app.hoje).length;
   const nProb = ctx.problemas.length;
   const ponto = ctx.config.ponto;
+  const nLig = ctx.planejados.filter(p => p._ligado && !p._lancado).length;
+  const nDes = ctx.planejados.filter(p => !p._ligado && !p._lancado).length;
+  const subPlan = [nLig ? (nLig === 1 ? '1 ligado' : nLig + ' ligados') : '', nDes ? (nDes === 1 ? '1 desligado' : nDes + ' desligados') : '']
+    .filter(Boolean).join(', ') || 'para viagem ou compra grande';
   return `<div class="tela">
     <header class="cabeca"><h1>Mais</h1></header>
     ${app.linhaSituacao()}
     <div class="lista">
       ${opcao('recorrencias', 'Recorrências', nRec === 1 ? '1 ativa' : nRec + ' ativas')}
+      ${opcao('planejados', 'Planejados', subPlan)}
       ${opcao('categorias', 'Categorias', ctx.listaCategorias.filter(c => c.ativa).length + ' em uso')}
       ${opcao('cadastro', 'Contas e cartões', 'cadastrar, mudar limite, arquivar')}
       ${opcao('configuracoes', 'Configurações', 'divisão padrão, ponto de partida, quem é você')}

@@ -79,7 +79,7 @@ function cartao(app, c) {
       <div class="botoes"><button class="botao-texto" data-acao="ver-fatura" data-cartao="${esc(c.nome)}" data-mes="${mes}">Ver lançamentos</button>
         <button class="botao-texto" data-acao="ajustar-fatura" data-cartao="${esc(c.nome)}" data-mes="${mes}">Ajustar ao banco</button></div>
     </div>
-    <div><p class="lbl forte" style="padding-bottom:2px">Próximas faturas, com parcelas e recorrências</p>
+    <div><p class="lbl forte" style="padding-bottom:2px">Próximas faturas, com tudo o que está previsto</p>
       ${proximas.map(m => {
         const pf = R.faturaDoCartao(ctx, c.nome, m);
         return `<button class="linha" data-acao="ver-fatura" data-cartao="${esc(c.nome)}" data-mes="${m}" style="padding:6px 0;width:100%;border:0;background:transparent"><p class="lbl">${mesCurto(m)}${m === aberta ? ', aberta' : ''}</p><p class="num" style="font-size:14px">${moeda(pf.total)}</p></button>`;

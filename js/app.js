@@ -14,13 +14,15 @@ import * as Cadastros from './telas/cadastros.js';
 import * as Ponto from './telas/ponto.js';
 import * as Entrada from './telas/entrada.js';
 import * as Categoria from './telas/categoria.js';
+import * as Planejados from './telas/planejados.js';
 import * as Acoes from './acoes.js';
 
 const TELAS = {
   inicio: Inicio, lancamentos: Lancamentos, contas: Contas, mais: Mais, divida: Divida,
   lancar: Lancar, editar: Lancar, recorrencias: Recorrencias, recorrencia: Recorrencias,
   categorias: Cadastros, cadastro: Cadastros, conta: Cadastros, cartao: Cadastros,
-  configuracoes: Cadastros, problemas: Cadastros, ponto: Ponto, entrada: Entrada, categoria: Categoria
+  configuracoes: Cadastros, problemas: Cadastros, ponto: Ponto, entrada: Entrada, categoria: Categoria,
+  planejados: Planejados, planejado: Planejados
 };
 const ABAS_DE_BAIXO = ['inicio', 'lancamentos', 'contas', 'mais'];
 

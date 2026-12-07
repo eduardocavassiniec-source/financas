@@ -72,13 +72,18 @@ function orcamento(o) {
   return Object.assign({ codigo: R.novoCodigo('O'), categoria: 'Alimentação', dono: 'Casal', limite: 2000, desde: '2026-12', ate: '' }, o);
 }
 
+function planejado(o) {
+  return Object.assign({ codigo: R.novoCodigo('P'), nome: 'Sofá', categoria: 'Compras', valor: 4500, data: '2026-12-20', conta: 'Nubank Eduardo',
+    parcelas: 6, deQuem: 'Casal', pctE: '', obs: '', ligado: 'não', lancamento: '' }, o);
+}
+
 const col = (amb, aba, nome) => amb.aba(aba).cabecalho().indexOf(nome) + 1;
 const linhaDoCodigo = (amb, aba, codigo) => amb.aba(aba).dados.findIndex(r => r[0] === codigo) + 1;
 
 test('preparar cria as abas, os cabeçalhos, as listas e os gatilhos', () => {
   const amb = criarAmbiente({ respostasUI: [CHAVE] });
   amb.contexto.preparar();
-  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'configurações', 'registro']);
+  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'planejados', 'configurações', 'registro']);
   assert.deepEqual(amb.aba('orçamentos').cabecalho(), ['código', 'categoria', 'dono', 'limite mensal', 'desde', 'até', 'criado por', 'criado em', 'alterado por', 'alterado em']);
   assert.equal(amb.aba('lançamentos').cabecalho().length, 21);
   assert.equal(amb.aba('recorrências').cabecalho()[13], 'lançada até');
@@ -342,16 +347,18 @@ test('sem internet: mudanças seguidas ficam juntas e vão de uma vez', () => {
 
 test('apagar dados de teste limpa a planilha e os celulares', () => {
   const { amb, edu, geo } = montar();
-  edu.fazer([S.opInserir('lancamentos', despesa(), 'g1'), S.opInserir('orcamentos', orcamento(), 'g1')]);
+  edu.fazer([S.opInserir('lancamentos', despesa(), 'g1'), S.opInserir('orcamentos', orcamento(), 'g1'), S.opInserir('planejados', planejado(), 'g1')]);
   edu.enviar();
   geo.ler();
   assert.equal(geo.vista().lancamentos.length, 1);
   assert.equal(geo.vista().orcamentos.length, 1);
+  assert.equal(geo.vista().planejados.length, 1);
   amb.contexto.apagarDadosDeTeste();
   geo.ler();
   const v = geo.vista();
   assert.equal(v.lancamentos.length, 0);
   assert.equal(v.orcamentos.length, 0);
+  assert.equal(v.planejados.length, 0);
   assert.equal(v.contas.length, 0);
   assert.equal(v.categorias.length, 9);
   assert.equal(v.config.ponto, '');
@@ -569,7 +576,7 @@ test('planilha antiga, sem a aba de orçamentos: o script cria a aba na primeira
   amb.planilha.getSheets().forEach(a => { antes[a.getName()] = JSON.stringify(a.dados); });
   const r = amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'ler', grupos: {} });
   assert.ok(r.ok, r.mensagem);
-  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'configurações', 'registro']);
+  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'planejados', 'configurações', 'registro']);
   assert.equal(amb.aba('orçamentos').cabecalho()[3], 'limite mensal');
   amb.planilha.getSheets().forEach(a => {
     if (a.getName() !== 'orçamentos' && a.getName() !== 'registro') assert.equal(JSON.stringify(a.dados), antes[a.getName()], 'a aba ' + a.getName() + ' não muda');
@@ -680,4 +687,121 @@ test('cópia antiga guardada no celular, sem a aba de orçamentos, continua func
   // Resposta de um script antigo, sem a aba: o app não deixa mexer em orçamento.
   S.aplicarDiferenca(e, { lancamentos: { trocados: [], linhas: [] } });
   assert.equal(S.scriptConhece(e, 'orcamentos'), false);
+});
+
+/* ------------------------------------------- segunda etapa, parte 2 */
+
+test('planilha da parte 1, sem a aba de planejados: o script cria a aba e não mexe nas outras', () => {
+  const { amb, edu } = montar();
+  edu.fazer([S.opInserir('orcamentos', orcamento(), 'g1')]);
+  edu.enviar();
+  amb.planilha.deleteSheet(amb.aba('planejados'));
+  const antes = {};
+  amb.planilha.getSheets().forEach(a => { antes[a.getName()] = JSON.stringify(a.dados); });
+  const r = amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'ler', grupos: {} });
+  assert.ok(r.ok, r.mensagem);
+  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'planejados', 'configurações', 'registro']);
+  assert.deepEqual(amb.aba('planejados').cabecalho().slice(0, 12), ['código', 'nome', 'categoria', 'valor estimado', 'data', 'conta ou cartão', 'parcelas', 'de quem', '% Eduardo', 'observação', 'ligado', 'lançamento']);
+  amb.planilha.getSheets().forEach(a => {
+    if (a.getName() !== 'planejados' && a.getName() !== 'registro') assert.equal(JSON.stringify(a.dados), antes[a.getName()], 'a aba ' + a.getName() + ' não muda');
+  });
+  const lista = amb.aba('planejados').validacoes.find(v => v.c === col(amb, 'planejados', 'conta ou cartão'));
+  assert.ok(lista && lista.v.lista.includes('Nubank Eduardo') && lista.v.lista.includes('Inter Eduardo'));
+  assert.ok(r.abas.planejados);
+});
+
+test('planejado gravado pelo app chega no outro celular, e a confirmação grava o lançamento e o código juntos', () => {
+  const { amb, edu, geo } = montar();
+  const p = planejado({ ligado: 'sim' });
+  edu.fazer([S.opInserir('planejados', p, 'g1')]);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  geo.ler();
+  let c = geo.ctx('2026-12-10');
+  assert.equal(c.planejados.length, 1);
+  assert.equal(R.resumoDoMes(c, '2026-12', 'casal').gastos.previsto, 75000);
+  // A Geovana confirma a compra: as parcelas entram e o planejado guarda o código da compra.
+  const compra = R.novoCodigo('C');
+  const linhas = R.gerarParcelas({ data: '2026-12-20', valor: 4200, n: 6, cartao: { fechamento: 28, vencimento: 5 }, fracE: 0.5, pagador: 'Eduardo' })
+    .map(q => despesa({ data: q.data, nome: 'Sofá', categoria: 'Compras', valor: q.valor, conta: 'Nubank Eduardo', fatura: q.fatura, parteE: q.parteE, parteG: q.parteG, parcela: q.parcela, compra }));
+  geo.fazer(linhas.map(l => S.opInserir('lancamentos', l, 'g2')).concat([
+    S.opAlterar(geo.estado, 'planejados', p.codigo, Object.assign({}, geo.linha('planejados', p.codigo), { lancamento: compra }), 'g2')
+  ]));
+  assert.deepEqual(geo.enviar().conflitos, []);
+  edu.ler();
+  c = edu.ctx('2026-12-10');
+  assert.equal(c.planejados[0]._lancado, true);
+  assert.equal(R.resumoDoMes(c, '2026-12', 'casal').gastos.total, 70000);
+  assert.equal(R.faltaPagarReceber(c, '2026-12').length, 0);
+  const linhaPlan = amb.aba('planejados').linha(linhaDoCodigo(amb, 'planejados', p.codigo));
+  assert.equal(linhaPlan[col(amb, 'planejados', 'lançamento') - 1], compra);
+  assert.equal(linhaPlan[col(amb, 'planejados', 'alterado por') - 1], 'Geovana');
+});
+
+test('renomear conta e categoria troca o nome também nos planejados', () => {
+  const { amb, edu } = montar();
+  const p = planejado();
+  edu.fazer([S.opInserir('planejados', p, 'g1')]);
+  edu.enviar();
+  edu.fazer([S.opRenomear(edu.estado, 'cartoes', 'Nubank Eduardo', 'Roxinho', 'g2'), S.opRenomear(edu.estado, 'categorias', 'Compras', 'Casa', 'g3')]);
+  assert.deepEqual([edu.linha('planejados', p.codigo).conta, edu.linha('planejados', p.codigo).categoria], ['Roxinho', 'Casa']);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  const linha = amb.aba('planejados').linha(linhaDoCodigo(amb, 'planejados', p.codigo));
+  assert.deepEqual([linha[col(amb, 'planejados', 'conta ou cartão') - 1], linha[col(amb, 'planejados', 'categoria') - 1]], ['Roxinho', 'Casa']);
+  edu.ler();
+  assert.equal(edu.ctx('2026-12-10').problemas.length, 0);
+});
+
+test('planejado colado à mão ganha código e nasce desligado; linha com problema fica vermelha', () => {
+  const { amb, edu } = montar();
+  const aba = amb.aba('planejados');
+  amb.editar('planejados', 2, 2, [['Viagem de julho', 'Lazer', 16000, amb.contexto.dataLocal('2027-07-10'), 'Inter Eduardo', 1, 'Casal']]);
+  amb.editar('planejados', 3, 2, [['Bicicleta', 'Lazer', 1200, amb.contexto.dataLocal('2027-02-10'), 'Itaú', 1, 'Eduardo']]);
+  assert.match(String(aba.linha(2)[0]), /^P[2-9A-Z]{8}$/);
+  assert.equal(aba.linha(2)[col(amb, 'planejados', 'ligado') - 1], 'não');
+  assert.equal(aba.linha(2)[col(amb, 'planejados', 'alterado por') - 1], 'Eduardo');
+  edu.ler();
+  const c = edu.ctx('2026-12-10');
+  assert.deepEqual(c.problemas.map(p => [p.aba, p.linha, p.motivos[0]]), [['planejados', 3, 'conta ou cartão "Itaú" que não existe']]);
+  assert.deepEqual([c.planejados[0].nome, c.planejados[0]._ligado], ['Viagem de julho', false]);
+  assert.equal(aba.getRange(3, 1).getBackgrounds()[0][0], '#fbe3e1');
+  assert.equal(aba.getRange(2, 1).getBackgrounds()[0][0], '#ffffff');
+});
+
+test('planejado gravado sem "ligado" ganha "não" na próxima leitura', () => {
+  const { amb, edu } = montar();
+  edu.fazer([S.opInserir('planejados', planejado({ ligado: '' }), 'g1')]);
+  edu.enviar();
+  amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'ler', grupos: {} });
+  assert.equal(amb.aba('planejados').linha(2)[col(amb, 'planejados', 'ligado') - 1], 'não');
+});
+
+test('celular com a tela da parte 1 continua lendo e gravando com o script novo', () => {
+  const { amb, edu } = montar();
+  edu.fazer([S.opInserir('planejados', planejado(), 'g1')]);
+  edu.enviar();
+  // A tela da parte 1 não conhece a aba de planejados: não manda as somas dela.
+  const somasAntigas = S.somasConhecidas(edu.estado);
+  delete somasAntigas.planejados;
+  const r = amb.pedir({ chave: CHAVE, quem: 'Geovana', acao: 'gravar', grupos: somasAntigas, ops: [S.opInserir('orcamentos', orcamento(), 'g2')] });
+  assert.ok(r.ok);
+  assert.deepEqual(r.aplicados, ['g2']);
+  // A resposta traz a aba nova, que a tela da parte 1 só ignora.
+  assert.equal(r.abas.planejados.linhas.length, 1);
+});
+
+test('cópia da parte 1 guardada no celular, sem a aba de planejados, continua funcionando', () => {
+  const { edu } = montar();
+  const antigo = JSON.parse(JSON.stringify(edu.estado));
+  delete antigo.servidor.planejados;
+  antigo.abasDoScript = antigo.abasDoScript.filter(a => a !== 'planejados');
+  const e = S.completarEstado(antigo);
+  assert.deepEqual(e.servidor.planejados, {});
+  assert.doesNotThrow(() => S.somasConhecidas(e));
+  assert.equal(S.vista(e).planejados.length, 0);
+  assert.equal(S.scriptConhece(e, 'planejados'), false);
+  assert.equal(S.scriptConhece(e, 'orcamentos'), true);
+  S.aplicarDiferenca(e, { lancamentos: { trocados: [], linhas: [] }, orcamentos: { trocados: [], linhas: [] }, planejados: { trocados: [], linhas: [] } });
+  assert.equal(S.scriptConhece(e, 'planejados'), true);
+  const c = R.criarContexto(S.vista(e), '2026-12-10');
+  assert.deepEqual(c.planejados, []);
 });

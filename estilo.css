@@ -226,6 +226,17 @@ body.branco, body.branco #app { background: var(--cartao); }
 .item.previsto .nome, .item.previsto .valor { color: var(--texto-2); font-style: italic; }
 .item.pendente .valor::after { content: ' •'; color: var(--alerta-forte); }
 
+/* Planejados: a linha abre o planejado, e a chave embaixo do valor liga e
+   desliga. A chave fica por cima da linha, num lugar guardado para ela. */
+.plan-linha { position: relative; display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--linha); }
+.plan-linha:last-child { border-bottom: 0; }
+.plan-linha > .item { flex: 1; min-width: 0; border-bottom: 0; align-items: flex-start; }
+.plan-linha .lugar-chave { display: block; width: 48px; height: 28px; margin-top: 6px; }
+.plan-linha > .chave-liga { position: absolute; right: 14px; bottom: 11px; }
+.plan-linha > .item:disabled { color: inherit; opacity: 1; }
+.plan-botoes { display: flex; gap: 18px; width: 100%; justify-content: flex-end; padding: 0 14px 6px; margin-top: -6px; }
+.botao-texto.perigo { color: var(--erro-texto); }
+
 /* Falta pagar e receber */
 /* Falta pagar: nome e detalhes à esquerda; valor em cima e Confirmar embaixo, à direita. */
 .falta { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 6px; align-items: center; }

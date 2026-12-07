@@ -4,9 +4,17 @@
 import { R, esc, moeda, dataBR, dataCurta, mesCurto, nomeMes, lerNumero, rotuloData } from './formato.js';
 import * as Lancar from './telas/lancar.js';
 import { listaDeContas, opcoesSelect } from './telas/comum.js';
+import * as Dados from './dados.js';
 
 export function itemPorCodigo(app, codigo) {
   const ctx = app.ctx;
+  // Planejado: "~p~código~0" é a compra inteira; "~p~código~2", a segunda parcela.
+  if (codigo.indexOf('~p~') === 0) {
+    const [, , cod, k] = codigo.split('~');
+    const plano = ctx.planejados.find(p => p.codigo === cod);
+    if (!plano) return null;
+    return +k === 0 ? R.itemDoPlanejado(ctx, plano) : (R.itensDoPlanejado(ctx, plano)[+k - 1] || null);
+  }
   if (codigo.charAt(0) === '~') {
     const [, rec, data] = codigo.split('~');
     return R.ocorrenciasVirtuais(ctx, data, data, r => r.codigo === rec)[0] || null;
@@ -15,7 +23,7 @@ export function itemPorCodigo(app, codigo) {
 }
 
 function cabecaDoItem(it) {
-  const quando = it.virtual ? 'previsto para ' + dataBR(it.data) : dataBR(it.data);
+  const quando = it.planejado ? 'planejado para ' + dataBR(it.data) : it.virtual ? 'previsto para ' + dataBR(it.data) : dataBR(it.data);
   return `<div><h2>${esc(it.nome || '(sem nome)')}</h2>
     <p class="lbl">${esc(quando)} · ${esc(it.conta || 'sem conta')}${it.parcela ? ' · parcela ' + esc(it.parcela) : ''}</p></div>
     <p class="num" style="font-size:26px;font-weight:700">${moeda(R.cent(it.valor))}</p>`;
@@ -29,6 +37,7 @@ function botao(acao, texto, classe = 'botao-borda') {
 export function folhaDoItem(app, codigo) {
   const it = itemPorCodigo(app, codigo);
   if (!it) { app.recado('Esse lançamento não está mais na planilha.'); return; }
+  if (it.planejado) { folhaDoPlanejado(app, it); return; }
   const rec = it.recorrencia ? app.ctx.recsPorCodigo[it.recorrencia] : null;
   const contaPrevista = !it._ehCartao && (it.virtual || it.situacao === 'previsto');
   let html = cabecaDoItem(it);
@@ -122,6 +131,7 @@ export function dataDaConfirmacao(app, it) {
 }
 
 export function confirmar(app, it) {
+  if (it.planejado) { confirmarPlanejado(app, it._plano); return; }
   const valorInicial = (R.cent(it.valor) / 100).toFixed(2).replace('.', ',');
   const rec = regraDoItem(app, it);
   const recebe = it.tipo === 'receita';
@@ -226,11 +236,13 @@ export function pagarFatura(app, nome, mes) {
 
 export function ajustarFatura(app, nome, mes) {
   const f = R.faturaDoCartao(app.ctx, nome, mes);
-  // O banco só mostra o que já aconteceu: recorrência que ainda vai cair fica fora da comparação.
-  const futuras = f.itens.filter(it => it.virtual && it.data > app.hoje);
-  const ateHoje = f.itens.filter(it => !(it.virtual && it.data > app.hoje)).reduce((s, it) => s + it._c, 0);
+  // O banco só mostra o que já aconteceu: recorrência que ainda vai cair e
+  // planejado que ainda não virou compra ficam fora da comparação.
+  const naoAconteceu = it => it.virtual && (it.data > app.hoje || it.planejado);
+  const futuras = f.itens.filter(naoAconteceu);
+  const ateHoje = f.itens.filter(it => !naoAconteceu(it)).reduce((s, it) => s + it._c, 0);
   const foraTexto = futuras.length
-    ? `<p class="lbl">Fica fora da comparação o que ainda vai cair: ${futuras.map(it => esc(it.nome) + ' em ' + dataCurta(it.data) + ', ' + moeda(it._c)).join('; ')}.</p>` : '';
+    ? `<p class="lbl">Fica fora da comparação o que ainda vai cair: ${futuras.map(it => esc(it.nome) + (it.planejado ? ', planejado para ' : ' em ') + dataCurta(it.data) + ', ' + moeda(it._c)).join('; ')}.</p>` : '';
   app.abrirFolha({
     manter: true,
     html: `<div><h2>Ajustar a fatura de ${mesCurto(mes)}</h2><p class="lbl">${esc(nome)} · no app, ${moeda(ateHoje)}${futuras.length ? ' até hoje' : ''}</p></div>
@@ -313,7 +325,7 @@ export function ajustarSaldo(app, nomeInicial) {
 export function itensDaFatura(app, nome, mes) {
   const f = R.faturaDoCartao(app.ctx, nome, mes);
   const linhas = f.itens.map(it => `<button class="opcao" data-acao="abrir" data-codigo="${esc(it.codigo)}">
-      <span><span class="forte">${esc(it.nome)}</span>${it.parcela ? ' <span class="tag">' + esc(it.parcela) + '</span>' : ''}${it.virtual ? ' <span class="tag">recorrência</span>' : ''}<br><span class="lbl">${dataCurta(it.data)} · ${esc(it.categoria || it.tipo)}</span></span>
+      <span><span class="forte">${esc(it.nome)}</span>${it.parcela ? ' <span class="tag">' + esc(it.parcela) + '</span>' : ''}${it.planejado ? ' <span class="tag">planejado</span>' : it.virtual ? ' <span class="tag">recorrência</span>' : ''}<br><span class="lbl">${dataCurta(it.data)} · ${esc(it.categoria || it.tipo)}</span></span>
       <span class="num">${moeda(it._c)}</span></button>`).join('');
   const pags = f.pagamentos.map(p => `<button class="opcao" data-acao="abrir" data-codigo="${esc(p.codigo)}"><span>Pagamento em ${dataCurta(p.data)}<br><span class="lbl">${esc(p.conta)}</span></span><span class="num">-${moeda(p._c)}</span></button>`).join('');
   app.abrirFolha({
@@ -322,4 +334,120 @@ export function itensDaFatura(app, nome, mes) {
       <div class="linha"><span class="forte">Total</span><span class="num forte">${moeda(f.total)}</span></div>`,
     acoes: { abrir: alvo => { app.fecharFolha(); folhaDoItem(app, alvo.dataset.codigo); } }
   });
+}
+
+/* ------------------------------------------------------- gasto planejado */
+
+// Toque num planejado (em falta pagar, em Lançamentos ou numa fatura):
+// confirmar, editar o planejado ou desligar.
+function folhaDoPlanejado(app, it) {
+  const plano = it._plano;
+  const total = R.itemDoPlanejado(app.ctx, plano);
+  const detalhe = 'planejado para ' + dataBR(plano.data) + ' · ' + plano.conta + (plano._n > 1 ? ', em ' + plano._n + 'x' : '');
+  app.abrirFolha({
+    html: `<div><h2>${esc(plano.nome)}</h2><p class="lbl">${esc(detalhe)}</p></div>
+      <p class="num" style="font-size:26px;font-weight:700">${moeda(total._c)}</p>
+      ${it.parcela && !it.inteiro ? `<p class="lbl">Esta é a parcela ${esc(it.parcela)}, de <span class="sem-quebra">${moeda(it._c)}</span>.</p>` : ''}
+      <div style="display:flex;flex-direction:column;gap:10px">
+        ${botao('confirmar', plano._ehCartao ? 'Confirmar a compra' : 'Confirmar que pagou', 'botao medio')}
+        ${botao('editar', 'Editar o planejado')}
+        ${botao('desligar', 'Desligar o planejado')}
+      </div>`,
+    acoes: {
+      confirmar: () => confirmarPlanejado(app, plano),
+      editar: () => { app.fecharFolha(); app.ir('planejado/' + encodeURIComponent(plano.codigo)); },
+      desligar: () => {
+        app.fecharFolha();
+        if (!Dados.scriptConhece('planejados')) { app.recado('Os planejados chegam com a versão nova do script da planilha.'); return; }
+        const base = Dados.linhaDoServidor('planejados', plano.codigo) || plano._bruta;
+        app.salvar([Dados.op.alterar('planejados', plano.codigo, Object.assign({}, base, { ligado: 'não' }), app.grupo())], 'Planejado desligado');
+      }
+    }
+  });
+}
+
+// Confirmar um planejado: corrige o valor, a data e, no cartão, as parcelas, e
+// cria o lançamento de verdade. Antes da data planejada, a data vem como hoje.
+export function confirmarPlanejado(app, plano) {
+  if (!Dados.scriptConhece('planejados')) { app.recado('Os planejados chegam com a versão nova do script da planilha.'); return; }
+  const cartao = plano._ehCartao;
+  let data = plano.data <= app.hoje ? plano.data : app.hoje;
+  const dica = (valorCent, n, d) => {
+    if (!cartao || !R.ehData(d)) return '';
+    const fat = R.faturaDaData(plano._conta, d);
+    return n > 1 ? `${moeda(Math.floor(valorCent / n))} cada, a primeira na fatura de ${mesCurto(fat)}` : `na fatura de ${mesCurto(fat)}`;
+  };
+  app.abrirFolha({
+    manter: true,
+    html: `<div><h2>${cartao ? 'Confirmar a compra' : 'Confirmar que pagou'}</h2>
+      <p class="lbl">${esc(plano.nome)} · ${esc(plano.conta)} · valor planejado <span class="sem-quebra">${moeda(plano._c)}</span></p></div>
+      <label class="campo-coluna" style="padding:0"><span class="lbl">Valor de verdade${cartao ? ', o total da compra' : ''}</span>
+      <input class="entrada num" inputmode="decimal" data-folha="valor" value="${esc((plano._c / 100).toFixed(2).replace('.', ','))}"></label>
+      <div class="form">
+        <label class="campo"><span class="rot">${cartao ? 'Quando comprou' : 'Quando saiu'}</span>
+          <span class="val"><span data-folha="data-texto">${esc(rotuloData(data, app.hoje))}</span><span class="ajuda">planejado para ${esc(dataCurta(plano.data))}</span></span>
+          <input class="sobre" type="date" data-folha="data" value="${esc(data)}" aria-label="${cartao ? 'Quando comprou' : 'Quando saiu'}"></label>
+        ${cartao ? `<label class="campo"><span class="rot">Parcelas</span><input class="texto num" inputmode="numeric" data-folha="parcelas" value="${plano._n}" style="max-width:80px"></label>` : ''}
+      </div>
+      ${cartao ? `<p class="lbl" data-folha="dica">${esc(dica(plano._c, plano._n, data))}</p>` : ''}
+      <p class="erro-texto" data-folha="erro"></p>
+      <button class="botao" data-acao="sim">Confirmar</button>`,
+    aoMontar: el => {
+      const v = el.querySelector('[data-folha="valor"]'); v.focus(); v.select();
+      const atualizar = () => {
+        const d = el.querySelector('[data-folha="dica"]');
+        if (!d) return;
+        const n = parseInt(el.querySelector('[data-folha="parcelas"]').value, 10) || 1;
+        const valor = lerNumero(v.value);
+        d.textContent = dica(valor === null ? plano._c : R.cent(valor), n, data);
+      };
+      el.querySelector('[data-folha="data"]').addEventListener('change', ev => {
+        if (!R.ehData(ev.target.value)) return;
+        data = ev.target.value;
+        el.querySelector('[data-folha="data-texto"]').textContent = rotuloData(data, app.hoje);
+        atualizar();
+      });
+      el.querySelectorAll('[data-folha="valor"], [data-folha="parcelas"]').forEach(i => i.addEventListener('input', atualizar));
+    },
+    acoes: {
+      sim: (alvo, ev, el) => {
+        const erro = el.querySelector('[data-folha="erro"]');
+        const n = lerNumero(el.querySelector('[data-folha="valor"]').value);
+        const campoN = el.querySelector('[data-folha="parcelas"]');
+        const parcelas = campoN ? parseInt(campoN.value, 10) : 1;
+        if (n === null || R.cent(n) <= 0) { erro.textContent = 'Digite o valor, por exemplo 1.200,00.'; return; }
+        if (!R.ehData(data)) { erro.textContent = 'Escolha a data.'; return; }
+        if (!(parcelas >= 1 && parcelas <= 48)) { erro.textContent = 'As parcelas vão de 1 a 48.'; return; }
+        app.fecharFolha();
+        app.salvar(opsDoPlanejado(app, plano, R.cent(n), data, parcelas), cartao ? 'Compra lançada' : 'Confirmado');
+      }
+    }
+  });
+}
+
+// O lançamento de verdade (as parcelas, no cartão) e, no mesmo grupo, o
+// planejado com o código do que foi lançado: ele sai das previsões.
+export function opsDoPlanejado(app, plano, valorCent, data, n) {
+  const g = app.grupo();
+  const base = { tipo: 'despesa', nome: plano.nome, categoria: plano.categoria, conta: plano.conta, destino: '', deQuem: plano.deQuem, obs: plano.obs, situacao: 'efetivado' };
+  const ops = [];
+  let feito;
+  if (plano._ehCartao && n > 1) {
+    feito = R.novoCodigo('C');
+    R.gerarParcelas({ data, valor: R.real(valorCent), n, cartao: plano._conta, fracE: plano._fracE, pagador: plano._dono }).forEach(p => {
+      const codigo = R.novoCodigo('L');
+      ops.push({ aba: 'lancamentos', tipo: 'inserir', chave: codigo, grupo: g, dados: linha(Object.assign({}, base, {
+        codigo, data: p.data, valor: p.valor, parteE: p.parteE, parteG: p.parteG, fatura: p.fatura, parcela: p.parcela, compra: feito
+      })) });
+    });
+  } else {
+    feito = R.novoCodigo('L');
+    const p = R.dividir(valorCent, plano._fracE, plano._dono);
+    ops.push({ aba: 'lancamentos', tipo: 'inserir', chave: feito, grupo: g, dados: linha(Object.assign({}, base, {
+      codigo: feito, data, valor: R.real(valorCent), parteE: R.real(p.e), parteG: R.real(p.g), fatura: plano._ehCartao ? R.faturaDaData(plano._conta, data) : ''
+    })) });
+  }
+  const bruta = Dados.linhaDoServidor('planejados', plano.codigo) || plano._bruta;
+  ops.push(Dados.op.alterar('planejados', plano.codigo, Object.assign({}, bruta, { lancamento: feito }), g));
+  return ops;
 }
