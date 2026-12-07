@@ -1264,6 +1264,67 @@ var Regras = (function () {
     return s;
   }
 
+  // O que entra e o que sai num mês da linha do tempo, contados como o saldo:
+  // entra menos sai é a diferença entre o saldo do fim do mês anterior (ou o de
+  // hoje, no mês atual) e o do fim deste mês. Cada item conta pelo efeito dele
+  // nas contas da visão, então transferência entre elas não entra nem sai. Na
+  // visão de uma pessoa, o acerto do item (e, no mês atual, a dívida de hoje)
+  // soma no mesmo item: o gasto dos dois pago por ela sai pela parte dela.
+  function entraESai(ctx, mes, pessoa) {
+    ctx._entraSai = ctx._entraSai || {};
+    var chave = (pessoa || CASAL) + '|' + mes;
+    if (ctx._entraSai[chave]) return ctx._entraSai[chave];
+    var hoje = ctx.hoje, mesHoje = mesDe(hoje), atual = mes === mesHoje;
+    var ini = mes + '-01', fim = ultimoDiaDoMes(mes);
+    var contas = ctx.listaContas.filter(function (c) { return c.ativa && !c.ehVR && (!pessoa || c.dono === pessoa); });
+    var porItem = {}, ordem = [];
+    function juntar(it, v) {
+      var k = it.codigo || ('?' + ordem.length);
+      if (porItem[k] === undefined) { porItem[k] = 0; ordem.push(k); }
+      porItem[k] += v;
+    }
+    contas.forEach(function (c) {
+      var nome = c.nome;
+      // Efetivados com data depois de hoje, como em saldoNoFimDoMes.
+      (ctx.porConta[nome] || []).forEach(function (l) {
+        if (l.data < c.dataSaldo || l.data > fim || l.data < ini || l.data <= hoje) return;
+        if (l.situacao === 'efetivado') juntar(l, efeito(l, nome));
+      });
+      // Previstos: no mês atual, desde o saldo inicial (os atrasados entram aqui).
+      var de = atual ? c.dataSaldo : maior(ini, c.dataSaldo);
+      pendentes(ctx, de, fim, function (n) { return n === nome; }).forEach(function (it) { juntar(it, efeito(it, nome)); });
+    });
+    var entra = 0, sai = 0;
+    function somar(v) { if (v > 0) entra += v; else if (v < 0) sai -= v; }
+    if (pessoa) {
+      var sinal = pessoa === 'Eduardo' ? 1 : -1;
+      if (ctx._dividaHoje === undefined) ctx._dividaHoje = divida(ctx).total;
+      if (atual) somar(sinal * ctx._dividaHoje);
+      itensQueVaoMexerNaDivida(ctx, fim).forEach(function (it) {
+        if (!atual && it.data < ini) return;
+        var d = deltaDivida(it);
+        if (d) juntar(it, sinal * d);
+      });
+    }
+    ordem.forEach(function (k) { somar(porItem[k]); });
+    // Faturas que a conta paga e que vencem no mês (no atual, também as de antes).
+    var nomes = {};
+    contas.forEach(function (c) { nomes[c.nome] = true; });
+    ctx.listaCartoes.forEach(function (c) {
+      if (!nomes[c.contaPaga]) return;
+      var meses = {};
+      if (atual) {
+        Object.keys(ctx.porCartaoFatura[c.nome] || {}).forEach(function (m) { if (m <= mesHoje) meses[m] = true; });
+        meses[mesHoje] = true;
+      } else meses[mes] = true;
+      Object.keys(meses).forEach(function (m) { somar(-faturaDoCartao(ctx, c.nome, m).restante); });
+    });
+    somar(-saidaDosOrcamentos(ctx, mes, pessoa));
+    var r = { entra: Math.round(entra), sai: Math.round(sai) };
+    ctx._entraSai[chave] = r;
+    return r;
+  }
+
   // Os 12 meses a partir do atual: o saldo previsto no fim de cada um, o mês
   // mais apertado (o primeiro, se houver empate) e o primeiro que fica
   // negativo. "Planejados" conta os ligados que pesam até o mês mais apertado.
@@ -1281,6 +1342,12 @@ var Regras = (function () {
       var hoje = 0;
       ctx.listaContas.forEach(function (c) {
         if (c.ativa && !c.ehVR && (!pessoa || c.dono === pessoa)) hoje += saldoDaConta(ctx, c.nome, ctx.hoje);
+      });
+      // Para a cascata: onde cada mês começa e o que entra e sai nele.
+      meses.forEach(function (x, i) {
+        var es = entraESai(ctx, x.mes, pessoa);
+        x.inicio = i ? meses[i - 1].saldo : hoje;
+        x.entra = es.entra; x.sai = es.sai;
       });
       var apertado = meses[0], negativo = null;
       meses.forEach(function (x) {
@@ -1436,7 +1503,7 @@ var Regras = (function () {
     problemasDoPlanejado: problemasDoPlanejado, itensDoPlanejado: itensDoPlanejado, itemDoPlanejado: itemDoPlanejado,
     planejadosQueContam: planejadosQueContam, planejadosVirtuais: planejadosVirtuais,
     pagoComVR: pagoComVR, saidaDosOrcamentos: saidaDosOrcamentos, itensQueVaoMexerNaDivida: itensQueVaoMexerNaDivida,
-    saldoPrevisto: saldoPrevisto, linhaDoTempo: linhaDoTempo
+    saldoPrevisto: saldoPrevisto, entraESai: entraESai, linhaDoTempo: linhaDoTempo
   };
 })();
 

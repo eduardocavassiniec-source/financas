@@ -783,3 +783,75 @@ test('orçamento na previsão: sem histórico entra tudo, e o previsto do mês n
   const c2 = ctx(abas, '2027-01-10');
   assert.equal(R.saldoPrevisto(c2, '2026-12', null), R.saldoNoFimDoMes(c2, 'Inter Eduardo', '2026-12') + R.saldoNoFimDoMes(c2, 'Nubank Geovana', '2026-12'));
 });
+
+/* ------------------------- pacote 2: entra e sai na linha do tempo */
+
+// Em todo mês e em toda visão, entra menos sai fecha com a diferença de saldo.
+function confereCascata(c) {
+  [null, 'Eduardo', 'Geovana'].forEach(pessoa => {
+    const lt = R.linhaDoTempo(c, pessoa);
+    lt.meses.forEach((x, i) => {
+      assert.equal(x.inicio, i ? lt.meses[i - 1].saldo : lt.hoje, (pessoa || 'Casal') + ' ' + x.mes + ' início');
+      assert.ok(x.entra >= 0 && x.sai >= 0, (pessoa || 'Casal') + ' ' + x.mes + ' sem negativo');
+      assert.ok(Math.abs(x.inicio + x.entra - x.sai - x.saldo) <= 1, (pessoa || 'Casal') + ' ' + x.mes + ': ' + [x.inicio, x.entra, x.sai, x.saldo].join(' '));
+    });
+  });
+}
+
+test('entra e sai: salário, aluguel e a fatura no mês em que vence', () => {
+  const abas = abasBase('2026-12-01');
+  rec(abas, { nome: 'Salário', tipo: 'receita', categoria: 'Salário', conta: 'Inter Eduardo', deQuem: 'Eduardo', inicio: '2026-12-20', valor: 6000 });
+  rec(abas, { nome: 'Aluguel', categoria: 'Moradia', conta: 'Nubank Geovana', inicio: '2026-12-15', valor: 2000 });
+  rec(abas, { nome: 'VR', tipo: 'receita', categoria: 'VR', conta: 'VR Eduardo', deQuem: 'Eduardo', inicio: '2026-12-02', valor: 900 });
+  parcelada(abas, { data: '2026-12-08', nome: 'Cadeira', valor: 900, n: 3, conta: 'Nubank Eduardo' });
+  plan(abas, { nome: 'Viagem', categoria: 'Lazer', valor: 16000, data: '2027-07-10', ligado: 'sim' });
+  const c = ctx(abas, '2026-12-10');
+  const lt = R.linhaDoTempo(c, null);
+  assert.deepEqual(lt.meses.slice(0, 2).map(x => [x.mes, reais(x.entra), reais(x.sai)]), [['2026-12', 6000, 2000], ['2027-01', 6000, 2300]]);
+  assert.deepEqual([reais(lt.meses[7].entra), reais(lt.meses[7].sai)], [6000, 18000]);
+  confereCascata(c);
+});
+
+test('entra e sai: transferência entre contas correntes não conta; para o VR, sai', () => {
+  const abas = abasBase('2026-12-01');
+  abas.contas.push({ nome: 'Carteira', tipo: 'conta corrente', dono: 'Eduardo', saldoInicial: 80, dataSaldo: '2026-12-01', ativa: 'sim' });
+  lanc(abas, { data: '2026-12-18', tipo: 'transferência', nome: 'Saque', valor: 500, conta: 'Inter Eduardo', destino: 'Carteira', situacao: 'previsto' });
+  lanc(abas, { data: '2026-12-20', tipo: 'transferência', nome: 'Para o VR', valor: 200, conta: 'Inter Eduardo', destino: 'VR Eduardo', situacao: 'previsto' });
+  const c = ctx(abas, '2026-12-10');
+  assert.equal(c.problemas.length, 0);
+  // O saque fica dentro das contas correntes; só os 200 que vão para o VR saem.
+  for (const p of [null, 'Eduardo']) {
+    const [dez] = R.linhaDoTempo(c, p).meses;
+    assert.deepEqual([reais(dez.entra), reais(dez.sai)], [0, 200], p || 'Casal');
+  }
+  confereCascata(c);
+});
+
+test('entra e sai na visão de cada um: o gasto dos dois sai pela parte de cada um, e a dívida de hoje entra no primeiro mês', () => {
+  const abas = abasBase('2026-12-01');
+  lanc(abas, { data: '2026-12-05', nome: 'Mercado', categoria: 'Alimentação', valor: 300, conta: 'Nubank Geovana' });
+  lanc(abas, { data: '2026-12-15', nome: 'Luz', categoria: 'Moradia', valor: 200, conta: 'Inter Eduardo', situacao: 'previsto' });
+  parcelada(abas, { data: '2026-12-08', nome: 'Cadeira', valor: 900, n: 3, conta: 'Nubank Eduardo' });
+  const c = ctx(abas, '2026-12-10');
+  // Hoje: a Geovana deve 150 da cadeira e o Eduardo, 150 do mercado.
+  assert.equal(R.divida(c).total, 0);
+  const e = R.linhaDoTempo(c, 'Eduardo').meses, g = R.linhaDoTempo(c, 'Geovana').meses;
+  // Dezembro: a luz sai pela metade de cada um.
+  assert.deepEqual([reais(e[0].sai), reais(g[0].sai)], [100, 100]);
+  // Janeiro: o Eduardo paga a fatura inteira (300) e recebe a metade da segunda parcela (150) da Geovana.
+  assert.deepEqual([reais(e[1].entra), reais(e[1].sai), reais(g[1].entra), reais(g[1].sai)], [150, 300, 0, 150]);
+  confereCascata(c);
+});
+
+test('entra e sai: orçamento com VR e dívida de hoje fecham com o saldo em toda visão', () => {
+  const abas = abasBase('2026-09-01');
+  lanc(abas, { data: '2026-10-15', nome: 'Mercado', categoria: 'Alimentação', valor: 900, conta: 'VR Geovana' });
+  lanc(abas, { data: '2026-11-20', nome: 'Feira', categoria: 'Alimentação', valor: 500, conta: 'Inter Eduardo' });
+  lanc(abas, { data: '2026-12-02', nome: 'Pizza', categoria: 'Lazer', valor: 120, conta: 'C6 Geovana' });
+  orc(abas, { categoria: 'Alimentação', dono: 'Casal', limite: 2000 });
+  orc(abas, { categoria: 'Lazer', dono: 'Geovana', limite: 300 });
+  rec(abas, { nome: 'Salário', tipo: 'receita', categoria: 'Salário', conta: 'Nubank Geovana', deQuem: 'Geovana', inicio: '2026-12-05', valor: 4000 });
+  plan(abas, { nome: 'Sofá', valor: 4500, data: '2027-02-20', conta: 'Nubank Eduardo', parcelas: 6, ligado: 'sim' });
+  const c = ctx(abas, '2026-12-10');
+  confereCascata(c);
+});
