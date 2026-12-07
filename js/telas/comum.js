@@ -166,3 +166,31 @@ export function barraVR(app, conta, acao) {
     <div class="linha"><p class="lbl">usado ${moeda(u.usado)} (${u.pct}%)</p><p class="lbl">de ${moeda(u.total)} (100%)</p></div>
   </button>`;
 }
+
+// Gráfico dos 12 meses: uma barra por mês, saindo da linha do zero, para cima
+// quando o saldo previsto é positivo e para baixo quando é negativo. O mês
+// mais apertado leva o nome em negrito. Com "tocar", cada mês é um botão que
+// escolhe o mês (o valor aparece em quem chamou); sem ele, o gráfico só mostra.
+export function graficoDoAno(lt, opcoes = {}) {
+  const alto = opcoes.alto || 72, escolhido = opcoes.escolhido || '';
+  const valores = lt.meses.map(x => x.saldo);
+  const max = Math.max(0, ...valores), min = Math.min(0, ...valores);
+  const faixa = max - min || 1;
+  const zero = Math.round(alto * max / faixa);
+  const descricao = 'Saldo previsto no fim de cada mês, de ' + R.nomeDoMes(lt.meses[0].mes) + ' a ' + R.nomeDoMes(lt.meses[lt.meses.length - 1].mes) +
+    (lt.negativo ? '; ' + R.nomeDoMes(lt.negativo.mes) + ' fica negativo' : '');
+  const colunas = lt.meses.map(x => {
+    // Barra de pelo menos 2px quando há valor, para o mês não sumir.
+    const h = x.saldo ? Math.max(2, Math.round(alto * Math.abs(x.saldo) / faixa)) : 0;
+    const neg = x.saldo < 0;
+    const pos = neg ? `top:${zero}px` : `top:${zero - h}px`;
+    const rotulo = esc(mesCurto(x.mes).split('/')[0]);
+    const classe = 'lt-col' + (x.mes === lt.apertado.mes ? ' apertado' : '') + (x.mes === escolhido ? ' escolhido' : '');
+    const barra = `<span class="lt-area" style="height:${alto}px"><span class="lt-barra${neg ? ' neg' : ''}" style="${pos};height:${h}px"></span></span><span class="lt-rotulo">${rotulo}</span>`;
+    return opcoes.tocar
+      ? `<button class="${classe}" data-acao="lt-mes" data-mes="${esc(x.mes)}" aria-pressed="${x.mes === escolhido}" aria-label="${esc(R.nomeDoMes(x.mes) + ': ' + moeda(x.saldo))}">${barra}</button>`
+      : `<span class="${classe}">${barra}</span>`;
+  }).join('');
+  return `<div class="lt-grafico" role="${opcoes.tocar ? 'group' : 'img'}" aria-label="${esc(descricao)}">
+    <span class="lt-zero" style="top:${zero}px" aria-hidden="true"></span>${colunas}</div>`;
+}

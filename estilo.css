@@ -450,3 +450,42 @@ body.atualizando-tela #app > .tela { opacity: .45; pointer-events: none; transit
   body { background: var(--fundo-fora); }
   #app { background: var(--fundo); box-shadow: 0 0 0 1px var(--linha); }
 }
+
+/* Linha do tempo: 12 colunas, cada uma com a barra do saldo previsto saindo da
+   linha do zero. Positivo em verde, negativo no laranja que separa do verde
+   também para quem não distingue vermelho e verde (cores conferidas). */
+:root { --lt-neg: #C2410C; }
+@media (prefers-color-scheme: dark) { :root { --lt-neg: #E8733A; } }
+.lt-grafico { position: relative; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 2px; }
+.lt-zero { position: absolute; left: 0; right: 0; height: 1px; background: var(--cinza-2); pointer-events: none; z-index: 1; }
+.lt-col { display: flex; flex-direction: column; align-items: stretch; min-width: 0; padding: 0; border: 0; background: transparent; border-radius: 6px; }
+button.lt-col { cursor: pointer; }
+.lt-area { position: relative; display: block; }
+.lt-barra { position: absolute; left: 50%; transform: translateX(-50%); width: min(24px, calc(100% - 6px)); background: var(--verde-barra); border-radius: 4px 4px 0 0; }
+.lt-barra.neg { background: var(--lt-neg); border-radius: 0 0 4px 4px; }
+.lt-rotulo { display: block; text-align: center; font-size: 11px; color: var(--texto-2); font-weight: 500; padding-top: 4px; }
+.lt-col.apertado .lt-rotulo { color: var(--texto); font-weight: 700; }
+.lt-col.escolhido { background: var(--cinza); }
+.nota-previsao { margin-top: 2px; }
+.quadro-ano { width: 100%; text-align: left; border: 0; color: inherit; cursor: pointer; }
+.quadro-ano .seta { display: flex; color: var(--texto-2); }
+.quadro-ano .seta svg { width: 20px; height: 20px; }
+.quadro-ano-texto { font-size: 14px; line-height: 1.4; }
+.quadro-ano-texto strong { font-weight: 600; white-space: normal; }
+.lt-cab { align-items: flex-end; }
+.lt-cab .direita { text-align: right; }
+.lt-valor { font-size: 22px; font-weight: 700; }
+.lt-valor-2 { font-size: 16px; font-weight: 600; }
+.lt-planos { display: flex; flex-direction: column; }
+.lt-plan { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--linha); }
+.lt-plan:last-child { border-bottom: 0; }
+.lt-plan .meio { flex: 1; min-width: 0; }
+.lt-plan .nome { font-weight: 500; overflow-wrap: anywhere; }
+.lt-plan > .num { font-weight: 600; font-size: 14px; white-space: nowrap; }
+.lt-todos { align-self: flex-start; padding-left: 0; }
+.lt-meses { display: flex; flex-direction: column; }
+.lin-mes { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border: 0; border-bottom: 1px solid var(--linha); background: transparent; text-align: left; width: 100%; font-size: 14px; }
+.lin-mes:last-child { border-bottom: 0; }
+.lin-mes .tag { margin-left: 6px; }
+.lin-mes .num { font-weight: 500; }
+.lin-mes .num.negativo { font-weight: 700; }

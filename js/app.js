@@ -15,6 +15,7 @@ import * as Ponto from './telas/ponto.js';
 import * as Entrada from './telas/entrada.js';
 import * as Categoria from './telas/categoria.js';
 import * as Planejados from './telas/planejados.js';
+import * as LinhaDoTempo from './telas/linha-do-tempo.js';
 import * as Acoes from './acoes.js';
 
 const TELAS = {
@@ -22,7 +23,7 @@ const TELAS = {
   lancar: Lancar, editar: Lancar, recorrencias: Recorrencias, recorrencia: Recorrencias,
   categorias: Cadastros, cadastro: Cadastros, conta: Cadastros, cartao: Cadastros,
   configuracoes: Cadastros, problemas: Cadastros, ponto: Ponto, entrada: Entrada, categoria: Categoria,
-  planejados: Planejados, planejado: Planejados
+  planejados: Planejados, planejado: Planejados, 'linha-do-tempo': LinhaDoTempo
 };
 const ABAS_DE_BAIXO = ['inicio', 'lancamentos', 'contas', 'mais'];
 

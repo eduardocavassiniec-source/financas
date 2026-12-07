@@ -1161,6 +1161,143 @@ var Regras = (function () {
     return { total: total, inicial: inicial, ponto: ponto, itens: itens };
   }
 
+  /* ------------------------------------------------------ linha do tempo */
+
+  // Que parte dos gastos de um dono numa categoria costuma sair do VR de cada
+  // pessoa: a dos últimos 3 meses (ou desde o ponto de partida, se faz menos
+  // tempo). O resto sai da conta corrente ou do cartão. Sem gasto no período,
+  // tudo sai da conta.
+  function pagoComVR(ctx, categoria, dono) {
+    ctx._pagoVR = ctx._pagoVR || {};
+    var k = categoria + '|' + dono;
+    if (ctx._pagoVR[k]) return ctx._pagoVR[k];
+    var hoje = ctx.hoje, de = somaMeses(hoje, -3);
+    if (ctx.config.ponto && ctx.config.ponto > de) de = ctx.config.ponto;
+    var total = 0, vr = { Eduardo: 0, Geovana: 0 };
+    ctx.linhas.forEach(function (l) {
+      if (l.tipo !== 'despesa' || l.categoria !== categoria || l.deQuem !== dono) return;
+      if (l.data < de || l.data > hoje || (!l._ehCartao && !linhaEfetivada(l))) return;
+      total += l._c;
+      if (l._ehVR && vr[l._dono] !== undefined) vr[l._dono] += l._c;
+    });
+    var r = { Eduardo: 0, Geovana: 0 };
+    if (total > 0) {
+      r.Eduardo = Math.min(1, Math.max(0, vr.Eduardo / total));
+      r.Geovana = Math.min(1 - r.Eduardo, Math.max(0, vr.Geovana / total));
+    }
+    ctx._pagoVR[k] = r;
+    return r;
+  }
+
+  // O que ainda deve sair da conta corrente por causa dos orçamentos ligados no
+  // mês: o que falta gastar de cada um, sem a parte que costuma sair do VR.
+  // Na visão de uma pessoa, a parte dela (a do orçamento dos dois pela divisão
+  // padrão), com o que o VR de um paga pelo outro acertado entre os dois.
+  function saidaDosOrcamentos(ctx, mes, pessoa) {
+    ctx._saidaOrc = ctx._saidaOrc || {};
+    var chave = (pessoa || CASAL) + '|' + mes;
+    if (ctx._saidaOrc[chave] !== undefined) return ctx._saidaOrc[chave];
+    var total = 0, fE = fracaoPadrao(CASAL, ctx.config.divisaoPadrao);
+    orcamentosDoMes(ctx, mes).forEach(function (s) {
+      if (!s.falta) return;
+      var vr = pagoComVR(ctx, s.categoria, s.dono);
+      var daConta = Math.max(0, 1 - vr.Eduardo - vr.Geovana);
+      if (!pessoa) { total += s.falta * daConta; return; }
+      var outra = pessoa === 'Eduardo' ? 'Geovana' : 'Eduardo';
+      var minha = s.dono === CASAL ? (pessoa === 'Eduardo' ? fE : 1 - fE) : (s.dono === pessoa ? 1 : 0);
+      // Da conta e do VR da outra pessoa sai a minha parte; o meu VR paga a
+      // parte dela, que volta para mim no acerto.
+      total += s.falta * ((daConta + vr[outra]) * minha - vr[pessoa] * (1 - minha));
+    });
+    total = Math.round(total);
+    ctx._saidaOrc[chave] = total;
+    return total;
+  }
+
+  // Itens que ainda vão mexer em quem deve a quem até "ate": os com data depois
+  // de hoje, os previstos na conta que esperam confirmação e os planejados
+  // ligados. Os que já contam na dívida de hoje ficam de fora.
+  function itensQueVaoMexerNaDivida(ctx, ate) {
+    var hoje = ctx.hoje, ponto = ctx.config.ponto || '0000-01-01';
+    var res = ctx.linhas.filter(function (l) {
+      if (l.data > ate || l.data < ponto) return false;
+      return l.data > hoje || (!l._ehCartao && !linhaEfetivada(l));
+    });
+    return res.concat(
+      ocorrenciasVirtuais(ctx, somaDias(hoje, 1), ate),
+      ocorrenciasVirtuais(ctx, ponto, hoje, function (rec) { return !rec._ehCartao && !rec._auto; }),
+      planejadosVirtuais(ctx, '0000-01-01', ate));
+  }
+
+  // Saldo previsto no fim de um mês, sem o VR. No mês atual e nos futuros: o
+  // dinheiro das contas correntes no fim do mês (o mesmo da tela Contas) menos
+  // o que ainda deve sair por causa dos orçamentos, deste mês até aquele. Na
+  // visão de uma pessoa, só as contas dela, com o que um deve ao outro tratado
+  // como acertado: a dívida de hoje e a dos itens que vão acontecer até o fim
+  // do mês. Nos meses passados, o que as contas tinham. Sem conta: null.
+  function saldoPrevisto(ctx, mes, pessoa) {
+    ctx._previsto = ctx._previsto || {};
+    var chave = (pessoa || CASAL) + '|' + mes;
+    if (ctx._previsto[chave] !== undefined) return ctx._previsto[chave];
+    var mesHoje = mesDe(ctx.hoje), fim = ultimoDiaDoMes(mes);
+    var contas = ctx.listaContas.filter(function (c) { return c.ativa && !c.ehVR && (!pessoa || c.dono === pessoa); });
+    var s = 0, alguma = false;
+    ctx._noFim = ctx._noFim || {};
+    contas.forEach(function (c) {
+      var k = c.nome + '|' + mes;
+      if (ctx._noFim[k] === undefined) ctx._noFim[k] = saldoNoFimDoMes(ctx, c.nome, mes);
+      var v = ctx._noFim[k];
+      if (v === null) return;
+      s += v; alguma = true;
+    });
+    if (!alguma) { ctx._previsto[chave] = null; return null; }
+    if (mes >= mesHoje) {
+      for (var m = mesHoje; m <= mes; m = somaMesesAoMes(m, 1)) s -= saidaDosOrcamentos(ctx, m, pessoa);
+      if (pessoa) {
+        var sinal = pessoa === 'Eduardo' ? 1 : -1;
+        if (ctx._dividaHoje === undefined) ctx._dividaHoje = divida(ctx).total;
+        s += sinal * ctx._dividaHoje;
+        itensQueVaoMexerNaDivida(ctx, fim).forEach(function (it) { s += sinal * deltaDivida(it); });
+      }
+    }
+    ctx._previsto[chave] = s;
+    return s;
+  }
+
+  // Os 12 meses a partir do atual: o saldo previsto no fim de cada um, o mês
+  // mais apertado (o primeiro, se houver empate) e o primeiro que fica
+  // negativo. "Planejados" conta os ligados que pesam até o mês mais apertado.
+  function linhaDoTempo(ctx, pessoa) {
+    ctx._linhaTempo = ctx._linhaTempo || {};
+    var chave = pessoa || CASAL;
+    if (ctx._linhaTempo[chave] !== undefined) return ctx._linhaTempo[chave];
+    var mesHoje = mesDe(ctx.hoje), meses = [], res = null;
+    for (var k = 0; k < 12; k++) {
+      var m = somaMesesAoMes(mesHoje, k), v = saldoPrevisto(ctx, m, pessoa);
+      if (v === null) break;
+      meses.push({ mes: m, saldo: v });
+    }
+    if (meses.length === 12) {
+      var hoje = 0;
+      ctx.listaContas.forEach(function (c) {
+        if (c.ativa && !c.ehVR && (!pessoa || c.dono === pessoa)) hoje += saldoDaConta(ctx, c.nome, ctx.hoje);
+      });
+      var apertado = meses[0], negativo = null;
+      meses.forEach(function (x) {
+        if (x.saldo < apertado.saldo) apertado = x;
+        if (!negativo && x.saldo < 0) negativo = x;
+      });
+      var ate = ultimoDiaDoMes(apertado.mes);
+      var planejados = planejadosQueContam(ctx, function (p) { return p.data <= ate; }).filter(function (p) {
+        var it = itemDoPlanejado(ctx, p);
+        return !pessoa || (pessoa === 'Eduardo' ? it._e : it._g) !== 0;
+      }).length;
+      res = { hoje: hoje, meses: meses, apertado: apertado, negativo: negativo, planejados: planejados };
+    }
+    ctx._linhaTempo[chave] = res;
+    return res;
+  }
+
   /* --------------------------------------------------------------- avisos */
 
   function quando(hoje, data) {
@@ -1297,7 +1434,9 @@ var Regras = (function () {
     orcamentosDoMes: orcamentosDoMes, avisosDeOrcamento: avisosDeOrcamento, primeiroMesCompleto: primeiroMesCompleto,
     mesDaPrimeiraMedia: mesDaPrimeiraMedia, temMedia: temMedia, mediasDoMes: mediasDoMes, mediaDoDono: mediaDoDono, diferencaDaMedia: diferencaDaMedia,
     problemasDoPlanejado: problemasDoPlanejado, itensDoPlanejado: itensDoPlanejado, itemDoPlanejado: itemDoPlanejado,
-    planejadosQueContam: planejadosQueContam, planejadosVirtuais: planejadosVirtuais
+    planejadosQueContam: planejadosQueContam, planejadosVirtuais: planejadosVirtuais,
+    pagoComVR: pagoComVR, saidaDosOrcamentos: saidaDosOrcamentos, itensQueVaoMexerNaDivida: itensQueVaoMexerNaDivida,
+    saldoPrevisto: saldoPrevisto, linhaDoTempo: linhaDoTempo
   };
 })();
 

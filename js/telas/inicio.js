@@ -1,8 +1,8 @@
-// Início: quem deve a quem, saldo das contas e do VR, resumo do mês,
-// categorias e o que falta pagar e receber.
+// Início: quem deve a quem, saldo das contas e do VR, resumo do mês, os
+// próximos 12 meses, categorias e o que falta pagar e receber.
 
-import { R, esc, moeda, ICONE, dataCurta, nomeMes, mesCurto } from '../formato.js';
-import { linhaMesVisao, barraVR, classeTabela, notaAntesDoPonto, textoDaMedia, nomeDoOrcamento, barraOrcamento, barraDupla } from './comum.js';
+import { R, esc, moeda, ICONE, dataCurta, nomeMes, mesCurto, maiuscula } from '../formato.js';
+import { linhaMesVisao, barraVR, classeTabela, notaAntesDoPonto, textoDaMedia, nomeDoOrcamento, barraOrcamento, barraDupla, graficoDoAno } from './comum.js';
 import * as Acoes from '../acoes.js';
 
 export function textoDivida(app, total) {
@@ -27,16 +27,34 @@ function faixaProblemas(app) {
   return `<button class="faixa-erro" data-acao="ir" data-rota="problemas"><span><strong>${n === 1 ? '1 linha da planilha' : n + ' linhas da planilha'} com problema</strong>, fora das contas até a correção.</span><span>Ver</span></button>`;
 }
 
-// Quanto há nas contas correntes e no VR. No mês atual mostra hoje e o fim do
-// mês, com os mesmos números da tela Contas. Num mês futuro mostra o previsto
-// para o fim dele; num passado, o que havia no fim dele. O VR só entra no mês
-// atual, porque não acumula.
+// Quanto há nas contas correntes e no VR. No mês atual mostra hoje (o mesmo da
+// tela Contas) e o saldo previsto para o fim do mês, com a conta da linha do
+// tempo: sem o que ainda falta gastar dos orçamentos e, na visão Eu, com o que
+// um deve ao outro acertado. Num mês futuro mostra o previsto para o fim dele;
+// num passado, o que havia no fim dele. O VR só entra no mês atual, porque não
+// acumula.
 function linhaSaldo(nome, rotulo, hoje, fim, forte) {
   const peso = forte ? 700 : 500;
   return `<button class="lin" data-acao="ir" data-rota="contas">
     <p class="nome" style="font-weight:${peso}">${esc(nome)}</p><p class="lbl sub">${esc(rotulo)}</p>
     <p class="num direita hoje${hoje < 0 ? ' negativo' : ''}" style="font-weight:${peso}">${moeda(hoje)}</p>
     <p class="num direita fim${fim < 0 ? ' negativo' : ' cinza'}" style="font-weight:${peso}">${moeda(fim)}</p></button>`;
+}
+
+// Embaixo do saldo previsto, o que ele conta além do dinheiro das contas.
+function notaDaPrevisao(app, mes, contas, previsto) {
+  if (previsto === null) return '';
+  let soContas = 0;
+  contas.forEach(c => { soContas += R.saldoNoFimDoMes(app.ctx, c.nome, mes) || 0; });
+  let orcamentos = 0;
+  for (let m = app.hoje.slice(0, 7); m <= mes; m = R.somaMesesAoMes(m, 1)) orcamentos += R.saidaDosOrcamentos(app.ctx, m, app.quemVe);
+  const acerto = app.quemVe ? previsto - soContas + orcamentos : 0;
+  const partes = [];
+  if (acerto) partes.push('conta o que um deve ao outro como acertado');
+  if (orcamentos) partes.push(app.quemVe ? 'já tira a sua parte do que falta gastar dos orçamentos' : 'já tira o que falta gastar dos orçamentos');
+  if (!partes.length) return '';
+  const quando = mes === app.hoje.slice(0, 7) ? 'O fim do mês ' : 'O previsto ';
+  return `<p class="lbl nota-previsao">${quando}${partes.join(' e ')}.</p>`;
 }
 
 function cartaoSaldo(app) {
@@ -51,7 +69,10 @@ function cartaoSaldo(app) {
     if (correntes.length) {
       let hoje = 0, fim = 0;
       correntes.forEach(c => { hoje += R.saldoDaConta(ctx, c.nome, app.hoje); fim += R.saldoFimDoMes(ctx, c.nome); });
+      const previsto = R.saldoPrevisto(ctx, mesHoje, app.quemVe);
+      if (previsto !== null) fim = previsto;
       h += linhaSaldo('Conta corrente', detalhe(correntes.length, correntes[0].nome), hoje, fim, true);
+      h += notaDaPrevisao(app, mesHoje, correntes, previsto);
       valores = [hoje, fim];
     }
     const cab = correntes.length
@@ -60,19 +81,21 @@ function cartaoSaldo(app) {
     return `<section class="cartao justo ${classeTabela(valores)}" aria-label="Saldo">${cab}${h}
       ${vrs.map(c => barraVR(app, c, 'data-acao="ir" data-rota="contas"')).join('')}</section>`;
   }
-  let total = 0, n = 0, nome = '';
+  let n = 0, nome = '';
   correntes.forEach(c => {
-    const v = R.saldoNoFimDoMes(ctx, c.nome, app.mes);
-    if (v === null) return;
-    total += v; n++; nome = c.nome;
+    if (R.saldoNoFimDoMes(ctx, c.nome, app.mes) === null) return;
+    n++; nome = c.nome;
   });
   if (!n) return '';
   const futuro = app.mes > mesHoje;
+  // No futuro, a mesma conta da linha do tempo; no passado, o que as contas tinham.
+  const total = R.saldoPrevisto(ctx, app.mes, app.quemVe);
   return `<section class="cartao" aria-label="Saldo">
     <div class="linha"><h2>Saldo</h2><p class="lbl">${futuro ? 'previsto para o fim de ' : 'no fim de '}${esc(mesCurto(app.mes))}</p></div>
     <button class="linha" data-acao="ir" data-rota="contas" style="border:0;background:transparent;padding:0;text-align:left;width:100%">
       <div><p style="font-weight:700">Conta corrente</p><p class="lbl">${esc(detalhe(n, nome))}</p></div>
       <p class="num forte${total < 0 ? ' negativo' : ''}">${moeda(total)}</p></button>
+    ${futuro ? notaDaPrevisao(app, app.mes, correntes, total) : ''}
   </section>`;
 }
 
@@ -116,14 +139,18 @@ function avisos(app, r) {
     : u.nivel === 'perto'
     ? `<div class="aviso">${ICONE.alerta}<span><strong>Gastos de ${mes}</strong> já chegam a ${u.pct}% das receitas, sobram <span class="num">${moeda(u.receitas - u.gastos)}</span></span></div>`
     : '';
-  if (!lista.length && !doMes && !orcamentos.length) return '';
+  // O primeiro dos próximos 12 meses que termina negativo, na visão da tela.
+  const lt = R.linhaDoTempo(app.ctx, app.quemVe);
+  const negativo = lt && lt.negativo
+    ? `<button class="aviso" data-acao="ir" data-rota="linha-do-tempo">${ICONE.alerta}<span><strong>${esc(maiuscula(R.nomeDoMes(lt.negativo.mes)))}</strong> termina com saldo previsto negativo: <span class="num">${moeda(lt.negativo.saldo)}</span></span></button>` : '';
+  if (!lista.length && !doMes && !orcamentos.length && !negativo) return '';
   const deOrcamento = orcamentos.map(s => `<button class="aviso" data-acao="categoria" data-nome="${esc(s.categoria)}">${ICONE.alerta}<span>${textoAvisoOrcamento(app, s)}</span></button>`).join('');
   return `<section class="avisos" aria-label="Avisos">${doMes}${lista.map(a => {
     // Aviso de fatura leva até o cartão dele, já na fatura do aviso.
     const alvo = a.item ? `data-acao="abrir-item" data-codigo="${esc(a.item.codigo)}"`
       : a.cartao ? `data-acao="ver-cartao" data-cartao="${esc(a.cartao)}" data-mes="${esc(a.mes)}"` : `data-acao="ir" data-rota="contas"`;
     return `<button class="aviso" ${alvo}>${ICONE.alerta}<span><strong>${esc(a.destaque)}</strong> ${esc(a.texto)}: <span class="num">${moeda(a.valor)}</span></span></button>`;
-  }).join('')}${deOrcamento}</section>`;
+  }).join('')}${deOrcamento}${negativo}</section>`;
 }
 
 // Embaixo das receitas: quanto ainda é previsto e quanto é crédito do VR.
@@ -172,6 +199,21 @@ function resumo(app, r) {
       ${barraDoMes(r)}
     </div>
   </section>`;
+}
+
+// Próximos 12 meses, logo depois do Resumo e só no mês atual: as barras do
+// saldo previsto e o mês mais apertado. Tocar abre a linha do tempo.
+function proximos12(app) {
+  if (app.mes !== app.hoje.slice(0, 7)) return '';
+  const lt = R.linhaDoTempo(app.ctx, app.quemVe);
+  if (!lt) return '';
+  const a = lt.apertado;
+  const plan = lt.planejados === 1 ? ', contando 1 planejado ligado' : lt.planejados > 1 ? ', contando ' + lt.planejados + ' planejados ligados' : '';
+  return `<button class="cartao quadro-ano" data-acao="ir" data-rota="linha-do-tempo" aria-label="Próximos 12 meses, abrir a linha do tempo">
+    <span class="linha"><h2>Próximos 12 meses</h2><span class="seta">${ICONE.avancar}</span></span>
+    ${graficoDoAno(lt, { alto: 72 })}
+    <span class="quadro-ano-texto">Mês mais apertado: <strong>${esc(R.nomeDoMes(a.mes))}, <span class="num sem-quebra${a.saldo < 0 ? ' negativo' : ''}">${moeda(a.saldo)}</span></strong>${esc(plan)}</span>
+  </button>`;
 }
 
 // Legenda das barras: só o que aparece nelas neste mês (num mês passado, sem
@@ -257,6 +299,7 @@ export function render(app) {
     ${cartaoSaldo(app)}
     ${avisos(app, r)}
     ${resumo(app, r)}
+    ${proximos12(app)}
     ${categorias(app, r)}
     ${falta(app)}
   </div>`;
