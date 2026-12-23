@@ -3,6 +3,7 @@
 
 import { R, esc, moeda, dataBR, mesCurto, lerNumero } from '../formato.js';
 import { topoVolta, opcoesSelect } from './comum.js';
+import { oferecerDataDasContas } from './cadastros.js';
 import * as Dados from '../dados.js';
 import { linha } from '../acoes.js';
 
@@ -83,6 +84,10 @@ function etapaParceladas(app, p) {
   const cats = ctx.listaCategorias.filter(c => c.tipo === 'despesa' && c.ativa).map(c => c.nome);
   if (!p.c.deQuem) p.c.deQuem = 'Casal';
   if (!p.c.dataCompra) p.c.dataCompra = '';
+  // O banco às vezes começa a cobrar numa fatura diferente da que a data indica.
+  const cartao = ctx.cartoes[p.c.cartao], calculada = cartao && R.ehData(p.c.dataCompra) ? R.faturaDaData(cartao, p.c.dataCompra) : '';
+  const fat1 = primeiraFatura(calculada, p);
+  const faturas = calculada ? [-1, 0, 1, 2].map(k => R.somaMesesAoMes(calculada, k)).map(m => ({ valor: m, texto: mesCurto(m) + (m === calculada ? ' (pela data)' : '') })) : [];
   return `<p class="explica">Compras parceladas que ainda têm parcelas por vir, com a data original da compra e o valor total. As parcelas de antes da troca ficam registradas sem mexer em saldo, fatura nem dívida.</p>
     <div class="lista">${lista || '<p class="vazio" style="padding:12px 14px">Nenhuma parcelada ainda.</p>'}</div>
     <div class="cartao"><h2>Adicionar parcelada</h2>
@@ -90,10 +95,17 @@ function etapaParceladas(app, p) {
       <label class="campo-coluna"><span class="lbl">Categoria</span><select class="entrada" data-campo="categoria">${opcoesSelect(cats, p.c.categoria, 'Escolha')}</select></label>
       <label class="campo-coluna"><span class="lbl">Cartão</span><select class="entrada" data-campo="cartao">${opcoesSelect(cartoes, p.c.cartao, 'Escolha')}</select></label>
       <label class="campo-coluna"><span class="lbl">Data da compra</span><input class="entrada" type="date" data-campo="dataCompra" value="${esc(p.c.dataCompra)}"></label>
+      ${calculada ? `<label class="campo-coluna"><span class="lbl">Fatura da primeira parcela, como no banco</span><select class="entrada" data-campo="fat1">${opcoesSelect(faturas, fat1)}</select></label>` : ''}
       <div class="botoes">${entrada(p, 'total', 'Valor total', 'inputmode="decimal" placeholder="0,00"')}${entrada(p, 'n', 'Parcelas', 'inputmode="numeric" placeholder="10"')}</div>
       <span class="lbl">De quem</span>${pilulas(p, 'deQuem', [['Casal', 'Casal'], ['Eduardo', 'Eduardo'], ['Geovana', 'Geovana']])}
       ${p.c.deQuem === 'Casal' ? entrada(p, 'pct', '% do Eduardo (vazio é o padrão)', 'inputmode="decimal"') : ''}
       <button class="botao medio" data-acao="add-parcelada">Adicionar</button></div>`;
+}
+
+// A fatura escolhida vale enquanto estiver perto da que a data da compra indica.
+function primeiraFatura(calculada, p) {
+  const f = p.c.fat1;
+  return calculada && R.ehMes(f) && f >= R.somaMesesAoMes(calculada, -1) && f <= R.somaMesesAoMes(calculada, 2) ? f : calculada;
 }
 
 function etapaRecorrencias(app) {
@@ -200,7 +212,7 @@ export const acoes = {
   escolha(app, alvo) { estado(app).c[alvo.dataset.campo] = alvo.dataset.valor; app.redesenhar(); },
   anterior(app) { const p = estado(app); p.etapa = Math.max(0, p.etapa - 1); p.erro = ''; app.redesenhar(); window.scrollTo(0, 0); },
   proxima(app) {
-    const p = estado(app);
+    const p = estado(app), pontoAntes = ponto(app);
     if (p.etapa === 0) {
       if (!R.ehData(p.c.data)) return falha(app, 'Escolha o dia da troca.');
       const linhas = Dados.vista().configuracoes;
@@ -213,6 +225,7 @@ export const acoes = {
     p.erro = '';
     app.redesenhar();
     window.scrollTo(0, 0);
+    if (p.etapa === 1 && ponto(app) !== pontoAntes) oferecerDataDasContas(app);
   },
   'add-conta'(app) {
     const p = estado(app), nome = (p.c.nome || '').trim(), saldo = lerNumero(p.c.saldo);
@@ -250,13 +263,13 @@ export const acoes = {
     const pct = lerNumero(p.c.pct);
     const frac = p.c.deQuem === 'Casal' ? (pct === null ? ctx.config.divisaoPadrao : pct) / 100 : R.fracaoPadrao(p.c.deQuem);
     const compra = R.novoCodigo('C'), g = app.grupo();
-    const ops = R.gerarParcelas({ data: p.c.dataCompra, valor: total, n, cartao: c, fracE: frac, pagador: c.dono }).map(x => {
+    const ops = R.gerarParcelas({ data: p.c.dataCompra, valor: total, n, cartao: c, fracE: frac, pagador: c.dono, fatura1: primeiraFatura(R.faturaDaData(c, p.c.dataCompra), p) }).map(x => {
       const dados = linha({ codigo: R.novoCodigo('L'), data: x.data, tipo: 'despesa', nome, categoria: p.c.categoria, valor: x.valor, conta: c.nome,
         fatura: x.fatura, deQuem: p.c.deQuem, parteE: x.parteE, parteG: x.parteG, situacao: 'efetivado', parcela: x.parcela, compra, obs: 'compra anterior ao app' });
       return Dados.op.inserir('lancamentos', dados, g);
     });
     app.salvar(ops, n + ' parcelas lançadas');
-    limpar(p, ['nome', 'total', 'n', 'dataCompra', 'pct']);
+    limpar(p, ['nome', 'total', 'n', 'dataCompra', 'fat1', 'pct']);
     app._sujo = true;
     app.redesenhar();
   },

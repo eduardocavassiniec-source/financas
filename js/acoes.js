@@ -208,25 +208,55 @@ export function pagarFatura(app, nome, mes) {
   const ctx = app.ctx, cartao = ctx.cartoes[nome], f = R.faturaDoCartao(ctx, nome, mes);
   const contas = listaDeContas(app, (c, ehCartao) => !ehCartao && !c.ehVR && c.dono === cartao.dono);
   const padrao = contas.some(c => c.valor === cartao.contaPaga) ? cartao.contaPaga : (contas[0] && contas[0].valor);
+  const ponto = ctx.config.ponto || '';
+  // Fatura que já venceu e está sem pagamento no app quase sempre foi paga no dia:
+  // a data vem com o vencimento. Nas outras, vem com hoje.
+  let data = f.vencida ? (f.vencimento < ponto ? ponto : f.vencimento) : app.hoje;
+  const ajuda = () => (data === f.vencimento ? 'no dia do vencimento' : '');
   app.abrirFolha({
     manter: true,
-    html: `<div><h2>Pagar a fatura de ${mesCurto(mes)}</h2><p class="lbl">${esc(nome)} · vence ${dataBR(f.vencimento)}</p></div>
+    html: `<div><h2>Pagar a fatura de ${mesCurto(mes)}</h2><p class="lbl">${esc(nome)} · ${f.vencida ? 'venceu em' : 'vence'} ${dataBR(f.vencimento)}</p></div>
       <label class="campo-coluna" style="padding:0"><span class="lbl">Valor pago</span>
       <input class="entrada num" inputmode="decimal" data-folha="valor" value="${(f.restante / 100).toFixed(2).replace('.', ',')}"></label>
       <label class="campo-coluna" style="padding:0"><span class="lbl">Sai da conta</span>
       <select class="entrada" data-folha="conta">${opcoesSelect(contas, padrao)}</select></label>
+      <div class="form"><label class="campo"><span class="rot">Quando pagou</span>
+        <span class="val"><span data-folha="data-texto">${esc(rotuloData(data, app.hoje))}</span><span class="ajuda" data-folha="data-ajuda">${ajuda()}</span></span>
+        <input class="sobre" type="date" data-folha="data" value="${esc(data)}" max="${esc(app.hoje)}" aria-label="Quando pagou"></label></div>
+      <p class="lbl" data-folha="nota" hidden></p>
       <p class="erro-texto" data-folha="erro"></p>
       <button class="botao" data-acao="sim">Registrar o pagamento</button>`,
+    aoMontar: el => {
+      // Pagamento antes da data da conta abate a fatura, mas não mexe no saldo dela.
+      const notar = () => {
+        const c = ctx.contas[el.querySelector('[data-folha="conta"]').value], nota = el.querySelector('[data-folha="nota"]');
+        const fora = c && c.dataSaldo && data < c.dataSaldo;
+        nota.hidden = !fora;
+        nota.textContent = fora ? c.nome + ' começa em ' + dataCurta(c.dataSaldo) + ' no app, então este pagamento fica fora do saldo dela.' : '';
+      };
+      el.querySelector('[data-folha="data"]').addEventListener('change', ev => {
+        if (!R.ehData(ev.target.value)) return;
+        data = ev.target.value;
+        el.querySelector('[data-folha="data-texto"]').textContent = rotuloData(data, app.hoje);
+        el.querySelector('[data-folha="data-ajuda"]').textContent = ajuda();
+        el.querySelector('[data-folha="erro"]').textContent = '';
+        notar();
+      });
+      el.querySelector('[data-folha="conta"]').addEventListener('change', notar);
+      notar();
+    },
     acoes: {
       sim: (alvo, ev, el) => {
         const n = lerNumero(el.querySelector('[data-folha="valor"]').value);
         const conta = el.querySelector('[data-folha="conta"]').value;
         if (n === null || n <= 0) { el.querySelector('[data-folha="erro"]').textContent = 'Digite o valor pago.'; return; }
         if (!conta) { el.querySelector('[data-folha="erro"]').textContent = 'Cadastre uma conta do dono do cartão para pagar.'; return; }
+        if (data > app.hoje) { el.querySelector('[data-folha="erro"]').textContent = 'Escolha o dia em que o dinheiro saiu, até hoje.'; return; }
+        if (data < ponto) { el.querySelector('[data-folha="erro"]').textContent = 'O app começa em ' + dataBR(ponto) + '. Pagamento de antes disso não entra na fatura.'; return; }
         app.fecharFolha();
         const codigo = R.novoCodigo('L');
         app.salvar([{ aba: 'lancamentos', tipo: 'inserir', chave: codigo, grupo: app.grupo(), dados: linha({
-          codigo, data: app.hoje, tipo: 'pagamento de fatura', nome: 'Pagamento da fatura', valor: n, conta, destino: nome,
+          codigo, data, tipo: 'pagamento de fatura', nome: 'Pagamento da fatura', valor: n, conta, destino: nome,
           fatura: mes, situacao: 'efetivado'
         }) }], 'Pagamento registrado');
       }

@@ -127,12 +127,26 @@ export function itemLista(app, it, opcoes = {}) {
 
 export function opcoesSelect(lista, atual, vazio) {
   let h = vazio ? `<option value="">${esc(vazio)}</option>` : '';
+  let grupo = '';
   lista.forEach(o => {
     const v = typeof o === 'string' ? o : o.valor, t = typeof o === 'string' ? o : o.texto;
+    const g = (typeof o === 'object' && o.grupo) || '';
+    if (g !== grupo) { h += (grupo ? '</optgroup>' : '') + (g ? `<optgroup label="${esc(g)}">` : ''); grupo = g; }
     h += `<option value="${esc(v)}"${v === atual ? ' selected' : ''}>${esc(t)}</option>`;
   });
-  return h;
+  return h + (grupo ? '</optgroup>' : '');
 }
+
+// O que a conta é, em uma palavra: conta, cartão ou VR.
+export function tipoDaConta(c) { return c.ehCartao ? 'cartão' : c.ehVR ? 'VR' : 'conta'; }
+export function doDono(dono) { return dono === 'Geovana' ? 'da Geovana' : 'do ' + dono; }
+const nomeDiz = (c, palavra) => c.nome.toLowerCase().split(/\s+/).includes(palavra.toLowerCase());
+// Só o que o nome ainda não diz: "conta do Eduardo", "da Geovana", ou nada.
+export function complementoDaConta(c) {
+  if (!c) return '';
+  return [nomeDiz(c, tipoDaConta(c)) ? '' : tipoDaConta(c), nomeDiz(c, c.dono) ? '' : doDono(c.dono)].filter(Boolean).join(' ');
+}
+function nomeComTipo(c) { return nomeDiz(c, tipoDaConta(c)) ? c.nome : c.nome + ' · ' + tipoDaConta(c); }
 
 // Contas e cartões para escolher, as da pessoa primeiro.
 export function listaDeContas(app, filtro) {
@@ -140,7 +154,7 @@ export function listaDeContas(app, filtro) {
   const todas = ctx.listaContas.map(c => ({ c, cartao: false })).concat(ctx.listaCartoes.map(c => ({ c, cartao: true })));
   return todas.filter(x => (x.c.ativa !== false && x.c.ativo !== false) && (!filtro || filtro(x.c, x.cartao)))
     .sort((a, b) => (a.c.dono === app.pessoa ? 0 : 1) - (b.c.dono === app.pessoa ? 0 : 1) || (a.cartao - b.cartao))
-    .map(x => ({ valor: x.c.nome, texto: x.c.nome + (x.cartao ? ' (cartão)' : x.c.ehVR ? ' (VR)' : '') }));
+    .map(x => ({ valor: x.c.nome, texto: nomeComTipo(x.c), grupo: x.c.dono === app.pessoa ? x.c.dono + ' (você)' : x.c.dono }));
 }
 
 export function falhaSeVazio(lista, texto) {
@@ -160,7 +174,7 @@ export function barraVR(app, conta, acao) {
   const u = R.usoVR(app.ctx, conta.nome);
   const renova = u.proximo ? 'renova em ' + dataCurta(u.proximo.data) : 'VR';
   return `<button class="vr-uso" ${acao}>
-    <div class="linha"><div><p style="font-weight:600">${esc(conta.nome)}</p><p class="lbl">${esc(renova)}</p></div>
+    <div class="linha"><div><p style="font-weight:600">${esc(conta.nome)}</p><p class="lbl">${esc([complementoDaConta(conta), u.proximo ? renova : ''].filter(Boolean).join(' · '))}</p></div>
       <div style="text-align:right"><p class="num forte">${moeda(u.saldo)}</p><p class="lbl">disponível</p></div></div>
     <span class="barra-vr" role="img" aria-label="${u.pct}% usado"><span style="width:${u.pct}%"></span></span>
     <div class="linha"><p class="lbl">usado ${moeda(u.usado)} (${u.pct}%)</p><p class="lbl">de ${moeda(u.total)} (100%)</p></div>

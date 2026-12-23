@@ -1,7 +1,7 @@
 // Lançamentos do mês, por dia, com filtros. Os previstos ficam num grupo próprio.
 
 import { R, esc, moeda, ICONE, rotuloDoDia } from '../formato.js';
-import { linhaMesVisao, itemLista, listaDeContas, notaAntesDoPonto } from './comum.js';
+import { linhaMesVisao, itemLista, listaDeContas, notaAntesDoPonto, complementoDaConta } from './comum.js';
 
 // Chave, nome no botão (curto, para os quatro caberem a partir de 360) e nome na folha.
 const FILTROS = [['categoria', 'Categoria', 'categoria'], ['nome', 'Nome', 'nome'], ['pessoa', 'Pessoa', 'pessoa'], ['conta', 'Conta', 'conta ou cartão']];
@@ -64,7 +64,7 @@ export const acoes = {
     const titulo = FILTROS.find(f => f[0] === chave)[2];
     app.abrirFolha({
       html: `<h2>Filtrar por ${titulo}</h2>${chave === 'nome' ? '<input class="entrada" data-folha="busca" placeholder="Buscar nome" autocomplete="off">' : ''}
-        <div data-folha="lista">${opcoes.map(o => `<button class="opcao" data-acao="escolher" data-valor="${esc(o)}"><span>${esc(o)}</span></button>`).join('')}</div>`,
+        <div data-folha="lista">${opcoes.map(o => `<button class="opcao" data-acao="escolher" data-valor="${esc(o)}"><span>${esc(o)}${chave === 'conta' ? `<br><span class="lbl">${esc(complementoDaConta(ctx.contas[o] || ctx.cartoes[o]))}</span>` : ''}</span></button>`).join('')}</div>`,
       aoMontar: el => {
         const b = el.querySelector('[data-folha="busca"]');
         if (!b) return;

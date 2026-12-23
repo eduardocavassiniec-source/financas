@@ -226,13 +226,14 @@ var Regras = (function () {
 
   // Uma linha por parcela: a data é a da compra mais um mês por parcela, e cada
   // parcela cai na fatura seguinte à da anterior. O centavo que sobra da divisão
-  // do valor vai para a primeira parcela.
+  // do valor vai para a primeira parcela. "fatura1" vale quando o banco começou a
+  // cobrar numa fatura diferente da que a data da compra indica.
   function gerarParcelas(o) {
     var n = Math.max(1, Math.floor(o.n || 1));
     var total = cent(o.valor);
     var base = total >= 0 ? Math.floor(total / n) : -Math.floor(-total / n);
     var resto = total - base * n;
-    var fat1 = o.cartao ? faturaDaData(o.cartao, o.data) : '';
+    var fat1 = o.cartao ? (ehMes(o.fatura1) ? o.fatura1 : faturaDaData(o.cartao, o.data)) : '';
     var res = [];
     for (var k = 0; k < n; k++) {
       var v = base + (k === 0 ? resto : 0);
@@ -1425,6 +1426,25 @@ var Regras = (function () {
       .sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
   }
 
+  // Faturas a pagar na tela de um mês: a que vence nele e, no mês atual, também as
+  // de antes que fecharam e ficaram sem pagamento. "restante" é o que falta pagar.
+  // Não entram nos gastos do mês, porque as compras já contam na data delas.
+  function faturasAPagar(ctx, mes) {
+    var mesHoje = mesDe(ctx.hoje), res = [];
+    ctx.listaCartoes.forEach(function (c) {
+      if (!c.ativo) return;
+      var meses = [mes];
+      if (mes === mesHoje) {
+        Object.keys(ctx.porCartaoFatura[c.nome] || {}).forEach(function (m) { if (m < mesHoje) meses.push(m); });
+      }
+      meses.forEach(function (m) {
+        var f = faturaDoCartao(ctx, c.nome, m);
+        if (f.restante > 0) res.push(f);
+      });
+    });
+    return res.sort(function (a, b) { return a.vencimento < b.vencimento ? -1 : a.vencimento > b.vencimento ? 1 : 0; });
+  }
+
   /* ---------------------------------------------------------- lançamentos */
 
   function lancamentosDoMes(ctx, mes, filtros, pessoa) {
@@ -1494,7 +1514,7 @@ var Regras = (function () {
     quantoConta: quantoConta, resumoDoMes: resumoDoMes, faturaDoCartao: faturaDoCartao, faturaEmDestaque: faturaEmDestaque,
     limiteDisponivel: limiteDisponivel, efeito: efeito, saldoDaConta: saldoDaConta, saldoVR: saldoVR, usoVR: usoVR,
     proximoCreditoVR: proximoCreditoVR, pendentes: pendentes, saldoFimDoMes: saldoFimDoMes, saldoNoFimDoMes: saldoNoFimDoMes,
-    deltaDivida: deltaDivida, divida: divida, avisos: avisos, quando: quando, faltaPagarReceber: faltaPagarReceber,
+    deltaDivida: deltaDivida, divida: divida, avisos: avisos, quando: quando, faltaPagarReceber: faltaPagarReceber, faturasAPagar: faturasAPagar,
     lancamentosDoMes: lancamentosDoMes, nomesSugeridos: nomesSugeridos, ultimoUso: ultimoUso,
     DONOS_ORCAMENTO: DONOS_ORCAMENTO, AVISO_ORCAMENTO: AVISO_ORCAMENTO, problemasDoOrcamento: problemasDoOrcamento,
     rotuloDoDono: rotuloDoDono, orcamentoNoMes: orcamentoNoMes, gastosPorDono: gastosPorDono, situacaoDoOrcamento: situacaoDoOrcamento,

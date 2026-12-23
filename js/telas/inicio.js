@@ -128,8 +128,22 @@ function textoAvisoOrcamento(app, s) {
     : `<strong>Seu orçamento de ${cat}</strong> chegou a ${s.pct}%: ${valores}`;
 }
 
+// Num mês que já passou, o único aviso é o da fatura que venceu nele sem pagamento.
+function avisosDoPassado(app) {
+  const lista = faturasDaTela(app).filter(f => f.vencida);
+  if (!lista.length) return '';
+  return `<section class="avisos" aria-label="Avisos">${lista.map(f => `<button class="aviso" data-acao="ver-cartao" data-cartao="${esc(f.cartao.nome)}" data-mes="${esc(f.mes)}">${ICONE.alerta}<span><strong>Fatura ${esc(f.cartao.nome)}</strong> venceu em ${dataCurta(f.vencimento)} e não foi paga: <span class="num">${moeda(f.restante)}</span></span></button>`).join('')}</section>`;
+}
+
+// Faturas a pagar no mês da tela, na visão da tela.
+function faturasDaTela(app) {
+  return R.faturasAPagar(app.ctx, app.mes).filter(f => !app.quemVe || f.cartao.dono === app.quemVe);
+}
+
 function avisos(app, r) {
-  if (app.mes !== app.hoje.slice(0, 7)) return '';
+  const mesHoje = app.hoje.slice(0, 7);
+  if (app.mes < mesHoje) return avisosDoPassado(app);
+  if (app.mes !== mesHoje) return '';
   const lista = R.avisos(app.ctx, app.quemVe);
   // Orçamento avisa por celular: os dos dois e os de quem está com ele, nas duas visões.
   const orcamentos = R.avisosDeOrcamento(app.ctx, app.mes, app.pessoa);
@@ -265,7 +279,7 @@ function categorias(app, r) {
 
 function falta(app) {
   const lista = R.faltaPagarReceber(app.ctx, app.mes).filter(it => !app.quemVe || it._dono === app.quemVe);
-  const linhas = lista.map(it => {
+  const itens = lista.map(it => {
     const atrasado = it.data < app.hoje;
     const quando = it.planejado ? 'planejado para ' + dataCurta(it.data)
       : (it.tipo === 'receita' ? (atrasado ? 'era para ' : 'recebe ') : (atrasado ? 'venceu ' : 'vence ')) + dataCurta(it.data);
@@ -276,15 +290,31 @@ function falta(app) {
     const suaParte = parte !== null && parte !== it._c ? `, sua parte <span class="sem-quebra">${moeda(parte)}</span>` : '';
     const tag = atrasado ? '<span class="tag alerta">atrasado</span>' : (it.tipo === 'receita' ? '<span class="tag verde">a receber</span>' : '');
     // A conta vai numa linha própria: diz de quem é cada um quando o nome se repete (dois salários, dois VR).
-    return `<div class="falta"><button class="meio" data-acao="abrir-item" data-codigo="${esc(it.codigo)}" style="border:0;background:transparent;text-align:left;padding:0">
+    const html = `<div class="falta"><button class="meio" data-acao="abrir-item" data-codigo="${esc(it.codigo)}" style="border:0;background:transparent;text-align:left;padding:0">
         <p style="font-weight:500">${esc(it.nome)}</p>
         <p class="lbl">${esc(quando)}${tag}</p>
         <p class="lbl">${esc(it.conta + (it.inteiro ? ', em ' + it.parcelas + 'x' : '') + (it.estimado ? ', estimado' : ''))}${suaParte}</p></button>
       <p class="num forte">${moeda(it._c)}</p>
       <button class="botao-borda pilula" data-acao="confirmar" data-codigo="${esc(it.codigo)}">Confirmar</button></div>`;
-  }).join('');
+    return { data: it.data, html };
+  });
+  // A fatura entra na lista pelo dia em que vence. Só a fechada tem o Pagar.
+  const faturas = faturasDaTela(app).map(f => ({ data: f.vencimento, html: linhaDaFatura(app, f) }));
+  const linhas = itens.concat(faturas).sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0)).map(x => x.html).join('');
   return `<section class="cartao" aria-label="Falta pagar e receber"><h2>Falta pagar e receber</h2>
-    ${linhas ? `<div style="display:flex;flex-direction:column;gap:14px">${linhas}</div>` : '<p class="vazio">Nada esperando confirmação neste mês.</p>'}</section>`;
+    ${linhas ? `<div style="display:flex;flex-direction:column;gap:14px">${linhas}</div>` : '<p class="vazio">Nada esperando confirmação nem pagamento neste mês.</p>'}</section>`;
+}
+
+function linhaDaFatura(app, f) {
+  const c = f.cartao, dados = `data-cartao="${esc(c.nome)}" data-mes="${esc(f.mes)}"`;
+  const quando = f.vencida ? 'venceu ' + dataCurta(f.vencimento) + '<span class="tag alerta">não paga</span>'
+    : f.estado === 'aberta' ? `vence ${dataCurta(f.vencimento)}<span class="tag">aberta, fecha ${dataCurta(f.fechamento)}</span>` : 'vence ' + dataCurta(f.vencimento);
+  return `<div class="falta"><button class="meio" data-acao="ver-fatura" ${dados} style="border:0;background:transparent;text-align:left;padding:0">
+      <p style="font-weight:500">Fatura ${esc(c.nome)}</p>
+      <p class="lbl">${quando}</p>
+      <p class="lbl">${c.contaPaga ? 'sai da ' + esc(c.contaPaga) : 'cartão'}${f.pago ? `, <span class="sem-quebra">${moeda(f.pago)} já pago</span>` : ''}</p></button>
+    <p class="num forte">${moeda(f.restante)}</p>
+    ${f.estado === 'fechada' ? `<button class="botao-borda pilula" data-acao="pagar-fatura" ${dados}>Pagar</button>` : ''}</div>`;
 }
 
 export function render(app) {
@@ -312,6 +342,8 @@ export const acoes = {
     const it = Acoes.itemPorCodigo(app, alvo.dataset.codigo);
     if (it) Acoes.confirmar(app, it);
   },
+  'ver-fatura'(app, alvo) { Acoes.itensDaFatura(app, alvo.dataset.cartao, alvo.dataset.mes); },
+  'pagar-fatura'(app, alvo) { Acoes.pagarFatura(app, alvo.dataset.cartao, alvo.dataset.mes); },
   // Aviso de fatura: abre Contas no cartão do aviso, mostrando a fatura dele.
   'ver-cartao'(app, alvo) {
     app.faturaMes[alvo.dataset.cartao] = alvo.dataset.mes;

@@ -427,15 +427,23 @@ function digitacaoGeral(ev) {
 
 function puxarParaAtualizar() {
   const LIMITE = 80;
-  let inicio = null, distancia = 0, el = null;
+  let inicio = null, inicioX = 0, decidiu = false, distancia = 0, el = null;
   window.addEventListener('touchstart', ev => {
     if (window.scrollY > 0 || app.folhaAberta || app._atualizando || !ABAS_DE_BAIXO.includes(app.rota)) { inicio = null; return; }
     inicio = ev.touches[0].clientY;
+    inicioX = ev.touches[0].clientX;
+    decidiu = false;
     distancia = 0;
   }, { passive: true });
   window.addEventListener('touchmove', ev => {
     if (inicio === null) return;
     distancia = ev.touches[0].clientY - inicio;
+    // Dedo indo para o lado é troca de mês ou filtro, e não atualização.
+    const lado = Math.abs(ev.touches[0].clientX - inicioX);
+    if (!decidiu && (lado >= 10 || Math.abs(distancia) >= 10)) {
+      decidiu = true;
+      if (lado > Math.abs(distancia)) { inicio = null; distancia = 0; if (el) { el.remove(); el = null; } return; }
+    }
     if (distancia <= 4) { if (el) { el.style.opacity = '0'; } return; }
     // O círculo desce com o dedo, o arco cresce e gira até completar a volta.
     const p = Math.min(1, distancia / LIMITE);
@@ -462,6 +470,93 @@ function puxarParaAtualizar() {
       setTimeout(() => { if (!app._atualizando) circulo.remove(); }, 220);
     }
   });
+}
+
+/* ------------------------------------------------ mudança que não entrou */
+
+const DE_QUE = {
+  lancamentos: 'do lançamento', recorrencias: 'da recorrência', contas: 'da conta', cartoes: 'do cartão', categorias: 'da categoria',
+  orcamentos: 'do orçamento', planejados: 'do planejado', configuracoes: 'das configurações'
+};
+
+// Diz o que não foi gravado e por quê, sem supor que foi a outra pessoa: a linha
+// também muda por uma correção à mão na planilha ou pelo próprio script.
+function textoDoConflito(conflitos) {
+  const mudancas = new Set(conflitos.map(c => c.grupo)).size;
+  if (mudancas > 1) return mudancas + ' mudanças não entraram, porque as linhas já estavam diferentes na planilha. O app mostra como elas ficaram lá.';
+  const c = conflitos[0], oque = 'A mudança ' + (DE_QUE[c.aba] || 'dessa linha') + ' não entrou';
+  if (c.motivo === 'sumiu') return oque + ', porque a linha não está mais na planilha. Confira e refaça se precisar.';
+  if (c.motivo === 'nome em uso') return oque + ', porque esse nome já está em uso na planilha.';
+  return oque + ', porque a linha já estava diferente na planilha. O app mostra como ela ficou lá, refaça se ainda precisar.';
+}
+
+/* ---------------------------------------------- deslizar para trocar o mês */
+
+const TELAS_DO_MES = ['inicio', 'lancamentos'];
+
+// Pedaço da tela que já rola para os lados (os filtros), ou campo de digitar:
+// ali o dedo é dele, e não da troca de mês.
+function rolaParaOsLados(el) {
+  for (let e = el; e && e !== document.body && e.nodeType === 1; e = e.parentElement) {
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName)) return true;
+    if (e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX)) return true;
+  }
+  return false;
+}
+
+// Dedo para a esquerda: mês seguinte. Para a direita: mês anterior. O gesto que
+// começa na borda fica com o celular, que o usa para voltar.
+function deslizarMeses() {
+  const BORDA = 28, LIMITE = 64;
+  let x0 = null, y0 = 0, dx = 0, t0 = 0, valendo = false, tela = null;
+  const semMovimento = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const soltar = () => {
+    if (tela) {
+      const t = tela;
+      t.style.transition = 'transform .18s ease-out, opacity .18s';
+      t.style.transform = ''; t.style.opacity = '';
+      setTimeout(() => { t.style.transition = ''; }, 200);
+    }
+    x0 = null; valendo = false; tela = null;
+  };
+  window.addEventListener('touchstart', ev => {
+    if (valendo) soltar();
+    x0 = null;
+    if (ev.touches.length !== 1 || app.folhaAberta || app._atualizando || !TELAS_DO_MES.includes(app.rota) || app.tela !== TELAS[app.rota]) return;
+    const x = ev.touches[0].clientX;
+    if (x < BORDA || x > window.innerWidth - BORDA || rolaParaOsLados(ev.target)) return;
+    x0 = x; y0 = ev.touches[0].clientY; dx = 0; t0 = Date.now(); valendo = false;
+  }, { passive: true });
+  window.addEventListener('touchmove', ev => {
+    if (x0 === null) return;
+    if (ev.touches.length !== 1) { soltar(); return; }
+    dx = ev.touches[0].clientX - x0;
+    const dy = ev.touches[0].clientY - y0;
+    if (!valendo) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      // Na dúvida, é rolagem: só vale o gesto bem deitado.
+      if (Math.abs(dx) < Math.abs(dy) * 1.5) { x0 = null; return; }
+      valendo = true;
+      tela = semMovimento() ? null : document.querySelector('#app > .tela');
+      if (tela) tela.style.transition = 'none';
+    }
+    if (ev.cancelable) ev.preventDefault();
+    if (tela) {
+      tela.style.transform = `translateX(${Math.round(dx * 0.35)}px)`;
+      tela.style.opacity = String(Math.max(0.55, 1 - Math.abs(dx) / 500));
+    }
+  }, { passive: false });
+  window.addEventListener('touchend', () => {
+    if (x0 === null) return;
+    const rapido = Math.abs(dx) > 36 && Math.abs(dx) / Math.max(1, Date.now() - t0) > 0.5;
+    if (!valendo || !(Math.abs(dx) >= LIMITE || rapido)) { soltar(); return; }
+    const passo = dx < 0 ? 1 : -1;
+    x0 = null; valendo = false; tela = null;
+    app._entrada = passo > 0 ? 'entra-direita' : 'entra-esquerda';
+    app.mes = R.somaMesesAoMes(app.mes, passo);
+    app.render(false);
+  });
+  window.addEventListener('touchcancel', soltar);
 }
 
 /* ---------------------------------------------------------------- início */
@@ -500,10 +595,7 @@ async function comecar() {
       if (Dados.situacao.tipo === 'ok') talvezBoasVindas(app);
     }
     if (ev.tipo === 'conflitos') {
-      const n = ev.conflitos.length;
-      app.recado(n === 1
-        ? 'Alguém mudou esse lançamento antes de você salvar. O app mostra a versão que ficou na planilha; refaça a sua mudança se precisar.'
-        : n + ' mudanças não entraram porque as linhas tinham mudado antes. O app mostra a versão que ficou na planilha.', 7000);
+      app.recado(textoDoConflito(ev.conflitos), 7000);
     }
   });
   document.addEventListener('click', cliqueGeral);
@@ -519,6 +611,7 @@ async function comecar() {
   });
   setInterval(() => { if (!document.hidden) Dados.sincronizar(); }, 90000);
   puxarParaAtualizar();
+  deslizarMeses();
 
   if (!location.hash) history.replaceState(null, '', '#/inicio');
   app.aoMudarRota();

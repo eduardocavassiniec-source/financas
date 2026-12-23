@@ -100,7 +100,7 @@ function formConta(app, ehCartao) {
   const nova = nome === 'nova' || nome === 'novo';
   const aba = ehCartao ? 'cartoes' : 'contas';
   if (!app.formCad || app.formCad._para !== app.rota + '/' + nome) {
-    const b = nova ? {} : (Dados.linhaDoServidor(aba, nome) || Dados.vista()[aba].find(x => x.nome === nome) || {});
+    const b = nova ? {} : (Dados.vista()[aba].find(x => x.nome === nome) || {});
     app.formCad = ehCartao
       ? { _para: app.rota + '/' + nome, nome: b.nome || '', dono: b.dono || app.pessoa, limite: R.ehNumero(b.limite) ? String(b.limite).replace('.', ',') : '',
           fechamento: R.ehNumero(b.fechamento) ? String(b.fechamento) : '', vencimento: R.ehNumero(b.vencimento) ? String(b.vencimento) : '',
@@ -163,11 +163,10 @@ function salvarCadastro(app, ehCartao) {
   const ops = [];
   if (!antigo) ops.push(Dados.op.inserir(aba, dados, g));
   else {
+    // Primeiro os outros campos, com o nome que a planilha conhece, e só depois o
+    // nome novo: o script confere as duas mudanças antes de gravar a primeira.
+    ops.push(Dados.op.alterar(aba, antigo, Object.assign({}, f.original, dados, { nome: antigo }), g));
     if (nome !== antigo) ops.push(Dados.op.renomear(aba, antigo, nome, g));
-    const base = Object.assign({}, f.original, dados);
-    const o = Dados.op.alterar(aba, nome, base, g);
-    o.fp = (Dados.linhaDoServidor(aba, antigo) || {})._fp || '';
-    ops.push(o);
   }
   app.salvar(ops, 'Salvo');
   app.formCad = null;
@@ -210,6 +209,7 @@ function salvarConfig(app) {
   if (div === null || div < 0 || div > 100) { f.erro = 'A divisão padrão vai de 0 a 100.'; app.redesenhar(); return; }
   if (divida === null || divida < 0) { f.erro = 'Digite quanto se devia, por exemplo 626,25.'; app.redesenhar(); return; }
   const valores = { divisaoPadrao: div, ponto: f.ponto || '', dividaInicial: f.quemDeve === 'Geovana' ? divida : -divida };
+  const mudouPonto = !!f.ponto && f.ponto !== app.ctx.config.ponto;
   const g = app.grupo(), ops = [];
   // Só as três configurações desta tela; a mensagem de boas-vindas mora só na planilha.
   R.CONFIGS.filter(c => c.campo in valores).forEach(c => {
@@ -221,6 +221,35 @@ function salvarConfig(app) {
   app.salvar(ops, 'Configurações salvas');
   app.formCfg = null;
   app.voltar('mais');
+  // Depois da volta para Mais, que fecharia a folha.
+  if (mudouPonto) setTimeout(() => oferecerDataDasContas(app), 350);
+}
+
+// Ponto de partida mudou e há conta que começa depois dele: o que veio no meio
+// ficaria fora do saldo. O app mostra quais são e oferece acertar a data.
+export function oferecerDataDasContas(app) {
+  const ponto = app.ctx.config.ponto;
+  const depois = ponto ? app.ctx.listaContas.filter(c => c.ativa && c.dataSaldo > ponto) : [];
+  if (!depois.length) return;
+  const n = depois.length;
+  // O recado de "salvo" ficaria em cima do botão da folha.
+  const recado = document.querySelector('.recado');
+  if (recado) recado.remove();
+  app.abrirFolha({
+    html: `<div><h2>${n === 1 ? 'Uma conta começa' : n + ' contas começam'} depois do ponto de partida</h2></div>
+      <p class="explica">O ponto de partida é ${dataBR(ponto)}. O que aconteceu entre ele e a data da conta fica fora do saldo.</p>
+      <div>${depois.map(c => `<div class="opcao"><span>${esc(c.nome)}<br><span class="lbl">começa em ${dataBR(c.dataSaldo)}</span></span><span style="text-align:right"><span class="num">${moeda(c.saldoInicial)}</span><br><span class="lbl">saldo inicial</span></span></div>`).join('')}</div>
+      <p class="explica">Ao mudar a data, confira se o saldo inicial é o do começo do dia ${dataBR(ponto).slice(0, 5)}.</p>
+      <button class="botao" data-acao="sim">Mudar para ${dataBR(ponto)}</button>
+      <button class="botao-borda" data-acao="fechar-folha">Deixar como está</button>`,
+    acoes: { sim: () => {
+      const g = app.grupo();
+      app.fecharFolha();
+      const linhas = Dados.vista().contas;
+      app.salvar(depois.map(c => Dados.op.alterar('contas', c.nome, Object.assign({}, linhas.find(l => l.nome === c.nome), { dataSaldo: ponto }), g)), n === 1 ? 'Data da conta acertada' : 'Datas das contas acertadas');
+      app.redesenhar();
+    } }
+  });
 }
 
 /* -------------------------------------------------------------- problemas */

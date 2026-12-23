@@ -1,7 +1,7 @@
 // Contas e cartões: saldos de hoje e do fim do mês, limites e faturas.
 
 import { R, esc, moeda, ICONE, mesCurto, dataCurta } from '../formato.js';
-import { tituloComVisao, barraVR, classeTabela } from './comum.js';
+import { tituloComVisao, barraVR, classeTabela, complementoDaConta } from './comum.js';
 import * as Acoes from '../acoes.js';
 import * as Lancar from './lancar.js';
 
@@ -24,7 +24,7 @@ function contas(app) {
     totHoje += hoje; totFim += fim;
     valores.push(hoje, fim);
     // Toda linha desta tabela é conta corrente; só a carteira ganha o dono embaixo.
-    h += linhaConta(app, c, hoje, fim, c.nome === 'Carteira' ? 'do ' + c.dono : '');
+    h += linhaConta(app, c, hoje, fim, complementoDaConta(c));
   });
   if (correntes.length > 1) {
     h += `<div class="lin" style="cursor:default"><p class="nome" style="font-weight:700">Total</p><p class="lbl sub"></p>
@@ -57,7 +57,7 @@ function cartao(app, c) {
   const proximas = [1, 2, 3].map(k => R.somaMesesAoMes(mes, k));
   const conta = c.contaPaga || 'a conta de costume';
   return `<section class="cartao" aria-label="${esc(c.nome)}">
-    <div class="linha"><h2>${esc(c.nome)}</h2><p class="lbl">fecha dia ${c.fechamento}, vence dia ${c.vencimento}</p></div>
+    <div><h2>${esc(c.nome)}</h2><p class="lbl">${esc(complementoDaConta(c) ? complementoDaConta(c) + ' · ' : '')}fecha dia ${c.fechamento}, vence dia ${c.vencimento}</p></div>
     <div style="display:flex;flex-direction:column;gap:6px">
       <div class="linha"><p class="lbl">Limite disponível</p><p class="num" style="font-size:14px"><strong>${moeda(lim.disponivel)}</strong> de ${moeda(c.limite)}</p></div>
       <div class="limite"><div style="width:${(100 - usado).toFixed(1)}%"></div></div>

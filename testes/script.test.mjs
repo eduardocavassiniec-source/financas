@@ -805,3 +805,197 @@ test('cópia da parte 1 guardada no celular, sem a aba de planejados, continua f
   const c = R.criarContexto(S.vista(e), '2026-12-10');
   assert.deepEqual(c.planejados, []);
 });
+
+/* ------------------------------------------------- pacote 3 (22/12/2026) */
+
+// As telas de verdade, com um app de mentira: só o que elas usam para gravar.
+const Dados = await import('../js/dados.js');
+const Cadastros = await import('../js/telas/cadastros.js');
+const Lancar = await import('../js/telas/lancar.js');
+
+function telas(edu, hoje) {
+  // As telas leem a cópia do celular pelo dados.js, então ela passa a ser a do Eduardo.
+  const estado = Dados.estadoAtual();
+  Object.assign(estado, edu.estado);
+  edu.estado = estado;
+  const app = {
+    rota: '', partes: [], pessoa: 'Eduardo', outra: 'Geovana', hoje, ops: null, form: null,
+    get ctx() { return edu.ctx(hoje); },
+    grupo: () => R.novoCodigo('G'), salvar(ops) { this.ops = ops; }, voltar() {}, ir() {}, redesenhar() {}
+  };
+  return app;
+}
+function gravarDaTela(app, cel) {
+  const ops = app.ops;
+  app.ops = null;
+  assert.ok(ops && ops.length, 'a tela não gravou nada');
+  cel.fazer(ops);
+  return cel.enviar();
+}
+// O dados.js guarda pronta a cópia que as telas leem. No app, gravar refaz; aqui, a
+// gravação é do teste, então é ele que pede para refazer (sem banco no Node, só isso).
+async function relerCopia() {
+  const avisar = console.warn;
+  console.warn = () => {};
+  try { await Dados.carregar(); } finally { console.warn = avisar; }
+}
+async function preencherCadastro(app, ehCartao, nome, muda) {
+  await relerCopia();
+  app.rota = ehCartao ? 'cartao' : 'conta';
+  app.partes = [nome];
+  app.formCad = null;
+  Cadastros.render(app);
+  Object.assign(app.formCad, muda);
+  Cadastros.acoes['salvar-cadastro'](app, { dataset: { cartao: ehCartao ? '1' : '0' } });
+}
+async function salvarCadastro(app, cel, ehCartao, nome, muda) {
+  await preencherCadastro(app, ehCartao, nome, muda);
+  return gravarDaTela(app, cel);
+}
+globalThis.window = globalThis.window || { scrollTo() {} };
+
+test('trocar o nome da conta e do cartão pela tela grava e leva o nome a todas as linhas', async () => {
+  const { edu, geo } = montar();
+  const app = telas(edu, '2026-12-04');
+  const g = R.novoCodigo('G');
+  edu.fazer([S.opInserir('lancamentos', { codigo: 'L1', data: '2026-12-02', tipo: 'despesa', nome: 'Uber', categoria: 'Transporte', valor: 40, conta: 'Nubank Eduardo', deQuem: 'Casal', parteE: 20, parteG: 20, situacao: 'efetivado' }, g)]);
+  edu.enviar();
+  // Só o nome do cartão.
+  let r = await salvarCadastro(app, edu, true, 'Nubank Eduardo', { nome: 'Nubank cartão' });
+  assert.deepEqual(r.conflitos, []);
+  assert.equal(edu.linha('lancamentos', 'L1').conta, 'Nubank cartão');
+  assert.equal(edu.linha('cartoes', 'Nubank Eduardo'), undefined);
+  // Nome e limite juntos.
+  r = await salvarCadastro(app, edu, true, 'Nubank cartão', { nome: 'Nubank roxo', limite: '15.000,00' });
+  assert.deepEqual(r.conflitos, []);
+  assert.equal(edu.linha('cartoes', 'Nubank roxo').limite, 15000);
+  // A conta que paga a fatura também muda de nome no cartão.
+  r = await salvarCadastro(app, edu, false, 'Inter Eduardo', { nome: 'Inter conta' });
+  assert.deepEqual(r.conflitos, []);
+  assert.equal(edu.linha('cartoes', 'Nubank roxo').contaPaga, 'Inter conta');
+  // Só o limite continua gravando, e o outro celular recebe tudo.
+  r = await salvarCadastro(app, edu, true, 'Nubank roxo', { limite: '9.000,00' });
+  assert.deepEqual(r.conflitos, []);
+  geo.ler();
+  assert.equal(geo.linha('cartoes', 'Nubank roxo').limite, 9000);
+  assert.equal(geo.linha('lancamentos', 'L1').conta, 'Nubank roxo');
+  assert.deepEqual(geo.ctx('2026-12-04').problemas, []);
+});
+
+test('sem internet: duas mudanças seguidas no mesmo cartão guardam as duas', async () => {
+  const { edu } = montar();
+  const app = telas(edu, '2026-12-04');
+  await preencherCadastro(app, true, 'Nubank Eduardo', { limite: '20.000,00' });
+  edu.fazer(app.ops);
+  // A segunda abre com o limite novo, que ainda não saiu do celular.
+  await preencherCadastro(app, true, 'Nubank Eduardo', { nome: 'Nubank cartão', vencimento: '7' });
+  edu.fazer(app.ops);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  const c = edu.linha('cartoes', 'Nubank cartão');
+  assert.deepEqual([c.limite, c.vencimento], [20000, 7]);
+});
+
+function compraAVista(edu, o) {
+  const dados = Object.assign({ codigo: 'LV', data: '2026-12-02', tipo: 'despesa', nome: 'Geladeira', categoria: 'Compras', valor: 1000, conta: 'Nubank Eduardo',
+    fatura: '2027-01', deQuem: 'Casal', parteE: 600, parteG: 400, situacao: 'efetivado', obs: 'loja da esquina' }, o);
+  edu.fazer([S.opInserir('lancamentos', dados, R.novoCodigo('G'))]);
+  assert.deepEqual(edu.enviar().conflitos, []);
+}
+
+test('compra à vista no cartão vira parcelada: a linha é a primeira parcela e as outras entram junto', () => {
+  const { edu, geo } = montar();
+  const app = telas(edu, '2026-12-04');
+  compraAVista(edu, {});
+  Lancar.editar(app, 'LV', 'linha');
+  assert.ok(Lancar.render(app).includes('data-acao="parcelas"'), 'a edição mostra as parcelas');
+  Lancar.acoes.parcelas(app, { dataset: { delta: '1' } });
+  Lancar.acoes.parcelas(app, { dataset: { delta: '1' } });
+  assert.match(Lancar.render(app), /vira 3 parcelas/);
+  Lancar.acoes.salvar(app);
+  assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  geo.ler();
+  const ls = geo.vista().lancamentos.filter(l => l.nome === 'Geladeira').sort((a, b) => (a.data < b.data ? -1 : 1));
+  assert.deepEqual(ls.map(l => [l.data, l.parcela, l.fatura, l.valor, l.parteE, l.parteG]), [
+    ['2026-12-02', '1/3', '2027-01', 333.34, 200.01, 133.33], ['2027-01-02', '2/3', '2027-02', 333.33, 200, 133.33], ['2027-02-02', '3/3', '2027-03', 333.33, 200, 133.33]
+  ]);
+  assert.equal(ls[0].codigo, 'LV');
+  assert.ok(ls[0].compra && ls.every(l => l.compra === ls[0].compra && l.obs === 'loja da esquina'));
+  assert.deepEqual(geo.ctx('2026-12-04').problemas, []);
+});
+
+test('compra que nasceu de um planejado continua ligada a ele quando vira parcelada', () => {
+  const { edu } = montar();
+  const app = telas(edu, '2026-12-04');
+  compraAVista(edu, {});
+  edu.fazer([S.opInserir('planejados', { codigo: 'P1', nome: 'Geladeira', categoria: 'Compras', valor: 1100, data: '2026-12-02', conta: 'Nubank Eduardo', parcelas: 1, deQuem: 'Casal', pctE: '', obs: '', ligado: 'sim', lancamento: 'LV' }, R.novoCodigo('G'))]);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  Lancar.editar(app, 'LV', 'linha');
+  Lancar.acoes.parcelas(app, { dataset: { delta: '1' } });
+  Lancar.acoes.salvar(app);
+  assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  const p = edu.ctx('2026-12-04').planejados[0];
+  assert.equal(p.lancamento, edu.linha('lancamentos', 'LV').compra);
+  assert.ok(p._lancado, 'o planejado não volta a esperar confirmação');
+});
+
+test('sem mexer nas parcelas, editar a compra à vista continua gravando uma linha só', () => {
+  const { edu } = montar();
+  const app = telas(edu, '2026-12-04');
+  // Fatura corrigida à mão, diferente da que a data indica: continua a corrigida.
+  compraAVista(edu, { fatura: '2027-02' });
+  Lancar.editar(app, 'LV', 'linha');
+  app.form.nome = 'Geladeira nova';
+  Lancar.acoes.salvar(app);
+  assert.equal(app.ops.length, 1);
+  assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  const l = edu.linha('lancamentos', 'LV');
+  assert.deepEqual([l.nome, l.fatura, l.parcela, l.compra], ['Geladeira nova', '2027-02', '', '']);
+  // Virando parcelada, as parcelas começam na fatura corrigida.
+  Lancar.editar(app, 'LV', 'linha');
+  Lancar.acoes.parcelas(app, { dataset: { delta: '1' } });
+  Lancar.acoes.salvar(app);
+  assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  assert.deepEqual(edu.vista().lancamentos.filter(x => x.nome === 'Geladeira nova').map(x => x.fatura).sort(), ['2027-02', '2027-03']);
+});
+
+test('parcela, recorrência, conta corrente e estorno não ganham o campo de parcelas na edição', () => {
+  const { edu } = montar();
+  const app = telas(edu, '2026-12-04');
+  const casos = { LP: { parcela: '2/5', compra: 'C1' }, LR: { recorrencia: 'R1' }, LC: { conta: 'Inter Eduardo', fatura: '' }, LE: { valor: -50, parteE: -25, parteG: -25 } };
+  Object.keys(casos).forEach(codigo => compraAVista(edu, Object.assign({ codigo }, casos[codigo])));
+  Object.keys(casos).forEach(codigo => {
+    Lancar.editar(app, codigo, 'linha');
+    assert.ok(!Lancar.render(app).includes('data-acao="parcelas"'), codigo);
+  });
+});
+
+test('compra inteira: a primeira fatura do banco é escolhida na tela e continua valendo na próxima edição', () => {
+  const { edu } = montar();
+  const app = telas(edu, '2026-12-04');
+  const g = R.novoCodigo('G');
+  edu.fazer(R.gerarParcelas({ data: '2026-12-02', valor: 1200, n: 12, cartao: { fechamento: 28, vencimento: 5 }, fracE: 1, pagador: 'Eduardo' }).map((p, k) =>
+    S.opInserir('lancamentos', Object.assign({ codigo: 'W' + k, tipo: 'despesa', nome: 'Colchão', categoria: 'Compras', conta: 'Nubank Eduardo', deQuem: 'Eduardo', situacao: 'efetivado', compra: 'CW' }, p), g)));
+  assert.deepEqual(edu.enviar().conflitos, []);
+  const faturas = () => edu.vista().lancamentos.filter(l => l.compra === 'CW').sort((a, b) => (a.data < b.data ? -1 : 1)).map(l => l.fatura);
+  assert.equal(faturas()[0], '2027-01');
+  globalThis.document = globalThis.document || { getElementById: () => null, querySelectorAll: () => [] };
+  Lancar.editar(app, 'W0', 'compra');
+  assert.equal(app.form.fat1, '');
+  Lancar.aoDigitar(app, { dataset: { campo: 'fat1' }, value: '2027-02' }, { type: 'change' });
+  Lancar.acoes.salvar(app);
+  assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  assert.equal(faturas()[0], '2027-02');
+  assert.equal(faturas()[11], '2028-01');
+  // Editar de novo, só o valor: a fatura escolhida fica.
+  const primeira = edu.vista().lancamentos.find(l => l.compra === 'CW' && l.parcela === '1/12').codigo;
+  Lancar.editar(app, primeira, 'compra');
+  assert.equal(app.form.fat1, '2027-02');
+  app.form.valorCent = 240000;
+  Lancar.acoes.salvar(app);
+  assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  assert.equal(faturas()[0], '2027-02');
+  // Data mudada para longe: a escolha antiga não serve mais, e vale a da data.
+  Lancar.editar(app, edu.vista().lancamentos.find(l => l.compra === 'CW' && l.parcela === '1/12').codigo, 'compra');
+  Lancar.aoDigitar(app, { dataset: { campo: 'data' }, value: '2026-06-02' }, { type: 'change' });
+  assert.equal(app.form.fat1, '');
+});

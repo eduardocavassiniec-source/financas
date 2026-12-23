@@ -166,7 +166,7 @@ with sync_playwright() as pw:
     edu.click('[data-acao="salvar"]')
     esperar_salvar(edu)
     geo.click('[data-acao="salvar"]')
-    geo.wait_for_selector('.recado:has-text("mudou esse lançamento antes")', timeout=10000)
+    geo.wait_for_selector('.recado:has-text("A mudança do lançamento não entrou")', timeout=10000)
     foto(geo, '05-conflito')
     feira = [l for l in linhas('lançamentos') if l['nome'] == 'Feira'][0]
     ok(abs(feira['valor'] - 500) < 0.001, 'caso 9: fica o valor do Eduardo (500), sem sobrescrever')

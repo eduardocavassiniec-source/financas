@@ -855,3 +855,56 @@ test('entra e sai: orçamento com VR e dívida de hoje fecham com o saldo em tod
   const c = ctx(abas, '2026-12-10');
   confereCascata(c);
 });
+
+/* ------------------------------------------------- pacote 3 (22/12/2026) */
+
+// Cartão que fecha no dia 3 e vence no dia 10 do mesmo mês.
+const FECHA3 = { fechamento: 3, vencimento: 10 };
+
+test('primeira fatura escolhida: a parcela acompanha o banco, e as datas continuam as da compra', () => {
+  const pelaData = R.gerarParcelas({ data: '2026-04-01', valor: 1200, n: 12, cartao: FECHA3, fracE: 1, pagador: 'Eduardo' });
+  assert.equal(pelaData[0].fatura, '2026-04');
+  assert.equal(pelaData.find(p => p.fatura === '2026-12').parcela, '9/12');
+  const peloBanco = R.gerarParcelas({ data: '2026-04-01', valor: 1200, n: 12, cartao: FECHA3, fracE: 1, pagador: 'Eduardo', fatura1: '2026-05' });
+  assert.equal(peloBanco[0].fatura, '2026-05');
+  assert.equal(peloBanco.find(p => p.fatura === '2026-11').parcela, '7/12');
+  assert.equal(peloBanco.find(p => p.fatura === '2026-12').parcela, '8/12');
+  assert.deepEqual(peloBanco.map(p => p.data), pelaData.map(p => p.data));
+  // Vazia ou torta, vale a da data. Numa conta, não há fatura.
+  assert.equal(R.gerarParcelas({ data: '2026-04-01', valor: 10, n: 1, cartao: FECHA3, fracE: 1, pagador: 'Eduardo', fatura1: '' })[0].fatura, '2026-04');
+  assert.equal(R.gerarParcelas({ data: '2026-04-01', valor: 10, n: 1, cartao: FECHA3, fracE: 1, pagador: 'Eduardo', fatura1: 'maio' })[0].fatura, '2026-04');
+  assert.equal(R.gerarParcelas({ data: '2026-04-01', valor: 10, n: 1, cartao: null, fracE: 1, pagador: 'Eduardo', fatura1: '2026-05' })[0].fatura, '');
+});
+
+function abasComFaturas() {
+  const abas = abasBase('2026-11-01');
+  Object.assign(abas.cartoes[0], FECHA3);
+  lanc(abas, { data: '2026-11-01', valor: 300, conta: 'Nubank Eduardo', deQuem: 'Eduardo' });
+  lanc(abas, { data: '2026-11-20', valor: 500, conta: 'Nubank Eduardo', deQuem: 'Eduardo' });
+  lanc(abas, { data: '2026-12-15', valor: 70, conta: 'Nubank Eduardo', deQuem: 'Eduardo' });
+  return abas;
+}
+const resumoFaturas = (c, mes) => R.faturasAPagar(c, mes).map(f => [f.cartao.nome, f.mes, reais(f.restante), f.estado, f.vencida]);
+
+test('faturas a pagar: aparecem no mês em que vencem, mesmo que ele já tenha passado', () => {
+  const c = ctx(abasComFaturas(), '2026-12-22');
+  assert.deepEqual(resumoFaturas(c, '2026-11'), [['Nubank Eduardo', '2026-11', 300, 'fechada', true]]);
+  // No mês atual entram também as de antes, da mais velha para a mais nova.
+  assert.deepEqual(resumoFaturas(c, '2026-12'), [['Nubank Eduardo', '2026-11', 300, 'fechada', true], ['Nubank Eduardo', '2026-12', 500, 'fechada', true]]);
+  // A do mês que vem ainda está aberta.
+  assert.deepEqual(resumoFaturas(c, '2027-01'), [['Nubank Eduardo', '2027-01', 70, 'aberta', false]]);
+  assert.deepEqual(resumoFaturas(c, '2027-02'), []);
+});
+
+test('faturas a pagar: a paga sai da lista, a paga em parte fica com o que falta e o cartão arquivado não entra', () => {
+  const abas = abasComFaturas();
+  lanc(abas, { data: '2026-11-10', tipo: 'pagamento de fatura', nome: 'Pagamento da fatura', valor: 300, conta: 'Inter Eduardo', destino: 'Nubank Eduardo', fatura: '2026-11' });
+  lanc(abas, { data: '2026-12-10', tipo: 'pagamento de fatura', nome: 'Pagamento da fatura', valor: 120, conta: 'Inter Eduardo', destino: 'Nubank Eduardo', fatura: '2026-12' });
+  const c = ctx(abas, '2026-12-22');
+  assert.deepEqual(resumoFaturas(c, '2026-11'), []);
+  assert.deepEqual(resumoFaturas(c, '2026-12'), [['Nubank Eduardo', '2026-12', 380, 'fechada', true]]);
+  // Aparecer para pagar não muda os gastos: as compras contam na data delas.
+  assert.equal(reais(R.resumoDoMes(c, '2026-12', 'casal').gastos.total), 70);
+  abas.cartoes[0].ativo = 'não';
+  assert.deepEqual(resumoFaturas(ctx(abas, '2026-12-22'), '2026-12'), []);
+});
