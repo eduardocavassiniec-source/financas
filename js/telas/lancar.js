@@ -1,6 +1,7 @@
 // Novo lançamento e edição. Abre direto no valor, com teclado de números.
 
 import { R, esc, moeda, mesCurto, rotuloData, centavosDeDigitos, lerNumero, ICONE } from '../formato.js';
+import { campoValor, textoDeCentavos } from '../valor.js';
 import { topoFechar, opcoesSelect, listaDeContas, complementoDaConta } from './comum.js';
 import { linha, itemPorCodigo } from '../acoes.js';
 import * as Dados from '../dados.js';
@@ -201,6 +202,7 @@ function fracaoE(app, f) {
 function rotuloValor(app, f) {
   if (f.tipo === 'ajuste') return 'Valor do ajuste';
   if (f.tipo === 'pagamento de fatura') return 'Valor pago';
+  if (f.volta) return 'Valor que voltou';
   if (f.estorno || f.negativo) return 'Valor do estorno';
   const c = contaObj(app, f.conta);
   if (f.tipo === 'despesa' && c && c.ehCartao && (f.parcelas > 1 || f.modo === 'compra')) return 'Valor total da compra';
@@ -210,8 +212,7 @@ function rotuloValor(app, f) {
 }
 
 function mostraValor(f) {
-  const s = moeda(f.valorCent);
-  return f.negativo ? '-' + s : s;
+  return (f.negativo && !f.volta && f.valorCent ? '-' : '') + 'R$ ' + textoDeCentavos(f.valorCent);
 }
 
 function campoData(f, rotulo = 'Data', travada) {
@@ -236,26 +237,31 @@ export function render(app) {
   const mostraParcelas = podeParcelar(app, f);
   let h = `<div class="tela sem-barra">${topoFechar(titulo(f))}`;
   if (f.modo === 'novo' && !f.estorno) {
-    h += `<div class="seg pequeno" role="group" aria-label="Tipo">${TIPOS_NOVO.map(([v, t]) => `<button data-acao="tipo" data-valor="${v}" aria-pressed="${f.tipo === v}">${t}</button>`).join('')}</div>`;
+    h += `<div class="seg pequeno" role="group" aria-label="Tipo">${TIPOS_NOVO.map(([v, t]) => `<button data-acao="tipo" data-valor="${v}" aria-pressed="${(f.volta ? 'receita' : f.tipo) === v}">${t}</button>`).join('')}</div>`;
+    if (f.tipo === 'receita' || f.volta) {
+      h += `<div class="pilulas" style="justify-content:center" role="group" aria-label="Que dinheiro é este">
+        <button class="pilula" data-acao="volta" data-valor="" aria-pressed="${!f.volta}">Dinheiro novo</button><button class="pilula" data-acao="volta" data-valor="1" aria-pressed="${!!f.volta}">Recebi de volta</button></div>`;
+    }
   }
   if (f.original && f.original.motivos) h += `<div class="faixa-erro"><span>Na planilha: ${esc(f.original.motivos.join('; '))}.</span></div>`;
   if (f.modo === 'adiante') h += `<p class="explica">A recorrência atual termina em ${esc(R.dataCurta(R.somaDias(f.dataOcorrencia, -1)))} e a nova vale a partir de ${esc(R.dataCurta(f.dataOcorrencia))}. O que já foi lançado antes fica como está.</p>`;
   if (f.modo === 'compra') h += `<p class="explica">As ${f.parcelasOriginais.length} parcelas são refeitas a partir do valor total, da data da compra e do número de parcelas.</p>`;
   if (f.modo === 'linha' && mostraParcelas && f.parcelas > 1) h += `<p class="explica">Ao salvar, esta compra à vista vira ${f.parcelas} parcelas, contadas da data da compra. O valor é o total.</p>`;
-  h += `<div class="valor-grande"><p class="lbl">${rotuloValor(app, f)}</p><p class="mostra num${f.valorCent ? '' : ' vazio-valor'}" data-mostra="valor">${mostraValor(f)}</p>
-    <input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-campo="valor" value="${f.valorCent || ''}" aria-label="${rotuloValor(app, f)}"></div>`;
+  h += `<div class="valor-grande"><p class="lbl">${rotuloValor(app, f)}</p>
+    <input class="mostra num${f.valorCent ? '' : ' vazio-valor'}" type="text" inputmode="numeric" autocomplete="off" data-valor="R$"${f.negativo && !f.volta ? ' data-negativo' : ''} data-campo="valor" value="${mostraValor(f)}" aria-label="${rotuloValor(app, f)}"></div>`;
   if (f.erro && !f.erroCampo) h += `<p class="erro-texto">${esc(f.erro)}</p>`;
+  if (f.volta) h += '<p class="explica" style="text-align:center">Diminui o gasto da categoria e não conta como receita. Se o gasto foi do casal, o app divide a devolução entre vocês.</p>';
 
   if (dm) {
     const cats = ctx.listaCategorias.filter(x => x.tipo === f.tipo && (x.ativa || x.nome === f.categoria)).map(x => x.nome);
     const contas = listaDeContas(app, (x, cartao) => f.tipo === 'despesa' || !cartao);
     if (f.conta && !contas.some(x => x.valor === f.conta)) contas.push({ valor: f.conta, texto: f.conta });
     h += `<div class="form">
-      <div class="campo"><span class="rot">Nome</span><input class="texto" type="text" data-campo="nome" value="${esc(f.nome)}" placeholder="estabelecimento ou gasto" autocomplete="off" enterkeyhint="done"></div>
+      <div class="campo"><span class="rot">Nome</span><input class="texto" type="text" data-campo="nome" value="${esc(f.nome)}" placeholder="${f.volta ? 'o que tinha sido pago' : 'estabelecimento ou gasto'}" autocomplete="off" enterkeyhint="done"></div>
       <div class="sugestoes" data-sugestoes></div>
       ${campoData(f, 'Data', f.modo === 'mes' || f.modo === 'adiante')}
-      ${campoSelect('Categoria', 'categoria', f.categoria, opcoesSelect(cats, f.categoria, 'Escolha') + '<option value="__nova">+ Nova categoria</option>', 'Escolha')}
-      ${campoSelect('Conta ou cartão', 'conta', f.conta, opcoesSelect(contas, f.conta, 'Escolha'), 'Escolha', [esc(complementoDaConta(c)), ehCartao && !mostraParcelas && f.parcelas === 1 && !f.recorrencia ? dicaParcelas(app, f) : ''].filter(Boolean).join('<br>'))}`;
+      ${campoSelect(f.volta ? 'Categoria do gasto' : 'Categoria', 'categoria', f.categoria, opcoesSelect(cats, f.categoria, 'Escolha') + '<option value="__nova">+ Nova categoria</option>', 'Escolha')}
+      ${campoSelect(f.volta ? 'Voltou para' : 'Conta ou cartão', 'conta', f.conta, opcoesSelect(contas, f.conta, 'Escolha'), 'Escolha', [esc(complementoDaConta(c)), ehCartao && !mostraParcelas && f.parcelas === 1 && !f.recorrencia ? dicaParcelas(app, f) : ''].filter(Boolean).join('<br>'))}`;
     // A fatura aparece uma vez só: embaixo das parcelas, quando elas aparecem.
     if (mostraParcelas) {
       h += `<div class="campo" style="min-height:64px"><span class="rot">Parcelas</span>
@@ -290,9 +296,9 @@ export function render(app) {
   } else {
     // Transferência e acerto: de uma conta para outra.
     const ehAcerto = f.tipo === 'acerto';
-    const origem = listaDeContas(app, (x, cartao) => !cartao);
+    const origem = listaDeContas(app, (x, cartao) => !cartao, !ehAcerto);
     const dono = c ? c.dono : null;
-    const destinos = listaDeContas(app, (x, cartao) => !cartao && x.nome !== f.conta && (!dono || (ehAcerto ? x.dono !== dono : x.dono === dono)));
+    const destinos = listaDeContas(app, (x, cartao) => !cartao && x.nome !== f.conta && (!dono || (ehAcerto ? x.dono !== dono : x.dono === dono)), !ehAcerto);
     h += `<div class="form">
       ${campoSelect(ehAcerto ? 'Sai de' : 'De', 'conta', f.conta, opcoesSelect(origem, f.conta, 'Escolha'), 'Escolha')}
       ${campoSelect(ehAcerto ? 'Entra em' : 'Para', 'destino', f.destino, opcoesSelect(destinos, f.destino, 'Escolha'), 'Escolha')}
@@ -369,7 +375,7 @@ function preencherPeloNome(app, nome) {
   if (!u) return;
   if (u.tipo === f.tipo) {
     if (app.ctx.categorias[u.categoria]) f.categoria = u.categoria;
-    if (contaObj(app, u.conta) && (f.tipo === 'despesa' || !contaObj(app, u.conta).ehCartao)) f.conta = u.conta;
+    if (!f.volta && contaObj(app, u.conta) && (f.tipo === 'despesa' || !contaObj(app, u.conta).ehCartao)) f.conta = u.conta;
     f.deQuem = u.deQuem || f.deQuem;
     // O "de quem" da última vez com esse nome vale como escolha da pessoa.
     if (u.deQuem) f.tocado.deQuem = true;
@@ -388,10 +394,7 @@ export function aoDigitar(app, alvo, ev) {
   limparErro(app, campo);
   if (campo === 'valor') {
     f.valorCent = centavosDeDigitos(alvo.value);
-    alvo.value = f.valorCent || '';
-    const m = raiz.querySelector('[data-mostra="valor"]');
-    m.textContent = mostraValor(f);
-    m.classList.toggle('vazio-valor', !f.valorCent);
+    alvo.classList.toggle('vazio-valor', !f.valorCent);
     const dp = raiz.querySelector('[data-dica="parcelas"]');
     if (dp) dp.innerHTML = dicaParcelas(app, f);
     const dd = raiz.querySelector('[data-dica="divisao"]');
@@ -469,6 +472,7 @@ export const acoes = {
   tipo(app, alvo) {
     const f = app.form;
     f.tipo = alvo.dataset.valor;
+    f.volta = false; f.negativo = false;
     f.erro = ''; f.erroCampo = '';
     f.repete = false;
     f.parcelas = 1; f.fat1 = '';
@@ -476,12 +480,28 @@ export const acoes = {
     else if (f.tipo === 'transferência') { f.nome = ''; f.conta = primeiraConta(app, app.pessoa); f.destino = ''; }
     else {
       const c = contaObj(app, f.conta);
-      if (!c || (f.tipo === 'receita' && c.ehCartao)) f.conta = primeiraConta(app, app.pessoa, f.tipo === 'despesa');
+      if (!c || c.ehReserva || (f.tipo === 'receita' && c.ehCartao)) f.conta = primeiraConta(app, app.pessoa, f.tipo === 'despesa');
       const cat = app.ctx.categorias[f.categoria];
       if (cat && cat.tipo !== f.tipo) f.categoria = '';
       if (f.nome === 'Acerto (Pix)') f.nome = '';
       deQuemDaReceita(app, f);
     }
+    app.redesenhar();
+    focarValor();
+  },
+  // "Recebi de volta": grava como o Estornar, uma despesa negativa na categoria.
+  volta(app, alvo) {
+    const f = app.form;
+    f.volta = !!alvo.dataset.valor;
+    f.negativo = f.volta;
+    f.tipo = f.volta ? 'despesa' : 'receita';
+    f.erro = ''; f.erroCampo = '';
+    const cat = app.ctx.categorias[f.categoria];
+    if (cat && cat.tipo !== f.tipo) f.categoria = '';
+    const c = contaObj(app, f.conta);
+    if (!c || c.ehCartao) f.conta = primeiraConta(app, app.pessoa);
+    if (f.volta && !f.tocado.deQuem) f.deQuem = 'Casal';
+    deQuemDaReceita(app, f);
     app.redesenhar();
     focarValor();
   },
@@ -549,7 +569,7 @@ function folhaDivisao(app) {
       <div class="campo-coluna" style="padding:8px 0"><span class="lbl">Outro percentual para o Eduardo</span>
         <div class="botoes"><input class="entrada num" inputmode="decimal" data-folha="pct" value="${String(pct).replace('.', ',')}"><button class="botao-borda" data-acao="usar-pct">Usar</button></div></div>
       <div class="campo-coluna" style="padding:8px 0"><span class="lbl">Valor exato do Eduardo (o resto é da Geovana)</span>
-        <div class="botoes"><input class="entrada num" inputmode="decimal" data-folha="valorE" value="${(parteE / 100).toFixed(2).replace('.', ',')}"><button class="botao-borda" data-acao="usar-valor">Usar</button></div></div>
+        <div class="botoes">${campoValor({ atributos: 'data-folha="valorE"', valor: textoDeCentavos(parteE) })}<button class="botao-borda" data-acao="usar-valor">Usar</button></div></div>
       <p class="erro-texto" data-folha="erro"></p>`,
     acoes: {
       padrao: () => { f.divisao = { modo: 'padrao', pct: app.ctx.config.divisaoPadrao, parteECent: 0 }; app.fecharFolha(); app.redesenhar(); },

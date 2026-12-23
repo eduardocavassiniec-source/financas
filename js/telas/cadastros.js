@@ -1,6 +1,7 @@
 // Categorias, contas e cartões, configurações e problemas da planilha.
 
 import { R, esc, moeda, dataBR, lerNumero, ICONE } from '../formato.js';
+import { campoValor, paraCampo } from '../valor.js';
 import { topoVolta, opcoesSelect } from './comum.js';
 import * as Dados from '../dados.js';
 
@@ -102,21 +103,21 @@ function formConta(app, ehCartao) {
   if (!app.formCad || app.formCad._para !== app.rota + '/' + nome) {
     const b = nova ? {} : (Dados.vista()[aba].find(x => x.nome === nome) || {});
     app.formCad = ehCartao
-      ? { _para: app.rota + '/' + nome, nome: b.nome || '', dono: b.dono || app.pessoa, limite: R.ehNumero(b.limite) ? String(b.limite).replace('.', ',') : '',
+      ? { _para: app.rota + '/' + nome, nome: b.nome || '', dono: b.dono || app.pessoa, limite: paraCampo(b.limite),
           fechamento: R.ehNumero(b.fechamento) ? String(b.fechamento) : '', vencimento: R.ehNumero(b.vencimento) ? String(b.vencimento) : '',
           contaPaga: b.contaPaga || '', ativo: b.ativo !== 'não', original: nova ? null : b, erro: '' }
       : { _para: app.rota + '/' + nome, nome: b.nome || '', tipo: b.tipo || 'conta corrente', dono: b.dono || app.pessoa,
-          saldoInicial: R.ehNumero(b.saldoInicial) ? String(b.saldoInicial.toFixed(2)).replace('.', ',') : '',
+          saldoInicial: paraCampo(b.saldoInicial),
           dataSaldo: R.ehData(b.dataSaldo) ? b.dataSaldo : (app.ctx.config.ponto || app.hoje), ativa: b.ativa !== 'não', original: nova ? null : b, erro: '' };
   }
   const f = app.formCad;
-  const contasDoDono = app.ctx.listaContas.filter(c => c.dono === f.dono && !c.ehVR).map(c => c.nome);
+  const contasDoDono = app.ctx.listaContas.filter(c => c.dono === f.dono && !c.ehVR && !c.ehReserva).map(c => c.nome);
   let campos;
   if (ehCartao) {
     campos = `
       <div class="campo"><span class="rot">Nome</span><input class="texto" data-campo="nome" value="${esc(f.nome)}" placeholder="Nubank Eduardo"></div>
       <div class="campo"><span class="rot">Dono</span><div class="pilulas">${R.PESSOAS.map(p => `<button class="pilula" data-acao="dono" data-valor="${p}" aria-pressed="${f.dono === p}">${p}</button>`).join('')}</div></div>
-      <div class="campo"><span class="rot">Limite</span><input class="texto num" inputmode="decimal" data-campo="limite" value="${esc(f.limite)}" placeholder="0,00"></div>
+      <div class="campo"><span class="rot">Limite</span>${campoValor({ classe: 'texto num', atributos: 'data-campo="limite"', valor: f.limite })}</div>
       <div class="campo"><span class="rot">Dia de fechamento</span><input class="texto num" inputmode="numeric" data-campo="fechamento" value="${esc(f.fechamento)}" placeholder="28"></div>
       <div class="campo"><span class="rot">Dia de vencimento</span><input class="texto num" inputmode="numeric" data-campo="vencimento" value="${esc(f.vencimento)}" placeholder="5"></div>
       <label class="campo"><span class="rot">Conta que paga a fatura</span><span class="val"><span>${esc(f.contaPaga || 'Escolha')}</span></span><select class="sobre" data-campo="contaPaga">${opcoesSelect(contasDoDono, f.contaPaga, 'Escolha')}</select></label>
@@ -124,9 +125,10 @@ function formConta(app, ehCartao) {
   } else {
     campos = `
       <div class="campo"><span class="rot">Nome</span><input class="texto" data-campo="nome" value="${esc(f.nome)}" placeholder="Inter Eduardo"></div>
-      <div class="campo"><span class="rot">Tipo</span><div class="pilulas"><button class="pilula" data-acao="tipo" data-valor="conta corrente" aria-pressed="${f.tipo === 'conta corrente'}">Conta corrente</button><button class="pilula" data-acao="tipo" data-valor="VR" aria-pressed="${f.tipo === 'VR'}">VR</button></div></div>
+      <div class="campo"><span class="rot">Tipo</span><div class="pilulas"><button class="pilula" data-acao="tipo" data-valor="conta corrente" aria-pressed="${f.tipo === 'conta corrente'}">Conta corrente</button><button class="pilula" data-acao="tipo" data-valor="VR" aria-pressed="${f.tipo === 'VR'}">VR</button><button class="pilula" data-acao="tipo" data-valor="Reserva" aria-pressed="${f.tipo === 'Reserva'}">Reserva</button></div></div>
+      ${f.tipo === 'Reserva' ? '<p class="lbl" style="padding:10px 14px;border-bottom:1px solid var(--linha)">Para a reserva de emergência e os investimentos. Recebe transferências e fica fora do Saldo, da tela Contas e do gráfico.</p>' : ''}
       <div class="campo"><span class="rot">Dono</span><div class="pilulas">${R.PESSOAS.map(p => `<button class="pilula" data-acao="dono" data-valor="${p}" aria-pressed="${f.dono === p}">${p}</button>`).join('')}</div></div>
-      <div class="campo"><span class="rot">Saldo inicial</span><input class="texto num" inputmode="decimal" data-campo="saldoInicial" value="${esc(f.saldoInicial)}" placeholder="0,00"></div>
+      <div class="campo"><span class="rot">Saldo inicial</span>${campoValor({ classe: 'texto num', atributos: 'data-campo="saldoInicial"', valor: f.saldoInicial, negativo: f.tipo !== 'Reserva' })}</div>
       <label class="campo"><span class="rot">Data do saldo inicial</span><span class="val"><span>${dataBR(f.dataSaldo)}</span><span class="ajuda">o saldo vale para o começo deste dia</span></span><input class="sobre" type="date" data-campo="dataSaldo" value="${esc(f.dataSaldo)}"></label>
       <div class="campo"><span class="rot">Em uso</span><button class="chave-liga" role="switch" data-acao="ativo" aria-checked="${f.ativa}" aria-label="Em uso"><span></span></button></div>`;
   }
@@ -153,7 +155,8 @@ function salvarCadastro(app, ehCartao) {
     else if (fe === ve) erro = 'Fechamento e vencimento no mesmo dia não existe nos bancos. Confira no app do banco.';
     else dados = { nome, dono: f.dono, limite, fechamento: fe, vencimento: ve, contaPaga: f.contaPaga, ativo: f.ativo ? 'sim' : 'não' };
   } else if (!erro) {
-    const saldo = lerNumero(f.saldoInicial);
+    // A reserva nova pode ficar sem saldo inicial: o app não mostra o saldo dela.
+    const saldo = lerNumero(f.saldoInicial || (f.tipo === 'Reserva' ? '0' : ''));
     if (saldo === null) erro = 'Digite o saldo inicial, mesmo que seja 0,00.';
     else if (!R.ehData(f.dataSaldo)) erro = 'Escolha a data do saldo inicial.';
     else dados = { nome, tipo: f.tipo, dono: f.dono, saldoInicial: saldo, dataSaldo: f.dataSaldo, ativa: f.ativa ? 'sim' : 'não' };
@@ -180,7 +183,8 @@ function configuracoes(app) {
   if (!app.formCfg) {
     app.formCfg = {
       divisao: String(cfg.divisaoPadrao).replace('.', ','), ponto: cfg.ponto,
-      divida: String(Math.abs(cfg.dividaInicial).toFixed(2)).replace('.', ','), quemDeve: cfg.dividaInicial < 0 ? 'Eduardo' : 'Geovana', erro: ''
+      guardaE: String(cfg.guarda.Eduardo).replace('.', ','), guardaG: String(cfg.guarda.Geovana).replace('.', ','),
+      divida: paraCampo(Math.abs(cfg.dividaInicial)), quemDeve: cfg.dividaInicial < 0 ? 'Eduardo' : 'Geovana', erro: ''
     };
   }
   const f = app.formCfg;
@@ -191,9 +195,14 @@ function configuracoes(app) {
     </div>
     <p class="explica">A divisão padrão vale para os lançamentos novos. O que já foi lançado guarda a própria divisão.</p>
     <div class="form branco">
+      <div class="campo"><span class="rot">O Eduardo guarda<br><span class="lbl">% do que recebe, sem o VR</span></span><input class="texto num" inputmode="decimal" data-campo="guardaE" value="${esc(f.guardaE)}"></div>
+      <div class="campo"><span class="rot">A Geovana guarda<br><span class="lbl">% do que recebe, sem o VR</span></span><input class="texto num" inputmode="decimal" data-campo="guardaG" value="${esc(f.guardaG)}"></div>
+    </div>
+    <p class="explica">A previsão do saldo já tira essa parte de cada mês, menos o que vocês já transferiram para uma conta do tipo Reserva. Com 0, nada é tirado.</p>
+    <div class="form branco">
       <label class="campo"><span class="rot">Ponto de partida</span><span class="val"><span>${f.ponto ? dataBR(f.ponto) : 'ainda não feito'}</span></span><input class="sobre" type="date" data-campo="ponto" value="${esc(f.ponto)}"></label>
       <div class="campo"><span class="rot">Quem devia na troca</span><div class="pilulas">${R.PESSOAS.map(p => `<button class="pilula" data-acao="quem-deve" data-valor="${p}" aria-pressed="${f.quemDeve === p}">${p}</button>`).join('')}</div></div>
-      <div class="campo"><span class="rot">Quanto devia</span><input class="texto num" inputmode="decimal" data-campo="divida" value="${esc(f.divida)}"></div>
+      <div class="campo"><span class="rot">Quanto devia</span>${campoValor({ classe: 'texto num', atributos: 'data-campo="divida"', valor: f.divida })}</div>
     </div>
     <p class="explica">Mude o ponto de partida só se ele foi registrado errado: tudo antes dessa data fica fora dos saldos e da dívida.</p>
     <div class="form branco">
@@ -205,13 +214,15 @@ function configuracoes(app) {
 
 function salvarConfig(app) {
   const f = app.formCfg, cfgLinhas = Dados.vista().configuracoes;
-  const div = lerNumero(f.divisao), divida = lerNumero(f.divida);
+  const div = lerNumero(f.divisao), divida = lerNumero(f.divida || '0');
   if (div === null || div < 0 || div > 100) { f.erro = 'A divisão padrão vai de 0 a 100.'; app.redesenhar(); return; }
+  const guardaE = lerNumero(f.guardaE), guardaG = lerNumero(f.guardaG);
+  if ([guardaE, guardaG].some(x => x === null || x < 0 || x > 100)) { f.erro = 'O quanto cada um guarda vai de 0 a 100.'; app.redesenhar(); return; }
   if (divida === null || divida < 0) { f.erro = 'Digite quanto se devia, por exemplo 626,25.'; app.redesenhar(); return; }
-  const valores = { divisaoPadrao: div, ponto: f.ponto || '', dividaInicial: f.quemDeve === 'Geovana' ? divida : -divida };
+  const valores = { divisaoPadrao: div, guardaE, guardaG, ponto: f.ponto || '', dividaInicial: f.quemDeve === 'Geovana' ? divida : -divida };
   const mudouPonto = !!f.ponto && f.ponto !== app.ctx.config.ponto;
   const g = app.grupo(), ops = [];
-  // Só as três configurações desta tela; a mensagem de boas-vindas mora só na planilha.
+  // Só as configurações desta tela; a mensagem de boas-vindas mora só na planilha.
   R.CONFIGS.filter(c => c.campo in valores).forEach(c => {
     const linha = cfgLinhas.find(l => R.mesmoRotulo(l.chave, c.rotulo));
     const dados = { chave: c.rotulo, valor: valores[c.campo], explicacao: linha ? linha.explicacao : c.explicacao };

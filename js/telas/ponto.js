@@ -2,6 +2,7 @@
 // Tudo isso também pode ser feito direto na planilha.
 
 import { R, esc, moeda, dataBR, mesCurto, lerNumero } from '../formato.js';
+import { campoValor, paraCampo } from '../valor.js';
 import { topoVolta, opcoesSelect } from './comum.js';
 import { oferecerDataDasContas } from './cadastros.js';
 import * as Dados from '../dados.js';
@@ -29,6 +30,10 @@ function entrada(p, campo, rot, extra = '') {
   return `<label class="campo-coluna"><span class="lbl">${rot}</span><input class="entrada" data-campo="${campo}" value="${esc(p.c[campo] || '')}" ${extra}></label>`;
 }
 
+function entradaValor(p, campo, rotulo, negativo) {
+  return `<label class="campo-coluna"><span class="lbl">${esc(rotulo)}</span>${campoValor({ atributos: `data-campo="${campo}"`, valor: p.c[campo] || '', negativo })}</label>`;
+}
+
 function pilulas(p, campo, opcoes) {
   return `<div class="pilulas" style="justify-content:flex-start">${opcoes.map(([v, t]) => `<button class="pilula" data-acao="escolha" data-campo="${campo}" data-valor="${esc(v)}" aria-pressed="${p.c[campo] === v}">${esc(t)}</button>`).join('')}</div>`;
 }
@@ -46,26 +51,26 @@ function etapaContas(app, p) {
   const contas = app.ctx.listaContas;
   if (!p.c.tipo) p.c.tipo = 'conta corrente';
   if (!p.c.dono) p.c.dono = app.pessoa;
-  return `<p class="explica">Cada conta de vocês, com o saldo do começo do dia da troca. Dinheiro em espécie vira uma conta chamada Carteira. O VR de cada um também entra aqui, com o que sobra nele.</p>
+  return `<p class="explica">Cada conta de vocês, com o saldo do começo do dia da troca. Dinheiro em espécie vira uma conta chamada Carteira. O VR de cada um também entra aqui, com o que sobra nele. A reserva de emergência e os investimentos são contas do tipo Reserva.</p>
     <div class="lista">${contas.map(c => `<div class="item"><span class="meio"><span class="nome">${esc(c.nome)}</span><span class="lbl">${esc(c.tipo)} · ${esc(c.dono)} · desde ${dataBR(c.dataSaldo)}</span></span><span class="num forte">${moeda(c.saldoInicial)}</span></div>`).join('') || '<p class="vazio" style="padding:12px 14px">Nenhuma conta ainda.</p>'}</div>
     <div class="cartao"><h2>Adicionar conta</h2>
       ${entrada(p, 'nome', 'Nome, por exemplo Inter Eduardo', 'autocomplete="off"')}
-      ${pilulas(p, 'tipo', [['conta corrente', 'Conta corrente'], ['VR', 'VR']])}
+      ${pilulas(p, 'tipo', [['conta corrente', 'Conta corrente'], ['VR', 'VR'], ['Reserva', 'Reserva']])}
       ${pilulas(p, 'dono', R.PESSOAS.map(x => [x, x]))}
-      ${entrada(p, 'saldo', 'Saldo no começo do dia da troca', 'inputmode="decimal" placeholder="0,00"')}
+      ${entradaValor(p, 'saldo', 'Saldo no começo do dia da troca', true)}
       <button class="botao medio" data-acao="add-conta">Adicionar</button></div>`;
 }
 
 function etapaCartoes(app, p) {
   const cartoes = app.ctx.listaCartoes;
   if (!p.c.dono) p.c.dono = app.pessoa;
-  const contas = app.ctx.listaContas.filter(c => c.dono === p.c.dono && !c.ehVR).map(c => c.nome);
+  const contas = app.ctx.listaContas.filter(c => c.dono === p.c.dono && !c.ehVR && !c.ehReserva).map(c => c.nome);
   return `<p class="explica">Os dias de fechamento e vencimento estão no app de cada banco. Eles decidem em que fatura cai cada compra.</p>
     <div class="lista">${cartoes.map(c => `<div class="item"><span class="meio"><span class="nome">${esc(c.nome)}</span><span class="lbl">${esc(c.dono)} · fecha ${c.fechamento}, vence ${c.vencimento} · paga pela ${esc(c.contaPaga || '?')}</span></span><span class="num">${moeda(c.limite)}</span></div>`).join('') || '<p class="vazio" style="padding:12px 14px">Nenhum cartão ainda.</p>'}</div>
     <div class="cartao"><h2>Adicionar cartão</h2>
       ${entrada(p, 'nome', 'Nome, por exemplo Nubank Eduardo', 'autocomplete="off"')}
       ${pilulas(p, 'dono', R.PESSOAS.map(x => [x, x]))}
-      ${entrada(p, 'limite', 'Limite', 'inputmode="decimal" placeholder="0,00"')}
+      ${entradaValor(p, 'limite', 'Limite')}
       <div class="botoes">${entrada(p, 'fechamento', 'Dia de fechamento', 'inputmode="numeric"')}${entrada(p, 'vencimento', 'Dia de vencimento', 'inputmode="numeric"')}</div>
       <label class="campo-coluna"><span class="lbl">Conta que costuma pagar a fatura</span><select class="entrada" data-campo="contaPaga">${opcoesSelect(contas, p.c.contaPaga, 'Escolha')}</select></label>
       <button class="botao medio" data-acao="add-cartao">Adicionar</button></div>`;
@@ -96,7 +101,7 @@ function etapaParceladas(app, p) {
       <label class="campo-coluna"><span class="lbl">Cartão</span><select class="entrada" data-campo="cartao">${opcoesSelect(cartoes, p.c.cartao, 'Escolha')}</select></label>
       <label class="campo-coluna"><span class="lbl">Data da compra</span><input class="entrada" type="date" data-campo="dataCompra" value="${esc(p.c.dataCompra)}"></label>
       ${calculada ? `<label class="campo-coluna"><span class="lbl">Fatura da primeira parcela, como no banco</span><select class="entrada" data-campo="fat1">${opcoesSelect(faturas, fat1)}</select></label>` : ''}
-      <div class="botoes">${entrada(p, 'total', 'Valor total', 'inputmode="decimal" placeholder="0,00"')}${entrada(p, 'n', 'Parcelas', 'inputmode="numeric" placeholder="10"')}</div>
+      <div class="botoes">${entradaValor(p, 'total', 'Valor total')}${entrada(p, 'n', 'Parcelas', 'inputmode="numeric" placeholder="10"')}</div>
       <span class="lbl">De quem</span>${pilulas(p, 'deQuem', [['Casal', 'Casal'], ['Eduardo', 'Eduardo'], ['Geovana', 'Geovana']])}
       ${p.c.deQuem === 'Casal' ? entrada(p, 'pct', '% do Eduardo (vazio é o padrão)', 'inputmode="decimal"') : ''}
       <button class="botao medio" data-acao="add-parcelada">Adicionar</button></div>`;
@@ -148,7 +153,7 @@ function etapaFaturas(app, p) {
       ${aj ? `<p class="lbl">Ajuste gravado: ${moeda(aj._c)}. Total no app: ${moeda(f.total)}.</p>` : ''}
       ${itens ? `<p class="lbl">O app já soma nesta fatura estas parcelas. Desmarque a que o banco ainda não mostra:</p>${itens}` : ''}
       <label class="campo-coluna" style="padding:0"><span class="lbl">Total que o banco mostra${fechada ? ' (deixe vazio se já foi paga)' : ' hoje'}</span>
-        <input class="entrada num" inputmode="decimal" data-campo="${esc('fat|' + chave)}" value="${esc(p.c['fat|' + chave] || '')}" placeholder="0,00"></label>
+        ${campoValor({ atributos: `data-campo="${esc('fat|' + chave)}"`, valor: p.c['fat|' + chave] || '', negativo: true })}</label>
       <button class="botao-borda" data-acao="ajustar" data-chave="${esc(chave)}">${aj ? 'Refazer o ajuste' : 'Gravar o ajuste'}</button></div>`;
   }).join('')).join('');
   return `<p class="explica">Cada fatura ainda não paga no dia da troca recebe um ajuste para chegar ao total do banco. O ajuste entra na fatura e no limite, mas não conta como gasto de nenhuma categoria e não mexe em quem deve a quem: essas compras já foram contadas no Balance.</p>${blocos || '<p class="vazio">Nenhum cartão cadastrado.</p>'}`;
@@ -157,10 +162,10 @@ function etapaFaturas(app, p) {
 function etapaDivida(app, p) {
   const cfg = app.ctx.config;
   if (!p.c.quemDeve) p.c.quemDeve = cfg.dividaInicial < 0 ? 'Eduardo' : 'Geovana';
-  if (p.c.divida === undefined) p.c.divida = cfg.dividaInicial ? String(Math.abs(cfg.dividaInicial).toFixed(2)).replace('.', ',') : '';
+  if (p.c.divida === undefined) p.c.divida = cfg.dividaInicial ? paraCampo(Math.abs(cfg.dividaInicial)) : '';
   return `<p class="explica">O número que o Balance mostra no dia da troca: quem deve a quem, e quanto.</p>
     <div class="cartao"><span class="lbl">Quem devia</span>${pilulas(p, 'quemDeve', [['Geovana', 'A Geovana devia ao Eduardo'], ['Eduardo', 'O Eduardo devia à Geovana']])}
-      ${entrada(p, 'divida', 'Quanto', 'inputmode="decimal" placeholder="0,00"')}
+      ${entradaValor(p, 'divida', 'Quanto')}
       <button class="botao medio" data-acao="gravar-divida">Gravar</button></div>`;
 }
 
@@ -228,7 +233,7 @@ export const acoes = {
     if (p.etapa === 1 && ponto(app) !== pontoAntes) oferecerDataDasContas(app);
   },
   'add-conta'(app) {
-    const p = estado(app), nome = (p.c.nome || '').trim(), saldo = lerNumero(p.c.saldo);
+    const p = estado(app), nome = (p.c.nome || '').trim(), saldo = lerNumero(p.c.saldo || (p.c.tipo === 'Reserva' ? '0' : ''));
     if (!nome) return falha(app, 'Falta o nome da conta.');
     if (app.ctx.contas[nome] || app.ctx.cartoes[nome]) return falha(app, 'Já existe uma conta ou um cartão com esse nome.');
     if (saldo === null) return falha(app, 'Digite o saldo, mesmo que seja 0,00.');

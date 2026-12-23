@@ -22,7 +22,7 @@
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-06.5';
+var VERSAO_DO_SCRIPT = '2026-12-23.1';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -592,9 +592,11 @@ function ler(req) {
   return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, abas: montarDiferenca(t, req.grupos) };
 }
 
-// Depois de colar um script novo: instala o gatilho que faltar e cria a coluna
-// nova, sem precisar rodar nada no menu. Roda uma vez por versão.
+// Depois de colar um script novo: instala o gatilho que faltar, cria a coluna
+// nova e completa listas e configurações, sem precisar rodar nada no menu. Cada
+// parte roda uma vez por versão.
 var GATILHOS_VERSAO = '2';
+var CADASTROS_VERSAO = '1';
 function manterAtualizado(ss) {
   var props = PropertiesService.getScriptProperties();
   if (props.getProperty('GATILHOS') !== GATILHOS_VERSAO) {
@@ -606,6 +608,36 @@ function manterAtualizado(ss) {
       registrar('instalar gatilhos', e);
     }
   }
+  if (props.getProperty('CADASTROS') !== CADASTROS_VERSAO) {
+    try {
+      listasFixasDaAba(ss, 'contas');
+      if (completarConfiguracoes(lerAba(ss, 'configuracoes'))) { SpreadsheetApp.flush(); marcarMudanca(); }
+      props.setProperty('CADASTROS', CADASTROS_VERSAO);
+    } catch (e) {
+      registrar('completar os cadastros', e);
+    }
+  }
+}
+
+// Põe de novo as listas fixas de uma aba, quando uma versão nova traz uma opção
+// a mais (o tipo "Reserva" das contas).
+function listasFixasDaAba(ss, nome) {
+  var sh = ss.getSheetByName(DEF[nome].aba);
+  if (!sh) return;
+  var mapa = mapearCabecalho(sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), 1)).getValues()[0], DEF[nome]).mapa;
+  Object.keys(LISTAS_FIXAS[nome]).forEach(function (campo) {
+    if (mapa[campo] === undefined) return;
+    sh.getRange(2, mapa[campo] + 1, Math.max(sh.getMaxRows() - 1, 1), 1).setDataValidation(listaFixa(LISTAS_FIXAS[nome][campo]));
+  });
+}
+
+// Configuração que a planilha ainda não tem entra no fim da aba, com o valor padrão.
+function completarConfiguracoes(t) {
+  var tem = {};
+  t.linhas.forEach(function (l) { tem[normalizarCabecalho(l.chave)] = true; });
+  var faltam = Regras.CONFIGS.filter(function (c) { return !tem[normalizarCabecalho(c.rotulo)]; });
+  acrescentarLinhas(t, faltam.map(function (c) { return { chave: c.rotulo, valor: c.padrao, explicacao: c.explicacao }; }));
+  return faltam.length;
 }
 
 // Alguma coluna nova ainda não está na planilha?
@@ -978,7 +1010,7 @@ function listaFixa(valores) {
 var LISTAS_FIXAS = {
   lancamentos: { tipo: Regras.TIPOS, deQuem: ['Casal', 'Eduardo', 'Geovana'], situacao: Regras.SITUACOES },
   recorrencias: { tipo: ['despesa', 'receita'], deQuem: ['Casal', 'Eduardo', 'Geovana'], frequencia: ['mensal', 'anual'], valorE: ['fixo', 'estimado'], automatica: ['sim', 'não'] },
-  contas: { tipo: ['conta corrente', 'VR'], dono: Regras.PESSOAS, ativa: ['sim', 'não'] },
+  contas: { tipo: Regras.TIPOS_CONTA, dono: Regras.PESSOAS, ativa: ['sim', 'não'] },
   cartoes: { dono: Regras.PESSOAS, ativo: ['sim', 'não'] },
   categorias: { tipo: ['despesa', 'receita'], ativa: ['sim', 'não'] },
   orcamentos: { dono: Regras.DONOS_ORCAMENTO },
@@ -1043,16 +1075,13 @@ function preparar() {
   if (!t.categorias.linhas.length) {
     acrescentarLinhas(t.categorias, CATEGORIAS_INICIAIS.map(function (c) { return { nome: c[0], tipo: c[1], ativa: 'sim' }; }));
   }
-  var temConfig = {};
-  t.configuracoes.linhas.forEach(function (l) { temConfig[normalizarCabecalho(l.chave)] = true; });
-  acrescentarLinhas(t.configuracoes, Regras.CONFIGS.filter(function (c) { return !temConfig[normalizarCabecalho(c.rotulo)]; }).map(function (c) {
-    return { chave: c.rotulo, valor: c.padrao, explicacao: c.explicacao };
-  }));
+  completarConfiguracoes(t.configuracoes);
   t.configuracoes.sh.getRange(2, 3, Math.max(1, t.configuracoes.sh.getMaxRows() - 1), 1).setWrap(true);
   atualizarListas(ss);
   destacarProblemas(ss, null, true);
   instalarGatilhos(ss);
   PropertiesService.getScriptProperties().setProperty('GATILHOS', GATILHOS_VERSAO);
+  PropertiesService.getScriptProperties().setProperty('CADASTROS', CADASTROS_VERSAO);
   if (!ss.getSheetByName(ABA_REGISTRO)) criarAbaRegistro(ss);
   marcarMudanca();
   ss.toast('Planilha pronta. Falta definir a chave do casal, no mesmo menu.', 'App financeiro', 8);

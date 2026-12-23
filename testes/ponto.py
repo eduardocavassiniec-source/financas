@@ -47,7 +47,7 @@ with sync_playwright() as pw:
     p.screenshot(path=f'{SAIDA}/02-contas.png', full_page=True)
     p.click('[data-acao="proxima"]')
     # Cartões
-    for nome, dono, limite, fe, ve, conta in [('Nubank Eduardo', 'Eduardo', '12000', '28', '5', 'Inter Eduardo'), ('C6 Geovana', 'Geovana', '6000', '5', '12', 'Nubank Geovana')]:
+    for nome, dono, limite, fe, ve, conta in [('Nubank Eduardo', 'Eduardo', '12.000,00', '28', '5', 'Inter Eduardo'), ('C6 Geovana', 'Geovana', '6.000,00', '5', '12', 'Nubank Geovana')]:
         campo(p, 'nome', nome)
         p.click(f'[data-acao="escolha"][data-campo="dono"][data-valor="{dono}"]')
         campo(p, 'limite', limite); campo(p, 'fechamento', fe); campo(p, 'vencimento', ve)
@@ -60,7 +60,7 @@ with sync_playwright() as pw:
     p.select_option('[data-campo="categoria"]', 'Compras'); p.dispatch_event('[data-campo="categoria"]', 'change')
     p.select_option('[data-campo="cartao"]', 'Nubank Eduardo'); p.dispatch_event('[data-campo="cartao"]', 'change')
     p.fill('[data-campo="dataCompra"]', '2026-10-20'); p.dispatch_event('[data-campo="dataCompra"]', 'change')
-    campo(p, 'total', '3000'); campo(p, 'n', '10')
+    campo(p, 'total', '3.000,00'); campo(p, 'n', '10')
     p.click('[data-acao="add-parcelada"]')
     p.wait_for_timeout(200)
     ok('2 antes da troca' in p.inner_text('#app'), 'parcelada: as 2 parcelas de antes da troca ficam marcadas')
@@ -73,7 +73,7 @@ with sync_playwright() as pw:
     texto = p.inner_text('#app')
     ok('Nubank Eduardo, fatura de dez/2026' in texto and 'Nubank Eduardo, fatura de jan/2027' in texto and 'C6 Geovana, fatura de dez/2026' in texto, 'faturas da troca: dez e jan do Nubank, dez do C6')
     p.fill('[data-campo="fat|Nubank Eduardo|2026-12"]', '1840,20'); p.click('[data-acao="ajustar"][data-chave="Nubank Eduardo|2026-12"]'); p.wait_for_timeout(200)
-    p.fill('[data-campo="fat|Nubank Eduardo|2027-01"]', '1100'); p.click('[data-acao="ajustar"][data-chave="Nubank Eduardo|2027-01"]'); p.wait_for_timeout(200)
+    p.fill('[data-campo="fat|Nubank Eduardo|2027-01"]', '1.100,00'); p.click('[data-acao="ajustar"][data-chave="Nubank Eduardo|2027-01"]'); p.wait_for_timeout(200)
     p.fill('[data-campo="fat|C6 Geovana|2026-12"]', '860,40'); p.click('[data-acao="ajustar"][data-chave="C6 Geovana|2026-12"]'); p.wait_for_timeout(200)
     p.click('[data-acao="proxima"]')
     # Dívida

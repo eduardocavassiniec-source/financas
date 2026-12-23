@@ -138,7 +138,7 @@ export function opcoesSelect(lista, atual, vazio) {
 }
 
 // O que a conta é, em uma palavra: conta, cartão ou VR.
-export function tipoDaConta(c) { return c.ehCartao ? 'cartão' : c.ehVR ? 'VR' : 'conta'; }
+export function tipoDaConta(c) { return c.ehCartao ? 'cartão' : c.ehVR ? 'VR' : c.ehReserva ? 'reserva' : 'conta'; }
 export function doDono(dono) { return dono === 'Geovana' ? 'da Geovana' : 'do ' + dono; }
 const nomeDiz = (c, palavra) => c.nome.toLowerCase().split(/\s+/).includes(palavra.toLowerCase());
 // Só o que o nome ainda não diz: "conta do Eduardo", "da Geovana", ou nada.
@@ -148,11 +148,12 @@ export function complementoDaConta(c) {
 }
 function nomeComTipo(c) { return nomeDiz(c, tipoDaConta(c)) ? c.nome : c.nome + ' · ' + tipoDaConta(c); }
 
-// Contas e cartões para escolher, as da pessoa primeiro.
-export function listaDeContas(app, filtro) {
+// Contas e cartões para escolher, as da pessoa primeiro. A reserva só aparece
+// onde ela serve, que é nas transferências ("comReserva").
+export function listaDeContas(app, filtro, comReserva = false) {
   const ctx = app.ctx;
   const todas = ctx.listaContas.map(c => ({ c, cartao: false })).concat(ctx.listaCartoes.map(c => ({ c, cartao: true })));
-  return todas.filter(x => (x.c.ativa !== false && x.c.ativo !== false) && (!filtro || filtro(x.c, x.cartao)))
+  return todas.filter(x => (x.c.ativa !== false && x.c.ativo !== false) && (comReserva || !x.c.ehReserva) && (!filtro || filtro(x.c, x.cartao)))
     .sort((a, b) => (a.c.dono === app.pessoa ? 0 : 1) - (b.c.dono === app.pessoa ? 0 : 1) || (a.cartao - b.cartao))
     .map(x => ({ valor: x.c.nome, texto: nomeComTipo(x.c), grupo: x.c.dono === app.pessoa ? x.c.dono + ' (você)' : x.c.dono }));
 }
@@ -181,7 +182,7 @@ export function barraVR(app, conta, acao) {
   </button>`;
 }
 
-// Gráfico dos 12 meses: uma barra por mês, saindo da linha do zero, para cima
+// Gráfico mês a mês: uma barra por mês, saindo da linha do zero, para cima
 // quando o saldo previsto é positivo e para baixo quando é negativo. O mês
 // mais apertado leva o nome em negrito. Com "tocar", cada mês é um botão que
 // escolhe o mês (o valor aparece em quem chamou); sem ele, o gráfico só mostra.
@@ -193,18 +194,20 @@ export function graficoDoAno(lt, opcoes = {}) {
   const zero = Math.round(alto * max / faixa);
   const descricao = 'Saldo previsto no fim de cada mês, de ' + R.nomeDoMes(lt.meses[0].mes) + ' a ' + R.nomeDoMes(lt.meses[lt.meses.length - 1].mes) +
     (lt.negativo ? '; ' + R.nomeDoMes(lt.negativo.mes) + ' fica negativo' : '');
-  const colunas = lt.meses.map(x => {
+  const n = lt.meses.length;
+  const colunas = lt.meses.map((x, k) => {
     // Barra de pelo menos 2px quando há valor, para o mês não sumir.
     const h = x.saldo ? Math.max(2, Math.round(alto * Math.abs(x.saldo) / faixa)) : 0;
     const neg = x.saldo < 0;
     const pos = neg ? `top:${zero}px` : `top:${zero - h}px`;
-    const rotulo = esc(mesCurto(x.mes).split('/')[0]);
-    const classe = 'lt-col' + (x.mes === lt.apertado.mes ? ' apertado' : '') + (x.mes === escolhido ? ' escolhido' : '');
+    const mostra = n <= 13 || k % Math.ceil(n / 12) === 0;
+    const rotulo = mostra ? esc(mesCurto(x.mes).split('/')[0]) : '&nbsp;';
+    const classe = 'lt-col' + (x.passado ? ' passado' : '') + (x.mes === lt.apertado.mes ? ' apertado' : '') + (x.mes === escolhido ? ' escolhido' : '');
     const barra = `<span class="lt-area" style="height:${alto}px"><span class="lt-barra${neg ? ' neg' : ''}" style="${pos};height:${h}px"></span></span><span class="lt-rotulo">${rotulo}</span>`;
     return opcoes.tocar
       ? `<button class="${classe}" data-acao="lt-mes" data-mes="${esc(x.mes)}" aria-pressed="${x.mes === escolhido}" aria-label="${esc(R.nomeDoMes(x.mes) + ': ' + moeda(x.saldo))}">${barra}</button>`
       : `<span class="${classe}">${barra}</span>`;
   }).join('');
-  return `<div class="lt-grafico" role="${opcoes.tocar ? 'group' : 'img'}" aria-label="${esc(descricao)}">
+  return `<div class="lt-grafico${n > 18 ? ' fino' : ''}" style="--n:${n}" role="${opcoes.tocar ? 'group' : 'img'}" aria-label="${esc(descricao)}">
     <span class="lt-zero" style="top:${zero}px" aria-hidden="true"></span>${colunas}</div>`;
 }

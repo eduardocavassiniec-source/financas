@@ -300,9 +300,11 @@ body.branco, body.branco #app { background: var(--cartao); }
 
 /* Valor grande do lançamento */
 .valor-grande { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 0; }
-.valor-grande .mostra { font-size: 40px; font-weight: 700; letter-spacing: -1px; }
+.valor-grande .mostra { width: 100%; border: 0; padding: 0; background: transparent; outline: none; text-align: center; font-size: 40px; font-weight: 700; letter-spacing: -1px; color: var(--texto); caret-color: var(--verde); }
 .valor-grande .mostra.vazio-valor { color: var(--placeholder); }
-.valor-grande input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.01; border: 0; font-size: 16px; caret-color: transparent; color: transparent; background: transparent; }
+.com-sinal { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+.campo .com-sinal { justify-content: flex-end; }
+.com-sinal .pilula { flex: none; order: -1; }
 
 /* Sugestões de nome */
 .sugestoes { display: flex; flex-direction: column; background: var(--cartao); border-bottom: 1px solid var(--linha); }
@@ -451,18 +453,24 @@ body.atualizando-tela #app > .tela { opacity: .45; pointer-events: none; transit
   #app { background: var(--fundo); box-shadow: 0 0 0 1px var(--linha); }
 }
 
-/* Linha do tempo: 12 colunas, cada uma com a barra do saldo previsto saindo da
+/* Linha do tempo: uma coluna por mês (--n), com a barra do saldo saindo da
    linha do zero. Positivo em verde, negativo no laranja que separa do verde
    também para quem não distingue vermelho e verde (cores conferidas). */
-:root { --lt-neg: #C2410C; }
-@media (prefers-color-scheme: dark) { :root { --lt-neg: #E8733A; } }
-.lt-grafico { position: relative; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 2px; }
+:root { --lt-neg: #C2410C; --lt-guarda: #3B6FB6; --lt-neg-previsto: #F3C9B5; }
+@media (prefers-color-scheme: dark) { :root { --lt-neg: #E8733A; --lt-guarda: #7D8FE0; --lt-neg-previsto: #5A3323; } }
+.lt-grafico { position: relative; display: grid; grid-template-columns: repeat(var(--n, 12), minmax(0, 1fr)); gap: 2px; }
 .lt-zero { position: absolute; left: 0; right: 0; height: 1px; background: var(--cinza-2); pointer-events: none; z-index: 1; }
 .lt-col { display: flex; flex-direction: column; align-items: stretch; min-width: 0; padding: 0; border: 0; background: transparent; border-radius: 6px; }
 button.lt-col { cursor: pointer; }
 .lt-area { position: relative; display: block; }
-.lt-barra { position: absolute; left: 50%; transform: translateX(-50%); width: min(24px, calc(100% - 6px)); background: var(--verde-barra); border-radius: 4px 4px 0 0; }
+.lt-barra { position: absolute; left: 50%; transform: translateX(-50%); width: max(3px, min(24px, calc(100% - 6px))); background: var(--verde-barra); border-radius: 4px 4px 0 0; }
 .lt-barra.neg { background: var(--lt-neg); border-radius: 0 0 4px 4px; }
+/* Como no resto do app: cheio já aconteceu, claro é previsto. Com muitos meses, a
+   barra fica fina e o contorno também, para o claro continuar aparecendo. */
+.lt-col:not(.passado) .lt-barra { background: var(--verde-previsto); box-shadow: inset 0 0 0 1.5px var(--verde-barra); }
+.lt-col:not(.passado) .lt-barra.neg { background: var(--lt-neg-previsto); box-shadow: inset 0 0 0 1.5px var(--lt-neg); }
+.lt-grafico.fino .lt-col:not(.passado) .lt-barra { box-shadow: inset 0 0 0 1px var(--verde-barra); }
+.lt-grafico.fino .lt-col:not(.passado) .lt-barra.neg { box-shadow: inset 0 0 0 1px var(--lt-neg); }
 .lt-rotulo { display: block; text-align: center; font-size: 11px; color: var(--texto-2); font-weight: 500; padding-top: 4px; }
 .lt-col.apertado .lt-rotulo { color: var(--texto); font-weight: 700; }
 .lt-col.escolhido { background: var(--cinza); }
@@ -492,22 +500,40 @@ button.lt-col { cursor: pointer; }
 .lin-mes .num { font-weight: 500; }
 .lin-mes .num.negativo { font-weight: 700; }
 
-/* Cascata da tela Próximos 12 meses: em cada mês, a barra verde sobe com o que
+/* Cascata da tela Mês a mês: em cada mês, a barra verde sobe com o que
    entra, a laranja desce com o que sai e o ponto marca o saldo; a linha liga os
    pontos. Colunas sem vão, para a linha passar no meio de cada uma. */
 .lt-es { white-space: nowrap; }
-.cas-legenda { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--texto-2); }
+.cas-legenda { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--texto-2); }
 .cas-legenda > span { display: flex; align-items: center; gap: 5px; }
 .cas-chave { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
 .cas-chave-linha { display: inline-block; width: 16px; height: 2px; background: var(--texto); position: relative; }
 .cas-chave-linha::after { content: ''; position: absolute; left: 5px; top: -3px; width: 6px; height: 6px; border-radius: 50%; background: var(--texto); }
-.lt-cascata { position: relative; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); }
+/* Até 15 meses cabem na tela (com 14 e 15, o nome do mês fica um pouco menor).
+   Com mais, as colunas ficam largas e o gráfico desliza para o lado. */
+.lt-rola { overflow-x: auto; margin: 0 -16px; padding: 0 16px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.lt-rola::-webkit-scrollbar { display: none; }
+.lt-cascata { position: relative; display: grid; grid-template-columns: repeat(var(--n, 12), minmax(var(--coluna, 21px), 1fr)); min-width: 100%; width: max-content; }
+@supports (width: max-content) { .lt-cascata { width: auto; min-width: calc(var(--n, 12) * var(--coluna, 21px)); } }
+.lt-cascata.justa { --coluna: 19px; }
+.lt-cascata.justa .lt-rotulo { font-size: 10px; }
+/* A borda invisível guarda o respiro no fim do gráfico: o Safari não conta o padding dali. */
+.lt-cascata.larga { --coluna: 26px; min-width: calc(var(--n) * 26px + 16px); border-right: 16px solid transparent; margin-right: -16px; }
+.lt-cascata .lt-col { position: relative; }
+.lt-passado { position: absolute; z-index: 0; left: 0; top: -6px; bottom: 0; background: var(--fundo); border-radius: 8px; }
+.lt-ano { display: block; font-size: 10px; font-weight: 500; color: var(--texto-2); }
 .cas-linha { position: absolute; left: 0; top: 0; width: 100%; z-index: 2; pointer-events: none; overflow: visible; }
 .cas-linha polyline { fill: none; stroke: var(--texto); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .cas-barra { position: absolute; width: min(10px, calc(50% - 3px)); z-index: 1; }
 .cas-entra { background: var(--verde-barra); }
 .cas-sai { background: var(--lt-neg); }
+.cas-guarda { background: var(--lt-guarda); }
 .lt-area .cas-entra { left: calc(50% - 1px - min(10px, calc(50% - 3px))); border-radius: 3px 3px 0 0; }
-.lt-area .cas-sai { left: calc(50% + 1px); border-radius: 0 0 3px 3px; }
+.lt-area .cas-sai, .lt-area .cas-guarda { left: calc(50% + 1px); border-radius: 0 0 3px 3px; }
+.lt-area .cas-sai.com-guarda { border-radius: 0; }
+.lt-area .cas-guarda { border-top: 1.5px solid var(--cartao); }
+.cas-linha polyline.prevista { stroke-dasharray: 3 4; }
+.cas-chave-linha.prevista { background: repeating-linear-gradient(90deg, var(--texto) 0 3px, transparent 3px 6px); }
+.cas-chave-linha.prevista::after { display: none; }
 .cas-ponto { position: absolute; left: 50%; width: 8px; height: 8px; border-radius: 50%; background: var(--texto); box-shadow: 0 0 0 2px var(--cartao); transform: translate(-50%, -50%); z-index: 3; }
 .lt-col.escolhido .cas-ponto { box-shadow: 0 0 0 2px var(--cinza); }

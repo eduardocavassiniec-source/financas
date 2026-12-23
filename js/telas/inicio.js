@@ -1,5 +1,5 @@
-// Início: quem deve a quem, saldo das contas e do VR, resumo do mês, os
-// próximos 12 meses, categorias e o que falta pagar e receber.
+// Início: quem deve a quem, saldo das contas e do VR, resumo do mês, o
+// mês a mês, categorias e o que falta pagar e receber.
 
 import { R, esc, moeda, ICONE, dataCurta, nomeMes, mesCurto, maiuscula } from '../formato.js';
 import { linhaMesVisao, barraVR, classeTabela, notaAntesDoPonto, textoDaMedia, nomeDoOrcamento, barraOrcamento, barraDupla, graficoDoAno } from './comum.js';
@@ -46,12 +46,17 @@ function notaDaPrevisao(app, mes, contas, previsto) {
   if (previsto === null) return '';
   let soContas = 0;
   contas.forEach(c => { soContas += R.saldoNoFimDoMes(app.ctx, c.nome, mes) || 0; });
-  let orcamentos = 0;
-  for (let m = app.hoje.slice(0, 7); m <= mes; m = R.somaMesesAoMes(m, 1)) orcamentos += R.saidaDosOrcamentos(app.ctx, m, app.quemVe);
-  const acerto = app.quemVe ? previsto - soContas + orcamentos : 0;
-  const partes = [];
+  let orcamentos = 0, guardar = 0;
+  for (let m = app.hoje.slice(0, 7); m <= mes; m = R.somaMesesAoMes(m, 1)) {
+    orcamentos += R.saidaDosOrcamentos(app.ctx, m, app.quemVe);
+    guardar += R.faltaGuardar(app.ctx, m, app.quemVe);
+  }
+  const acerto = app.quemVe ? previsto - soContas + orcamentos + guardar : 0;
+  const tira = [], partes = [];
+  if (orcamentos) tira.push(app.quemVe ? 'a sua parte do que falta gastar dos orçamentos' : 'o que falta gastar dos orçamentos');
+  if (guardar) tira.push(`<span class="sem-quebra">${moeda(guardar)}</span> que ${app.quemVe ? 'você ainda vai' : 'vocês ainda vão'} guardar`);
   if (acerto) partes.push('conta o que um deve ao outro como acertado');
-  if (orcamentos) partes.push(app.quemVe ? 'já tira a sua parte do que falta gastar dos orçamentos' : 'já tira o que falta gastar dos orçamentos');
+  if (tira.length) partes.push('já tira ' + tira.join(' e '));
   if (!partes.length) return '';
   const quando = mes === app.hoje.slice(0, 7) ? 'O fim do mês ' : 'O previsto ';
   return `<p class="lbl nota-previsao">${quando}${partes.join(' e ')}.</p>`;
@@ -60,11 +65,11 @@ function notaDaPrevisao(app, mes, contas, previsto) {
 function cartaoSaldo(app) {
   const ctx = app.ctx, mesHoje = app.hoje.slice(0, 7);
   const minhas = ctx.listaContas.filter(c => c.ativa && (!app.quemVe || c.dono === app.quemVe));
-  const correntes = minhas.filter(c => !c.ehVR), vrs = minhas.filter(c => c.ehVR);
+  const correntes = minhas.filter(c => !c.ehVR && !c.ehReserva), vrs = minhas.filter(c => c.ehVR);
   // Uma conta: o nome dela embaixo. Várias: a soma, com o detalhe na tela Contas.
   const detalhe = (n, nome) => (n === 1 ? nome : n + ' contas');
   if (app.mes === mesHoje) {
-    if (!minhas.length) return '';
+    if (!correntes.length && !vrs.length) return '';
     let h = '', valores = [];
     if (correntes.length) {
       let hoje = 0, fim = 0;
@@ -153,7 +158,7 @@ function avisos(app, r) {
     : u.nivel === 'perto'
     ? `<div class="aviso">${ICONE.alerta}<span><strong>Gastos de ${mes}</strong> já chegam a ${u.pct}% das receitas, sobram <span class="num">${moeda(u.receitas - u.gastos)}</span></span></div>`
     : '';
-  // O primeiro dos próximos 12 meses que termina negativo, na visão da tela.
+  // O primeiro mês da previsão que termina negativo, na visão da tela.
   const lt = R.linhaDoTempo(app.ctx, app.quemVe);
   const negativo = lt && lt.negativo
     ? `<button class="aviso" data-acao="ir" data-rota="linha-do-tempo">${ICONE.alerta}<span><strong>${esc(maiuscula(R.nomeDoMes(lt.negativo.mes)))}</strong> termina com saldo previsto negativo: <span class="num">${moeda(lt.negativo.saldo)}</span></span></button>` : '';
@@ -215,16 +220,17 @@ function resumo(app, r) {
   </section>`;
 }
 
-// Próximos 12 meses, logo depois do Resumo e só no mês atual: as barras do
-// saldo previsto e o mês mais apertado. Tocar abre a linha do tempo.
-function proximos12(app) {
+// Mês a mês, logo depois do Resumo e só no mês atual: as barras do saldo, do
+// ponto de partida até o último gasto lançado, e o mês mais apertado da
+// previsão. Tocar abre a linha do tempo.
+function mesAMes(app) {
   if (app.mes !== app.hoje.slice(0, 7)) return '';
   const lt = R.linhaDoTempo(app.ctx, app.quemVe);
   if (!lt) return '';
   const a = lt.apertado;
   const plan = lt.planejados === 1 ? ', contando 1 planejado ligado' : lt.planejados > 1 ? ', contando ' + lt.planejados + ' planejados ligados' : '';
-  return `<button class="cartao quadro-ano" data-acao="ir" data-rota="linha-do-tempo" aria-label="Próximos 12 meses, abrir a linha do tempo">
-    <span class="linha"><h2>Próximos 12 meses</h2><span class="seta">${ICONE.avancar}</span></span>
+  return `<button class="cartao quadro-ano" data-acao="ir" data-rota="linha-do-tempo" aria-label="Mês a mês, abrir a linha do tempo">
+    <span class="linha"><h2>Mês a mês</h2><span class="seta">${ICONE.avancar}</span></span>
     ${graficoDoAno(lt, { alto: 72 })}
     <span class="quadro-ano-texto">Mês mais apertado: <strong>${esc(R.nomeDoMes(a.mes))}, <span class="num sem-quebra${a.saldo < 0 ? ' negativo' : ''}">${moeda(a.saldo)}</span></strong>${esc(plan)}</span>
   </button>`;
@@ -329,7 +335,7 @@ export function render(app) {
     ${cartaoSaldo(app)}
     ${avisos(app, r)}
     ${resumo(app, r)}
-    ${proximos12(app)}
+    ${mesAMes(app)}
     ${categorias(app, r)}
     ${falta(app)}
   </div>`;

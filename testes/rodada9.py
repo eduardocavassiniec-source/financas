@@ -100,14 +100,14 @@ def meses_da_lista(p):
         res.append((b.get_attribute('data-mes'), saldo, entra, sai))
     return res
 
-def fecha(p, rotulo):
-    hoje = cent(T(p, '.lt-cab > div:first-child'))
+# O primeiro mês começa no saldo de partida das contas da visão.
+def fecha(p, rotulo, partida):
     meses = meses_da_lista(p)
-    anterior, pior = hoje, 0
+    anterior, pior = partida, 0
     for mes_, saldo, entra, sai in meses:
         pior = max(pior, abs(anterior + entra - sai - saldo))
         anterior = saldo
-    ok(len(meses) == 12 and pior <= 1, f'{rotulo}: em todo mês, o saldo anterior mais o que entra menos o que sai dá o saldo (diferença máxima {pior} centavo)')
+    ok(len(meses) == 11 and pior <= 1, f'{rotulo}: em todo mês, o saldo anterior mais o que entra menos o que sai dá o saldo (diferença máxima {pior} centavo)')
     return meses
 
 def geometria(p, rotulo):
@@ -121,45 +121,45 @@ def geometria(p, rotulo):
         if c['eAlto'] > 2: erro = max(erro, abs(c['eTopo'] - c['sTopo']))
         if c['sAlto'] > 2: erro = max(erro, abs(c['sBase'] - c['ponto']))
         if i and c['eAlto'] > 2: erro = max(erro, abs(c['eBase'] - g[i - 1]['ponto']))
-    ok(len(g) == 12 and erro <= 1.5, f'{rotulo}: cada mês sobe do saldo anterior, desce até o ponto do saldo (erro máximo {erro:.1f}px)')
+    ok(len(g) == 11 and erro <= 1.5, f'{rotulo}: cada mês sobe do saldo anterior, desce até o ponto do saldo (erro máximo {erro:.1f}px)')
 
 with sync_playwright() as pw:
     nav = pw.chromium.launch(executable_path='/usr/bin/google-chrome')
     c, edu = celular(nav)
 
     # O quadro do Início continua com as barras simples.
-    ok(len(edu.query_selector_all('.quadro-ano .lt-barra')) == 12 and edu.query_selector('.quadro-ano .cas-barra') is None, 'Início: o quadro continua com as barras simples')
+    ok(len(edu.query_selector_all('.quadro-ano .lt-barra')) == 11 and edu.query_selector('.quadro-ano .cas-barra') is None, 'Início: o quadro continua com as barras simples')
 
     ir(edu, 'linha-do-tempo')
-    ok(len(edu.query_selector_all('.lt-cascata .lt-col')) == 12 and len(edu.query_selector_all('.lt-cascata .cas-entra')) == 12
-       and len(edu.query_selector_all('.lt-cascata .cas-sai')) == 12 and len(edu.query_selector_all('.lt-cascata .cas-ponto')) == 12, 'cascata: 12 meses, cada um com entra, sai e o ponto do saldo')
-    ok(edu.query_selector('.lt-cascata .cas-linha polyline') is not None and T(edu, '.cas-legenda') == 'entra\nsai\nsaldo', 'cascata: a linha do saldo e a legenda')
-    nota = T(edu, '[aria-label="Saldo previsto"] > p.lbl:last-child')
+    ok(len(edu.query_selector_all('.lt-cascata .lt-col')) == 11 and len(edu.query_selector_all('.lt-cascata .cas-entra')) == 11
+       and len(edu.query_selector_all('.lt-cascata .cas-sai')) == 11 and len(edu.query_selector_all('.lt-cascata .cas-ponto')) == 11, 'cascata: 11 meses, cada um com entra, sai e o ponto do saldo')
+    ok(edu.query_selector('.lt-cascata .cas-linha polyline') is not None and T(edu, '.cas-legenda') == 'entra\nsai\nsaldo\nprevisto', 'cascata: a linha do saldo e a legenda')
+    nota = T(edu, '[aria-label="Saldo mês a mês"] > p.lbl:last-child')
     ok('Cada mês começa no saldo do anterior' in nota and 'a compra no cartão conta no mês em que a fatura é paga' in nota.lower() and 'não batem com o Resumo do mês' in nota, 'a nota explica a cascata e a diferença com o Resumo do mês')
-    meses = fecha(edu, 'Casal')
+    meses = fecha(edu, 'Casal', 1171250)
     geometria(edu, 'Casal')
     # Em cima, o último mês com o que entra e sai; tocar em julho mostra julho.
-    nov = meses[-1]
+    ult = meses[-1]
     cab = T(edu, '.lt-cab .direita')
-    ok('fim de nov/2027' in cab and todos_cent(cab) == [nov[1], nov[2], nov[3]], f'em cima: saldo, entra e sai do último mês ({cab!r})')
+    ok('fim de out/2027' in cab and todos_cent(cab) == [ult[1], ult[2], ult[3]], f'em cima: saldo, entra e sai do último mês ({cab!r})')
     edu.click('[data-acao="lt-mes"][data-mes="2027-07"]'); edu.wait_for_timeout(300)
     jul = next(m for m in meses if m[0] == '2027-07')
     cab = T(edu, '.lt-cab .direita')
     ok('fim de jul/2027' in cab and todos_cent(cab) == [jul[1], jul[2], jul[3]] and jul[3] > jul[2], 'tocar em julho: o saldo e o que sai a mais por causa da viagem')
-    ok('julho de 2027: entra' in (edu.get_attribute('[data-acao="lt-mes"][data-mes="2027-07"]', 'aria-label') or ''), 'cada mês do gráfico se descreve para o leitor de tela')
+    ok('julho de 2027, previsto: entra' in (edu.get_attribute('[data-acao="lt-mes"][data-mes="2027-07"]', 'aria-label') or ''), 'cada mês do gráfico se descreve para o leitor de tela')
     edu.screenshot(path=f'{SAIDA}/01-cascata.png', full_page=True)
 
     # Desligar a viagem tira os R$ 100.000 da saída de julho.
     edu.click('.lt-plan [data-acao="ligar"][data-codigo="PVIAGEM23"]'); esperar_salvar(edu)
     jul2 = next(m for m in meses_da_lista(edu) if m[0] == '2027-07')
     ok(jul[3] - jul2[3] == 10000000 and jul2[2] == jul[2], 'sem a viagem, julho sai R$ 100.000,00 a menos')
-    fecha(edu, 'Casal sem a viagem')
+    fecha(edu, 'Casal sem a viagem', 1171250)
     edu.click('.lt-plan [data-acao="ligar"][data-codigo="PVIAGEM23"]'); esperar_salvar(edu)
 
     # Visão Eu das duas pessoas.
     edu.click('[data-acao="visao"][data-valor="eu"]'); edu.wait_for_timeout(400)
-    ok('é entrada para quem recebe e saída para quem paga' in T(edu, '[aria-label="Saldo previsto"]'), 'Eu: a nota do acerto')
-    fecha(edu, 'Eduardo')
+    ok('o que um deve ao outro entra como acertado' in T(edu, '[aria-label="Saldo mês a mês"]'), 'Eu: a nota do acerto')
+    fecha(edu, 'Eduardo', 700010)
     geometria(edu, 'Eduardo')
     edu.screenshot(path=f'{SAIDA}/02-cascata-eu.png', full_page=True)
     edu.click('[data-acao="visao"][data-valor="casal"]'); edu.wait_for_timeout(300)
@@ -167,7 +167,7 @@ with sync_playwright() as pw:
     c, geo = celular(nav, 'Geovana')
     geo.click('[data-acao="visao"][data-valor="eu"]'); geo.wait_for_timeout(300)
     ir(geo, 'linha-do-tempo')
-    fecha(geo, 'Geovana')
+    fecha(geo, 'Geovana', 471240)
     c.close()
 
     # Escuro, 360.

@@ -2,6 +2,7 @@
 // previsto, pagar e ajustar fatura, ajustar saldo.
 
 import { R, esc, moeda, dataBR, dataCurta, mesCurto, nomeMes, lerNumero, rotuloData } from './formato.js';
+import { campoValor, textoDeCentavos } from './valor.js';
 import * as Lancar from './telas/lancar.js';
 import { listaDeContas, opcoesSelect } from './telas/comum.js';
 import * as Dados from './dados.js';
@@ -48,6 +49,7 @@ export function folhaDoItem(app, codigo) {
     b.push(botao('mudar-mes', 'Mudar só este mês'));
     b.push(botao('mudar-adiante', 'Mudar daqui em diante'));
     b.push(botao('encerrar', 'Encerrar a recorrência a partir daqui', 'botao-borda perigo'));
+    b.push(botao('apagar-rec', 'Apagar a recorrência', 'botao-borda perigo'));
   } else if (it.compra) {
     b.push(botao('editar-linha', 'Editar só esta parcela'));
     b.push(botao('editar-compra', 'Editar a compra inteira'));
@@ -75,6 +77,7 @@ export function folhaDoItem(app, codigo) {
       'mudar-mes': () => { app.fecharFolha(); Lancar.ocorrencia(app, it, 'mes'); },
       'mudar-adiante': () => { app.fecharFolha(); Lancar.ocorrencia(app, it, 'adiante'); },
       encerrar: () => encerrar(app, it),
+      'apagar-rec': () => apagarRecorrencia(app, it._rec),
       'editar-linha': () => { app.fecharFolha(); Lancar.editar(app, it.codigo, 'linha'); },
       'editar-compra': () => { app.fecharFolha(); Lancar.editar(app, it.codigo, 'compra'); },
       estornar: () => { app.fecharFolha(); Lancar.novo(app, { estornoDe: it.codigo }); },
@@ -113,6 +116,34 @@ function encerrar(app, it) {
   });
 }
 
+// Apagar a recorrência, para a que foi criada errada: com os lançamentos que ela
+// criou ou só a regra. As regras que ela substituiu ("Mudar daqui em diante") vão
+// junto; as que vieram depois ficam. Lançamento que ainda não aconteceu sai sempre.
+export function apagarRecorrencia(app, rec) {
+  const ctx = app.ctx;
+  const regras = R.cadeia(rec, ctx.recsPorCodigo).map(c => c && ctx.todasRecs.find(r => r.codigo === c)).filter(Boolean);
+  if (!regras.length) { app.recado('Essa recorrência não está mais na planilha.'); return; }
+  const codigos = regras.map(r => r.codigo);
+  const criados = ctx.todas.filter(l => codigos.includes(l.recorrencia)).sort((a, b) => (a.data < b.data ? -1 : 1));
+  const feitos = criados.filter(l => !(l.situacao === 'previsto' && l.data > app.hoje));
+  const nome = (rec._bruta || rec).nome || 'a recorrência';
+  const n = feitos.length, soma = feitos.reduce((s, l) => s + R.cent(l.valor), 0);
+  const resumo = n === 1 ? `Ela criou 1 lançamento, em ${dataBR(feitos[0].data)}, de ${moeda(soma)}.`
+    : `Ela criou ${n} lançamentos, de ${dataBR(n ? feitos[0].data : '')} a ${dataBR(n ? feitos[n - 1].data : '')}, somando ${moeda(soma)}.`;
+  const apagarCom = linhas => {
+    app.fecharFolha();
+    app.apagarComDesfazer(linhas, regras);
+    if (app.rota === 'recorrencia') { app.formRec = null; app.voltar('recorrencias'); }
+  };
+  app.abrirFolha({
+    html: `<h2>Apagar ${esc(nome)}?</h2><p class="explica">${n ? resumo : 'Ela ainda não criou nenhum lançamento.'} Os meses previstos somem.</p>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        ${n ? botao('so-regra', n === 1 ? 'Apagar e deixar o lançamento' : 'Apagar e deixar os ' + n + ' lançamentos') + botao('tudo', n === 1 ? 'Apagar com o lançamento' : 'Apagar com os ' + n + ' lançamentos', 'botao-borda perigo') : botao('tudo', 'Apagar', 'botao medio perigo')}
+        <button class="botao-texto" data-acao="fechar-folha">Cancelar</button></div>`,
+    acoes: { 'so-regra': () => apagarCom(criados.filter(l => !feitos.includes(l))), tudo: () => apagarCom(criados) }
+  });
+}
+
 /* ------------------------------------------------------- confirmar previsto */
 
 // A regra de onde o previsto veio, se ele veio de uma recorrência.
@@ -132,7 +163,7 @@ export function dataDaConfirmacao(app, it) {
 
 export function confirmar(app, it) {
   if (it.planejado) { confirmarPlanejado(app, it._plano); return; }
-  const valorInicial = (R.cent(it.valor) / 100).toFixed(2).replace('.', ',');
+  const valorInicial = textoDeCentavos(R.cent(it.valor));
   const rec = regraDoItem(app, it);
   const recebe = it.tipo === 'receita';
   let data = dataDaConfirmacao(app, it);
@@ -143,14 +174,14 @@ export function confirmar(app, it) {
     html: `<div><h2>${recebe ? 'Confirmar que recebeu' : 'Confirmar que pagou'}</h2>
       <p class="lbl">${esc(it.nome)} · ${esc(it.conta)}${it.estimado ? ' · valor estimado pela média' : ''}</p></div>
       <label class="campo-coluna" style="padding:0"><span class="lbl">Valor de verdade</span>
-      <input class="entrada num" inputmode="decimal" data-folha="valor" value="${esc(valorInicial)}"></label>
+      ${campoValor({ atributos: 'data-folha="valor"', valor: valorInicial })}</label>
       <div class="form"><label class="campo"><span class="rot">${recebe ? 'Quando entrou' : 'Quando saiu'}</span>
         <span class="val"><span data-folha="data-texto">${esc(rotuloData(data, app.hoje))}</span><span class="ajuda" data-folha="data-ajuda">${esc(ajuda())}</span></span>
         <input class="sobre" type="date" data-folha="data" value="${esc(data)}" aria-label="${recebe ? 'Quando entrou' : 'Quando saiu'}"></label></div>
       <p class="erro-texto" data-folha="erro"></p>
       <button class="botao" data-acao="sim">Confirmar</button>`,
     aoMontar: el => {
-      const i = el.querySelector('[data-folha="valor"]'); i.focus(); i.select();
+      const i = el.querySelector('[data-folha="valor"]'); i.focus();
       el.querySelector('[data-folha="data"]').addEventListener('change', ev => {
         if (!R.ehData(ev.target.value)) return;
         data = ev.target.value;
@@ -217,7 +248,7 @@ export function pagarFatura(app, nome, mes) {
     manter: true,
     html: `<div><h2>Pagar a fatura de ${mesCurto(mes)}</h2><p class="lbl">${esc(nome)} · ${f.vencida ? 'venceu em' : 'vence'} ${dataBR(f.vencimento)}</p></div>
       <label class="campo-coluna" style="padding:0"><span class="lbl">Valor pago</span>
-      <input class="entrada num" inputmode="decimal" data-folha="valor" value="${(f.restante / 100).toFixed(2).replace('.', ',')}"></label>
+      ${campoValor({ atributos: 'data-folha="valor"', valor: textoDeCentavos(f.restante) })}</label>
       <label class="campo-coluna" style="padding:0"><span class="lbl">Sai da conta</span>
       <select class="entrada" data-folha="conta">${opcoesSelect(contas, padrao)}</select></label>
       <div class="form"><label class="campo"><span class="rot">Quando pagou</span>
@@ -279,7 +310,7 @@ export function ajustarFatura(app, nome, mes) {
       <p class="explica">Digite o total que o banco mostra nesta fatura. O app grava a diferença como ajuste, que não conta como gasto de nenhuma categoria.</p>
       ${foraTexto}
       <label class="campo-coluna" style="padding:0"><span class="lbl">Total no banco</span>
-      <input class="entrada num" inputmode="decimal" data-folha="valor" placeholder="0,00"></label>
+      ${campoValor({ atributos: 'data-folha="valor"', negativo: true })}</label>
       <p class="erro-texto" data-folha="erro"></p>
       <button class="botao" data-acao="sim">Ajustar</button>`,
     aoMontar: el => el.querySelector('[data-folha="valor"]').focus(),
@@ -309,7 +340,7 @@ export function ajustarSaldo(app, nomeInicial) {
       <label class="campo-coluna" style="padding:0"><span class="lbl">Conta</span>
       <select class="entrada" data-folha="conta">${opcoesSelect(contas, nomeInicial || (contas[0] && contas[0].valor))}</select></label>
       <label class="campo-coluna" style="padding:0"><span class="lbl">Saldo no banco hoje</span>
-      <input class="entrada num" inputmode="decimal" data-folha="valor" placeholder="0,00"></label>
+      ${campoValor({ atributos: 'data-folha="valor"', negativo: true })}</label>
       <p class="lbl" data-folha="app"></p>
       <div data-folha="atrasados"></div>
       <p class="erro-texto" data-folha="erro"></p>
@@ -412,7 +443,7 @@ export function confirmarPlanejado(app, plano) {
     html: `<div><h2>${cartao ? 'Confirmar a compra' : 'Confirmar que pagou'}</h2>
       <p class="lbl">${esc(plano.nome)} · ${esc(plano.conta)} · valor planejado <span class="sem-quebra">${moeda(plano._c)}</span></p></div>
       <label class="campo-coluna" style="padding:0"><span class="lbl">Valor de verdade${cartao ? ', o total da compra' : ''}</span>
-      <input class="entrada num" inputmode="decimal" data-folha="valor" value="${esc((plano._c / 100).toFixed(2).replace('.', ','))}"></label>
+      ${campoValor({ atributos: 'data-folha="valor"', valor: textoDeCentavos(plano._c) })}</label>
       <div class="form">
         <label class="campo"><span class="rot">${cartao ? 'Quando comprou' : 'Quando saiu'}</span>
           <span class="val"><span data-folha="data-texto">${esc(rotuloData(data, app.hoje))}</span><span class="ajuda">planejado para ${esc(dataCurta(plano.data))}</span></span>
@@ -423,7 +454,7 @@ export function confirmarPlanejado(app, plano) {
       <p class="erro-texto" data-folha="erro"></p>
       <button class="botao" data-acao="sim">Confirmar</button>`,
     aoMontar: el => {
-      const v = el.querySelector('[data-folha="valor"]'); v.focus(); v.select();
+      const v = el.querySelector('[data-folha="valor"]'); v.focus();
       const atualizar = () => {
         const d = el.querySelector('[data-folha="dica"]');
         if (!d) return;

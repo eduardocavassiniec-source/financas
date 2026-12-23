@@ -32,6 +32,8 @@ function semear() {
   const cfg = pedir({ chave: CHAVE, acao: 'ler', grupos: {} }).abas.configuracoes.linhas;
   cfg.forEach(l => {
     if (l.chave === 'data do ponto de partida') ops.push({ aba: 'configuracoes', tipo: 'alterar', chave: l.chave, dados: Object.assign({}, l, { valor: '2026-12-01' }), fp: l._fp, grupo: g });
+    // As conferências antigas somam o saldo sem o que cada um guarda; GUARDA=20 liga.
+    if (/^quanto .* guarda /.test(l.chave)) ops.push({ aba: 'configuracoes', tipo: 'alterar', chave: l.chave, dados: Object.assign({}, l, { valor: +(process.env.GUARDA || 0) }), fp: l._fp, grupo: g });
     if (l.chave === 'dívida no ponto de partida') ops.push({ aba: 'configuracoes', tipo: 'alterar', chave: l.chave, dados: Object.assign({}, l, { valor: 626.25 }), fp: l._fp, grupo: g });
   });
   [['Inter Eduardo', 'conta corrente', 'Eduardo', 6920.10], ['Nubank Geovana', 'conta corrente', 'Geovana', 4712.40], ['Carteira', 'conta corrente', 'Eduardo', 80],

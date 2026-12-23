@@ -89,7 +89,7 @@ test('preparar cria as abas, os cabeçalhos, as listas e os gatilhos', () => {
   assert.equal(amb.aba('recorrências').cabecalho()[13], 'lançada até');
   assert.equal(amb.aba('recorrências').cabecalho()[14], 'entra sozinha');
   assert.equal(amb.aba('categorias').getLastRow(), 10);
-  assert.equal(amb.aba('configurações').getLastRow(), 5);
+  assert.equal(amb.aba('configurações').getLastRow(), 7);
   assert.deepEqual(amb.gatilhos.map(g => g.getHandlerFunction()).sort(), ['aoEditar', 'aoMudar', 'rotinaDiaria']);
   // O vermelho das linhas com problema é pintado pelo script, sem formatação condicional.
   assert.equal(amb.aba('lançamentos').regras.length, 0);
@@ -812,6 +812,7 @@ test('cópia da parte 1 guardada no celular, sem a aba de planejados, continua f
 const Dados = await import('../js/dados.js');
 const Cadastros = await import('../js/telas/cadastros.js');
 const Lancar = await import('../js/telas/lancar.js');
+const Acoes = await import('../js/acoes.js');
 
 function telas(edu, hoje) {
   // As telas leem a cópia do celular pelo dados.js, então ela passa a ser a do Eduardo.
@@ -998,4 +999,209 @@ test('compra inteira: a primeira fatura do banco é escolhida na tela e continua
   Lancar.editar(app, edu.vista().lancamentos.find(l => l.compra === 'CW' && l.parcela === '1/12').codigo, 'compra');
   Lancar.aoDigitar(app, { dataset: { campo: 'data' }, value: '2026-06-02' }, { type: 'change' });
   assert.equal(app.form.fat1, '');
+});
+
+/* ------------------------------------------------- pacote 4 (23/12/2026) */
+
+// As ações do Lançar põem o foco no valor; aqui não há tela.
+Object.assign(globalThis.document = globalThis.document || { getElementById: () => null, querySelectorAll: () => [] }, { querySelector: () => null });
+
+const ROTULO_E = 'quanto o Eduardo guarda (% das receitas)', ROTULO_G = 'quanto a Geovana guarda (% das receitas)';
+
+// Deixa a planilha como a versão anterior do script a deixou: sem as duas
+// configurações novas, com a lista antiga de tipos e sem a marca desta versão.
+function voltarParaScriptAntigo(amb) {
+  const cfg = amb.aba('configurações');
+  for (let r = cfg.getLastRow(); r > 1; r--) if ([ROTULO_E, ROTULO_G].includes(cfg.linha(r)[0])) cfg.deleteRow(r);
+  amb.aba('contas').validacoes = [];
+  delete amb.props.CADASTROS;
+}
+
+test('script novo na planilha antiga: a primeira conversa completa as configurações e a lista de tipos, uma vez só', () => {
+  const { amb, edu, geo } = montar();
+  edu.fazer([S.opInserir('lancamentos', despesa(), 'g1')]);
+  edu.enviar();
+  voltarParaScriptAntigo(amb);
+  edu.ler(); geo.ler();
+  voltarParaScriptAntigo(amb);
+  assert.equal(edu.linha('configuracoes', ROTULO_E).valor, 20);
+  const antes = {};
+  amb.planilha.getSheets().forEach(a => { antes[a.getName()] = JSON.stringify(a.dados); });
+  const linhas = amb.aba('configurações').getLastRow();
+  // Gravar também completa, na mesma vez.
+  geo.fazer([S.opInserir('lancamentos', despesa({ codigo: 'LX', nome: 'Feira' }), 'g2')]);
+  assert.deepEqual(geo.enviar().conflitos, []);
+  assert.equal(amb.aba('configurações').getLastRow(), linhas + 2);
+  assert.deepEqual([geo.linha('configuracoes', ROTULO_E).valor, geo.linha('configuracoes', ROTULO_G).valor], [20, 20]);
+  const tipo = amb.aba('contas').validacoes.find(v => v.c === col(amb, 'contas', 'tipo'));
+  assert.deepEqual(Array.from(tipo.v.lista), ['conta corrente', 'VR', 'Reserva']);
+  ['recorrências', 'contas', 'cartões', 'categorias', 'planejados'].forEach(n => assert.equal(JSON.stringify(amb.aba(n).dados), antes[n], 'a aba ' + n + ' não muda'));
+  // O outro celular recebe as linhas novas, e nada se repete depois.
+  edu.ler();
+  assert.equal(edu.linha('configuracoes', ROTULO_G).valor, 20);
+  amb.editar('configurações', linhas + 1, 2, [[0]]);
+  edu.ler(); geo.ler(); amb.contexto.rotinaDiaria(); edu.ler();
+  assert.equal(amb.aba('configurações').getLastRow(), linhas + 2);
+  assert.equal(R.configDasLinhas(edu.vista().configuracoes).guardaE, 0, 'o valor mudado à mão fica');
+  assert.equal(amb.aba('registro') ? amb.aba('registro').getLastRow() : 1, 1, 'nada no registro de erros');
+});
+
+test('conta do tipo Reserva: o app cria, a transferência entra e nada fica vermelho', async () => {
+  const { amb, edu, geo } = montar();
+  const app = telas(edu, '2026-12-04');
+  await relerCopia();
+  const nova = async (nome, dono) => {
+    app.rota = 'conta'; app.partes = ['nova']; app.formCad = null;
+    Cadastros.render(app);
+    Object.assign(app.formCad, { nome, dono, tipo: 'Reserva', saldoInicial: '0,00', dataSaldo: '2026-12-01' });
+    Cadastros.acoes['salvar-cadastro'](app, { dataset: { cartao: '0' } });
+    assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  };
+  await nova('Reserva E', 'Eduardo');
+  edu.fazer([S.opInserir('lancamentos', { codigo: 'LT', data: '2026-12-04', tipo: 'transferência', nome: 'Guardei', categoria: '', valor: 800, conta: 'Inter Eduardo', destino: 'Reserva E',
+    fatura: '', deQuem: '', parteE: '', parteG: '', situacao: 'efetivado', parcela: '', compra: '', recorrencia: '', obs: '' }, 'gt')]);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  geo.ler();
+  const c = geo.ctx('2026-12-04');
+  assert.deepEqual(c.problemas, []);
+  assert.equal(c.contas['Reserva E'].ehReserva, true);
+  assert.equal(R.saldoDaConta(c, 'Inter Eduardo', '2026-12-04'), 420000);
+  assert.equal(R.linhaDoTempo(c, null).hoje, 720000);
+  assert.equal(R.linhaDoTempo(c, null).meses[0].guarda, 80000);
+  assert.equal(amb.aba('contas').cor(amb.aba('contas').getLastRow(), 1), '#ffffff');
+});
+
+test('configurações: quanto cada um guarda grava pela tela, com ou sem a linha na planilha', async () => {
+  const { amb, edu, geo } = montar();
+  const app = telas(edu, '2026-12-04');
+  const salvar = async muda => {
+    await relerCopia();
+    app.rota = 'configuracoes'; app.partes = []; app.formCfg = null;
+    Cadastros.render(app);
+    Object.assign(app.formCfg, muda);
+    Cadastros.acoes['salvar-config'](app);
+    return gravarDaTela(app, edu);
+  };
+  assert.deepEqual((await salvar({ guardaE: '15', guardaG: '7,5' })).conflitos, []);
+  geo.ler();
+  assert.deepEqual(geo.ctx('2026-12-04').config.guarda, { Eduardo: 15, Geovana: 7.5 });
+  // Tela nova com o script antigo, que ainda não pôs as linhas: a tela põe.
+  const cfg = amb.aba('configurações');
+  for (let r = cfg.getLastRow(); r > 1; r--) if ([ROTULO_E, ROTULO_G].includes(cfg.linha(r)[0])) cfg.deleteRow(r);
+  edu.ler();
+  assert.deepEqual(edu.ctx('2026-12-04').config.guarda, { Eduardo: 20, Geovana: 20 });
+  assert.deepEqual((await salvar({ guardaE: '0' })).conflitos, []);
+  geo.ler();
+  assert.deepEqual(geo.ctx('2026-12-04').config.guarda, { Eduardo: 0, Geovana: 20 });
+});
+
+test('apagar a recorrência com os lançamentos, e o Desfazer põe tudo de volta sem repetir', () => {
+  const { amb, edu, geo } = montar();
+  const regra = { codigo: 'RX', nome: 'Academia', tipo: 'despesa', categoria: 'Assinaturas', valor: 90, conta: 'Nubank Eduardo', deQuem: 'Eduardo', pctE: '', frequencia: 'mensal',
+    inicio: '2026-12-03', fim: '', valorE: 'fixo', anterior: '', lancadaAte: '', obs: '' };
+  edu.fazer([S.opInserir('recorrencias', regra, 'g1')]);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  edu.ler();
+  const criados = () => edu.vista().lancamentos.filter(l => l.recorrencia === 'RX');
+  assert.equal(criados().length, 1, 'no cartão, entrou sozinha');
+  const rec = Object.assign({}, edu.linha('recorrencias', 'RX')), lancs = criados().map(l => Object.assign({}, l));
+  edu.fazer([S.opApagar(edu.estado, 'recorrencias', 'RX', 'g2')].concat(lancs.map(l => S.opApagar(edu.estado, 'lancamentos', l.codigo, 'g2'))));
+  assert.deepEqual(edu.enviar().conflitos, []);
+  edu.ler(); geo.ler();
+  assert.equal(geo.linha('recorrencias', 'RX'), undefined);
+  assert.equal(geo.vista().lancamentos.filter(l => l.recorrencia === 'RX').length, 0, 'não nasce de novo');
+  edu.fazer([S.opInserir('recorrencias', rec, 'g3')].concat(lancs.map(l => S.opInserir('lancamentos', l, 'g3'))));
+  assert.deepEqual(edu.enviar().conflitos, []);
+  edu.ler(); geo.ler();
+  assert.equal(geo.linha('recorrencias', 'RX').nome, 'Academia');
+  assert.equal(criados().length, 1, 'um só, sem repetir');
+  assert.deepEqual(geo.ctx('2026-12-04').problemas, []);
+  // Só a regra: o lançamento fica, sem problema, e janeiro não vem.
+  edu.fazer([S.opApagar(edu.estado, 'recorrencias', 'RX', 'g4')]);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  amb.definirAgora('2027-01-05T09:00:00');
+  edu.ler();
+  assert.equal(criados().length, 1);
+  const c = edu.ctx('2027-01-05');
+  assert.deepEqual(c.problemas, []);
+  assert.deepEqual(R.ocorrenciasVirtuais(c, '2027-01-01', '2027-12-31').filter(i => i.nome === 'Academia'), []);
+});
+
+test('apagar a recorrência só leva o que é dela: regra sem código, regra que já saiu e lançamento deixado antes', () => {
+  const { edu } = montar();
+  const regra = o => Object.assign({ codigo: '', nome: 'Academia', tipo: 'despesa', categoria: 'Assinaturas', valor: 90, conta: 'Inter Eduardo', deQuem: 'Eduardo', pctE: '', frequencia: 'mensal',
+    inicio: '2026-12-01', fim: '', valorE: 'fixo', anterior: '', lancadaAte: '', obs: '', automatica: 'não' }, o);
+  const vista = edu.vista();
+  const comum = despesa({ codigo: 'LCOMUM' });
+  const de = (codigo, recorrencia, o) => despesa(Object.assign({ codigo, nome: 'Academia', deQuem: 'Eduardo', valor: 90, parteE: 90, parteG: 0, recorrencia }, o));
+  const abrir = (recorrencias, lancamentos, qual) => {
+    const feito = { recados: [], folha: null, apagou: null };
+    const ctx = R.criarContexto(S.abasParaRegras(Object.assign({}, vista, { recorrencias, lancamentos })), '2026-12-04');
+    Acoes.apagarRecorrencia({ ctx, hoje: '2026-12-04', rota: 'recorrencias', recado: t => feito.recados.push(t), fecharFolha: () => {}, abrirFolha: f => { feito.folha = f; },
+      apagarComDesfazer: (linhas, regras) => { feito.apagou = [regras.map(r => r.codigo), linhas.map(l => l.codigo)]; } }, qual(ctx));
+    return feito;
+  };
+  // Linha colada na planilha, ainda sem código: nada de levar os lançamentos comuns junto.
+  let f = abrir([regra({})], [comum], ctx => ctx.todasRecs[0]);
+  assert.equal(f.folha, null);
+  assert.deepEqual(f.recados, ['Essa recorrência não está mais na planilha.']);
+  // O outro celular apagou enquanto a tela estava aberta.
+  f = abrir([], [comum], () => ({ codigo: 'RSUMIU', nome: 'Academia', anterior: '' }));
+  assert.equal(f.folha, null);
+  // A regra antiga foi apagada e o lançamento dela ficou: apagar a nova não mexe nele.
+  f = abrir([regra({ codigo: 'RB', anterior: 'RA' })], [comum, de('LA', 'RA'), de('LB', 'RB')], ctx => ctx.recsPorCodigo.RB);
+  assert.match(f.folha.html, /Ela criou 1 lançamento, em 04\/12\/2026/);
+  f.folha.acoes.tudo();
+  assert.deepEqual(f.apagou, [['RB'], ['LB']]);
+  // As duas partes na planilha: vão juntas. Deixando os lançamentos, só o que ainda não aconteceu sai.
+  const linhas = [comum, de('LA', 'RA'), de('LB', 'RB'), de('LC', 'RB', { data: '2027-01-04', situacao: 'previsto' })];
+  f = abrir([regra({ codigo: 'RA', fim: '2026-12-31' }), regra({ codigo: 'RB', anterior: 'RA', inicio: '2027-01-01' })], linhas, ctx => ctx.recsPorCodigo.RB);
+  f.folha.acoes['so-regra']();
+  assert.deepEqual(f.apagou, [['RB', 'RA'], ['LC']]);
+  f.folha.acoes.tudo();
+  assert.deepEqual(f.apagou[1].sort(), ['LA', 'LB', 'LC']);
+});
+
+test('Recebi de volta: grava como estorno do gasto, divide a devolução e não vira receita', () => {
+  const { edu, geo } = montar();
+  const app = telas(edu, '2026-12-04');
+  Lancar.novo(app, {});
+  Lancar.acoes.tipo(app, { dataset: { valor: 'receita' } });
+  assert.match(Lancar.render(app), /Recebi de volta/);
+  Lancar.acoes.volta(app, { dataset: { valor: '1' } });
+  let tela = Lancar.render(app);
+  assert.match(tela, /Valor que voltou/);
+  assert.match(tela, /Categoria do gasto/);
+  assert.ok(!tela.includes('data-negativo') && !tela.includes('data-acao="parcelas"') && !tela.includes('data-acao="repete"'));
+  Object.assign(app.form, { valorCent: 12050, nome: 'Pizzaria', categoria: 'Alimentação', conta: 'Inter Eduardo' });
+  Lancar.acoes.salvar(app);
+  assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  geo.ler();
+  const l = geo.vista().lancamentos.find(x => x.nome === 'Pizzaria'), c = geo.ctx('2026-12-04');
+  assert.deepEqual([l.tipo, l.valor, l.categoria, l.conta, l.deQuem, l.parteE, l.parteG, l.situacao], ['despesa', -120.5, 'Alimentação', 'Inter Eduardo', 'Casal', -60.25, -60.25, 'efetivado']);
+  assert.deepEqual(c.problemas, []);
+  // O dinheiro entrou na conta do Eduardo, e metade é da Geovana.
+  assert.equal(R.saldoDaConta(c, 'Inter Eduardo', '2026-12-04'), 512050);
+  assert.equal(R.divida(c).total, -6025);
+  const mes = R.resumoDoMes(c, '2026-12', null);
+  assert.deepEqual([mes.receitas.total, mes.gastos.total], [0, -12050]);
+  // Voltar para "Dinheiro novo" desfaz o sinal.
+  Lancar.novo(app, {});
+  Lancar.acoes.tipo(app, { dataset: { valor: 'receita' } });
+  Lancar.acoes.volta(app, { dataset: { valor: '1' } });
+  Lancar.acoes.volta(app, { dataset: { valor: '' } });
+  assert.deepEqual([app.form.tipo, app.form.negativo, app.form.deQuem], ['receita', false, 'Eduardo']);
+});
+
+test('reserva escolhida em Transferir não sobra na conta quando o tipo muda', () => {
+  const { edu } = montar();
+  edu.fazer([S.opInserir('contas', { nome: 'Reserva E', tipo: 'Reserva', dono: 'Eduardo', saldoInicial: 0, dataSaldo: '2026-12-01', ativa: 'sim' }, 'gr')]);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  const app = telas(edu, '2026-12-04');
+  Lancar.novo(app, { tipo: 'transferência' });
+  app.form.conta = 'Reserva E';
+  assert.match(Lancar.render(app), /value="Reserva E"/);
+  Lancar.acoes.tipo(app, { dataset: { valor: 'despesa' } });
+  assert.equal(app.form.conta, 'Inter Eduardo');
+  assert.ok(!Lancar.render(app).includes('Reserva E'));
 });

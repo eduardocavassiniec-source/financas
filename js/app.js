@@ -1,5 +1,6 @@
 // Começo do app: estado da tela, rotas, desenho e cliques.
 
+import { ligarCamposDeValor } from './valor.js';
 import * as Dados from './dados.js';
 import { VERSAO } from './config.js';
 import { R, esc, ICONE, hojeSP, horaSP } from './formato.js';
@@ -169,17 +170,21 @@ export const app = {
     this._recado = setTimeout(() => el.remove(), ms);
   },
 
-  // Apaga lançamentos com a chance de voltar atrás por alguns segundos.
-  apagarComDesfazer(linhas) {
+  // Apaga lançamentos (e recorrências) com a chance de voltar atrás por alguns segundos.
+  apagarComDesfazer(linhas, recorrencias = []) {
     const g = this.grupo();
-    const copias = linhas.map(l => Dados.linhaDoServidor('lancamentos', l.codigo) || l._bruta || l).map(b => Object.assign({}, b));
-    Dados.gravar(linhas.map(l => ({ aba: 'lancamentos', tipo: 'apagar', chave: l.codigo, fp: (l._bruta && l._bruta._fp) || '', grupo: g })));
-    this.recado(linhas.length === 1 ? 'Apagado' : linhas.length + ' lançamentos apagados', 6000, {
+    // A linha como está na tela, com a mudança que ainda não saiu do celular.
+    const bruta = (aba, l) => Object.assign({}, l._bruta || Dados.linhaDoServidor(aba, l.codigo) || l);
+    const tudo = recorrencias.map(r => ['recorrencias', r]).concat(linhas.map(l => ['lancamentos', l]));
+    const copias = tudo.map(([aba, l]) => [aba, bruta(aba, l)]);
+    Dados.gravar(tudo.map(([aba, l]) => ({ aba, tipo: 'apagar', chave: l.codigo, fp: (l._bruta && l._bruta._fp) || '', grupo: g })));
+    const um = tudo.length === 1;
+    this.recado(recorrencias.length ? 'Recorrência apagada' : um ? 'Apagado' : linhas.length + ' lançamentos apagados', 6000, {
       rotulo: 'Desfazer',
       fazer: () => {
         const gv = this.grupo();
-        Dados.gravar(copias.map(c => Dados.op.inserir('lancamentos', c, gv)));
-        this.recado(linhas.length === 1 ? 'Voltou' : 'Voltaram');
+        Dados.gravar(copias.map(([aba, c]) => Dados.op.inserir(aba, c, gv)));
+        this.recado(um || recorrencias.length ? 'Voltou' : 'Voltaram');
       }
     });
   },
@@ -598,6 +603,7 @@ async function comecar() {
       app.recado(textoDoConflito(ev.conflitos), 7000);
     }
   });
+  ligarCamposDeValor();
   document.addEventListener('click', cliqueGeral);
   document.addEventListener('input', digitacaoGeral);
   document.addEventListener('change', digitacaoGeral);

@@ -4,6 +4,7 @@
 // edita. Sem a aba no script da planilha, a tela só mostra.
 
 import { R, esc, moeda, dataBR, dataCurta, mesCurto, lerNumero } from '../formato.js';
+import { campoValor, paraCampo } from '../valor.js';
 import { topoVolta, opcoesSelect, listaDeContas } from './comum.js';
 import * as Dados from '../dados.js';
 import * as Acoes from '../acoes.js';
@@ -92,7 +93,7 @@ function abrirForm(app, codigo) {
   const b = p ? dadosDaLinha(p) || {} : {};
   app.formPlan = {
     codigo: p ? p.codigo : '', original: p, nome: b.nome || '', categoria: b.categoria || '',
-    valor: R.ehNumero(b.valor) ? String(b.valor.toFixed(2)).replace('.', ',') : '',
+    valor: paraCampo(b.valor),
     data: R.ehData(b.data) ? b.data : '', conta: b.conta || '',
     parcelas: R.ehNumero(b.parcelas) && b.parcelas >= 1 ? String(b.parcelas) : '1',
     deQuem: ['Casal', 'Eduardo', 'Geovana'].includes(b.deQuem) ? b.deQuem : 'Casal',
@@ -128,7 +129,7 @@ function formulario(app) {
   if (f.erro) h += `<p class="erro-texto">${esc(f.erro)}</p>`;
   h += `<div class="form branco">
       <div class="campo"><span class="rot">Nome</span><input class="texto" data-campo="nome" value="${esc(f.nome)}" placeholder="Viagem de julho, geladeira"></div>
-      <div class="campo"><span class="rot">Valor estimado</span><input class="texto num" inputmode="decimal" data-campo="valor" value="${esc(f.valor)}" placeholder="0,00"></div>
+      <div class="campo"><span class="rot">Valor estimado</span>${campoValor({ classe: 'texto num', atributos: 'data-campo="valor"', valor: f.valor })}</div>
       <label class="campo"><span class="rot">Categoria</span><span class="val"><span>${esc(f.categoria || 'Escolha')}</span></span><select class="sobre" data-campo="categoria">${opcoesSelect(cats, f.categoria, 'Escolha')}</select></label>
       <label class="campo"><span class="rot">Data</span><span class="val"><span>${f.data ? dataBR(f.data) : 'Escolha'}</span>${ajudaData ? `<span class="ajuda">${ajudaData}</span>` : ''}</span><input class="sobre" type="date" data-campo="data" value="${esc(f.data)}" aria-label="Data"></label>
       <label class="campo"><span class="rot">Conta ou cartão</span><span class="val"><span>${esc(f.conta || 'Escolha')}</span>${f.conta ? '' : '<span class="ajuda">no cartão, dá para parcelar</span>'}</span><select class="sobre" data-campo="conta">${opcoesSelect(contas, f.conta, 'Escolha')}</select></label>

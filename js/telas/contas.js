@@ -15,8 +15,9 @@ function linhaConta(app, c, hoje, fim, rotulo, forte) {
 function contas(app) {
   const ctx = app.ctx;
   const lista = ctx.listaContas.filter(c => c.ativa && (!app.quemVe || c.dono === app.quemVe));
-  if (!lista.length) return `<section class="cartao"><h2>Contas</h2><p class="vazio">Nenhuma conta cadastrada. Cadastre em Mais, Contas e cartões.</p></section>`;
-  const correntes = lista.filter(c => !c.ehVR), vrs = lista.filter(c => c.ehVR);
+  // A reserva fica fora daqui: dela, só aparece a transferência nos Lançamentos.
+  const correntes = lista.filter(c => !c.ehVR && !c.ehReserva), vrs = lista.filter(c => c.ehVR);
+  if (!correntes.length && !vrs.length) return `<section class="cartao"><h2>Contas</h2><p class="vazio">Nenhuma conta corrente ou VR. Cadastre em Mais, Contas e cartões.</p></section>`;
   let totHoje = 0, totFim = 0, h = '';
   const valores = [];
   correntes.forEach(c => {

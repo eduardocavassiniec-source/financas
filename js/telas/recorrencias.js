@@ -1,6 +1,8 @@
 // Recorrências: a lista das regras e o formulário de uma regra.
 
 import { R, esc, moeda, dataBR, dataCurta, lerNumero } from '../formato.js';
+import { campoValor, paraCampo } from '../valor.js';
+import { apagarRecorrencia } from '../acoes.js';
 import { topoVolta, opcoesSelect, listaDeContas } from './comum.js';
 
 export const formulario = false;
@@ -59,7 +61,7 @@ function abrirForm(app, codigo) {
   const b = rec ? (rec._bruta || rec) : {};
   app.formRec = {
     codigo: rec ? rec.codigo : '', original: rec, nome: b.nome || '', tipo: b.tipo || 'despesa',
-    valor: R.ehNumero(b.valor) ? String(b.valor.toFixed(2)).replace('.', ',') : '', estimado: b.valorE === 'estimado',
+    valor: paraCampo(b.valor), estimado: b.valorE === 'estimado',
     categoria: b.categoria || '', conta: b.conta || '', deQuem: b.deQuem || 'Casal',
     pct: b.deQuem === 'Casal' && R.ehNumero(b.pctE) ? String(b.pctE).replace('.', ',') : String(ctx.config.divisaoPadrao),
     frequencia: b.frequencia || 'mensal', inicio: R.ehData(b.inicio) ? b.inicio : app.hoje, fim: R.ehData(b.fim) ? b.fim : '',
@@ -90,7 +92,7 @@ function formulario_(app) {
   h += `<div class="seg pequeno" role="group" aria-label="Tipo"><button data-acao="tipo" data-valor="despesa" aria-pressed="${f.tipo === 'despesa'}">Despesa</button><button data-acao="tipo" data-valor="receita" aria-pressed="${f.tipo === 'receita'}">Receita</button></div>
     <div class="form branco">
       <div class="campo"><span class="rot">Nome</span><input class="texto" data-campo="nome" value="${esc(f.nome)}" placeholder="Aluguel, Netflix, Salário"></div>
-      <div class="campo"><span class="rot">Valor</span><input class="texto num" inputmode="decimal" data-campo="valor" value="${esc(f.valor)}" placeholder="0,00"></div>
+      <div class="campo"><span class="rot">Valor</span>${campoValor({ classe: 'texto num', atributos: 'data-campo="valor"', valor: f.valor })}</div>
       <div class="campo"><span class="rot">O valor varia<br><span class="lbl">usa a média dos últimos 12 meses</span></span><button class="chave-liga" role="switch" data-acao="estimado" aria-checked="${f.estimado}" aria-label="O valor varia"><span></span></button></div>
       <label class="campo"><span class="rot">Categoria</span><span class="val"><span>${esc(f.categoria || 'Escolha')}</span></span><select class="sobre" data-campo="categoria">${opcoesSelect(cats, f.categoria, 'Escolha')}</select></label>
       <label class="campo"><span class="rot">Conta ou cartão</span><span class="val"><span>${esc(f.conta || 'Escolha')}</span><span class="ajuda">${f.conta && ctx.cartoes[f.conta] ? 'no cartão entra sozinha na data' : (podeEntrarSozinha(app, f) && f.automatica ? 'entra sozinha na data' : 'na conta fica prevista até alguém confirmar')}</span></span><select class="sobre" data-campo="conta">${opcoesSelect(contas, f.conta, 'Escolha')}</select></label>
@@ -108,7 +110,7 @@ function formulario_(app) {
   if (temLinhas) {
     h += `<div class="form branco"><label class="campo"><span class="rot">Mudança vale a partir de</span><span class="val"><span>${dataBR(f.apartir)}</span><span class="ajuda">antes disso, fica o histórico</span></span><input class="sobre" type="date" data-campo="apartir" value="${esc(f.apartir)}"></label></div>`;
   }
-  if (!nova) h += `<button class="botao-borda perigo" data-acao="encerrar">Encerrar hoje</button>`;
+  if (!nova) h += `<button class="botao-borda perigo" data-acao="encerrar">Encerrar hoje</button><button class="botao-texto" data-acao="apagar-rec" style="color:var(--erro-texto)">Apagar a recorrência</button>`;
   h += `</div><div class="rodape-fixo"><div><button class="botao" data-acao="salvar">Salvar</button></div></div>`;
   return h;
 }
@@ -212,6 +214,7 @@ export const acoes = {
       }
     });
   },
+  'apagar-rec'(app) { apagarRecorrencia(app, app.formRec.original); },
   salvar(app) {
     const f = app.formRec;
     if (!f) return;

@@ -4,6 +4,7 @@
 // um futuro. Num mês passado a tela só mostra: o passado fica como estava.
 
 import { R, esc, moeda, mesCurto, lerNumero } from '../formato.js';
+import { campoValor, textoDeCentavos } from '../valor.js';
 import { topoVolta, linhaMesVisao, textoDaMedia, nomeDoOrcamento, barraOrcamento, barraDupla } from './comum.js';
 import * as Dados from '../dados.js';
 
@@ -133,7 +134,7 @@ function folhaLimite(app, nome, dono, atual) {
     html: `<div><h2>${atual ? 'Mudar o limite do ' + esc(nomeDoOrcamento(app, dono)) : 'Ligar o ' + esc(nomeDoOrcamento(app, dono))}</h2>
         <p class="lbl">${esc(nome)} · vale a partir de ${esc(mesCurto(inicio))}</p></div>
       <label class="campo-coluna" style="padding:0"><span class="lbl">Limite por mês</span>
-        <input class="entrada num" inputmode="decimal" data-folha="limite" placeholder="0,00" value="${atual ? esc((atual._limite / 100).toFixed(2).replace('.', ',')) : ''}"></label>
+        ${campoValor({ atributos: 'data-folha="limite"', valor: atual ? textoDeCentavos(atual._limite) : '' })}</label>
       ${referencia !== null ? `<p class="lbl">Nos 3 meses anteriores, a média desses gastos foi ${esc(moeda(referencia))} por mês.</p>` : ''}
       <p class="explica">${atual ? `Antes de ${esc(mesCurto(inicio))} fica o limite de ${esc(moeda(atual._limite))}, como estava.` : `Entram os gastos de ${esc(nome)} ${esc(quem)}, pelo valor inteiro, não importa quem pagou. O aviso vem em ${R.AVISO_ORCAMENTO}% e quando passa.`}</p>
       <p class="erro-texto" data-folha="erro"></p>

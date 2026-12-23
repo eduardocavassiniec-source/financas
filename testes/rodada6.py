@@ -129,7 +129,7 @@ with sync_playwright() as pw:
     mes(edu, 1)
     edu.click('[data-acao="mudar-limite"][data-dono="Casal"]'); edu.wait_for_timeout(300)
     ok('vale a partir de jan/2027' in edu.inner_text('.folha') and 'R$ 1.800,00, como estava' in edu.inner_text('.folha'), 'mudar em janeiro: vale de jan/2027, antes fica o de antes')
-    limite_na_folha(edu, '2000')
+    limite_na_folha(edu, '2.000,00')
     ok(orcamentos_na_planilha() == [('Alimentação', 'Casal', 1800, '2026-12', '2026-12'), ('Alimentação', 'Casal', 2000, '2027-01', '')],
        f'planilha: a linha antiga termina em dez e a nova começa em jan ({orcamentos_na_planilha()})')
     ok('de R$ 2.000,00' in edu.inner_text('[aria-label="Orçamento dos dois"]'), 'janeiro: limite de R$ 2.000,00')
@@ -162,7 +162,7 @@ with sync_playwright() as pw:
     ok('Lazer' in edu.inner_text('.topo-volta') and 'R$ 0,00' in edu.inner_text('[aria-label="Total da categoria"]'), 'Mais, Categorias, Lazer: abre a tela da categoria sem gasto')
     edu.click('[data-acao="ligar"][data-dono="Eduardo"]'); edu.wait_for_timeout(300)
     ok('Ligar o seu orçamento' in edu.inner_text('.folha'), 'ligar o seu orçamento')
-    limite_na_folha(edu, '150')
+    limite_na_folha(edu, '150,00')
     ir(edu, 'inicio')
     ok(edu.query_selector('.cat-bloco[data-nome="Lazer"]') is None, 'visão Casal: o seu orçamento de Lazer não aparece na lista')
     edu.click('[data-acao="visao"][data-valor="eu"]'); edu.wait_for_timeout(400)

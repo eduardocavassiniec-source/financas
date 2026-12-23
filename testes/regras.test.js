@@ -707,7 +707,8 @@ test('linha do tempo do casal: contas correntes sem o VR, recorrências, faturas
   assert.equal(reais(lt.hoje), 8000);
   assert.deepEqual(meses(lt).slice(0, 4), [['2026-12', 12000], ['2027-01', 15700], ['2027-02', 19400], ['2027-03', 23100]]);
   assert.deepEqual(meses(lt).slice(6, 8), [['2027-06', 35100], ['2027-07', 23100]]);
-  assert.equal(lt.meses[11].mes, '2027-11');
+  // O último gasto lançado que não é recorrência é a viagem, em julho: a linha para ali.
+  assert.deepEqual([lt.meses.length, lt.meses[lt.meses.length - 1].mes], [8, '2027-07']);
   assert.deepEqual([lt.apertado.mes, lt.negativo, lt.planejados], ['2026-12', null, 0]);
   // Sem orçamento, o fim deste mês é o mesmo da tela Contas.
   assert.equal(R.saldoPrevisto(c, '2026-12', null), R.saldoFimDoMes(c, 'Inter Eduardo') + R.saldoFimDoMes(c, 'Nubank Geovana'));
@@ -715,6 +716,8 @@ test('linha do tempo do casal: contas correntes sem o VR, recorrências, faturas
   viagem.ligado = 'não';
   c = ctx(abas, '2026-12-10');
   assert.equal(reais(R.saldoPrevisto(c, '2027-07', null)), 39100);
+  // Sem ela, a linha vai até a fatura da terceira parcela da cadeira.
+  assert.deepEqual(R.linhaDoTempo(c, null).meses.map(x => x.mes), ['2026-12', '2027-01', '2027-02', '2027-03']);
 });
 
 test('linha do tempo: mês mais apertado, primeiro negativo e os planejados que pesam nele', () => {
@@ -786,14 +789,21 @@ test('orçamento na previsão: sem histórico entra tudo, e o previsto do mês n
 
 /* ------------------------- pacote 2: entra e sai na linha do tempo */
 
-// Em todo mês e em toda visão, entra menos sai fecha com a diferença de saldo.
-function confereCascata(c) {
+// Em todo mês e em toda visão, entra menos sai menos guarda fecha com a diferença
+// de saldo. Cada mês começa no saldo do anterior, mais o saldo inicial da conta
+// que começa nele.
+function confereCascata(c, folga = 1) {
   [null, 'Eduardo', 'Geovana'].forEach(pessoa => {
     const lt = R.linhaDoTempo(c, pessoa);
+    if (!lt) return;
+    const contas = c.listaContas.filter(x => x.ativa && !x.ehVR && !x.ehReserva && (!pessoa || x.dono === pessoa));
     lt.meses.forEach((x, i) => {
-      assert.equal(x.inicio, i ? lt.meses[i - 1].saldo : lt.hoje, (pessoa || 'Casal') + ' ' + x.mes + ' início');
-      assert.ok(x.entra >= 0 && x.sai >= 0, (pessoa || 'Casal') + ' ' + x.mes + ' sem negativo');
-      assert.ok(Math.abs(x.inicio + x.entra - x.sai - x.saldo) <= 1, (pessoa || 'Casal') + ' ' + x.mes + ': ' + [x.inicio, x.entra, x.sai, x.saldo].join(' '));
+      const quem = (pessoa || 'Casal') + ' ' + x.mes;
+      const novas = contas.filter(k => k.dataSaldo.slice(0, 7) === x.mes).reduce((s, k) => s + k.saldoInicial, 0);
+      if (i) assert.equal(x.inicio, lt.meses[i - 1].saldo + novas, quem + ' início');
+      assert.ok(x.entra >= 0 && x.sai >= 0 && x.guarda >= 0, quem + ' sem negativo');
+      assert.ok(Math.abs(x.inicio + x.entra - x.sai - x.guarda - x.saldo) <= folga, quem + ': ' + [x.inicio, x.entra, x.sai, x.guarda, x.saldo].join(' '));
+      assert.equal(x.saldo, R.saldoPrevisto(c, x.mes, pessoa), quem + ' saldo');
     });
   });
 }
@@ -827,7 +837,7 @@ test('entra e sai: transferência entre contas correntes não conta; para o VR, 
   confereCascata(c);
 });
 
-test('entra e sai na visão de cada um: o gasto dos dois sai pela parte de cada um, e a dívida de hoje entra no primeiro mês', () => {
+test('entra e sai na visão de cada um: o gasto dos dois sai pela parte de cada um, e a dívida de hoje entra no mês atual', () => {
   const abas = abasBase('2026-12-01');
   lanc(abas, { data: '2026-12-05', nome: 'Mercado', categoria: 'Alimentação', valor: 300, conta: 'Nubank Geovana' });
   lanc(abas, { data: '2026-12-15', nome: 'Luz', categoria: 'Moradia', valor: 200, conta: 'Inter Eduardo', situacao: 'previsto' });
@@ -836,8 +846,8 @@ test('entra e sai na visão de cada um: o gasto dos dois sai pela parte de cada 
   // Hoje: a Geovana deve 150 da cadeira e o Eduardo, 150 do mercado.
   assert.equal(R.divida(c).total, 0);
   const e = R.linhaDoTempo(c, 'Eduardo').meses, g = R.linhaDoTempo(c, 'Geovana').meses;
-  // Dezembro: a luz sai pela metade de cada um.
-  assert.deepEqual([reais(e[0].sai), reais(g[0].sai)], [100, 100]);
+  // Dezembro inteiro: o mercado que a Geovana já pagou e a metade da luz de cada um.
+  assert.deepEqual([reais(e[0].sai), reais(g[0].sai)], [100, 400]);
   // Janeiro: o Eduardo paga a fatura inteira (300) e recebe a metade da segunda parcela (150) da Geovana.
   assert.deepEqual([reais(e[1].entra), reais(e[1].sai), reais(g[1].entra), reais(g[1].sai)], [150, 300, 0, 150]);
   confereCascata(c);
@@ -907,4 +917,181 @@ test('faturas a pagar: a paga sai da lista, a paga em parte fica com o que falta
   assert.equal(reais(R.resumoDoMes(c, '2026-12', 'casal').gastos.total), 70);
   abas.cartoes[0].ativo = 'não';
   assert.deepEqual(resumoFaturas(ctx(abas, '2026-12-22'), '2026-12'), []);
+});
+
+/* ------------------------------------------------- pacote 4 (23/12/2026) */
+
+test('mês a mês: começa no ponto de partida e vai até o último gasto que não é recorrência', () => {
+  const abas = abasBase('2026-11-01');
+  rec(abas, { nome: 'Aluguel', categoria: 'Moradia', conta: 'Inter Eduardo', inicio: '2026-11-10', valor: 1000 });
+  lanc(abas, { data: '2026-11-05', tipo: 'receita', nome: 'Salário', categoria: 'Salário', valor: 4000, conta: 'Inter Eduardo', deQuem: 'Eduardo' });
+  lanc(abas, { data: '2026-11-20', nome: 'Mercado', categoria: 'Alimentação', valor: 700, conta: 'Nubank Geovana', deQuem: 'Geovana' });
+  let c = ctx(abas, '2026-12-10');
+  // Sem parcela nem gasto futuro, para no mês atual: não há mínimo de meses.
+  let lt = R.linhaDoTempo(c, null);
+  assert.deepEqual(lt.meses.map(x => [x.mes, x.passado]), [['2026-11', true], ['2026-12', false]]);
+  // Novembro é o que aconteceu: saldo de partida, o que entrou e o que saiu.
+  assert.deepEqual([lt.meses[0].inicio, lt.meses[0].entra, lt.meses[0].sai, lt.meses[0].saldo].map(reais), [8000, 4000, 700, 11300]);
+  // Doze parcelas: a última cai na fatura que vence em janeiro de 2028.
+  parcelada(abas, { data: '2026-12-29', nome: 'Geladeira', valor: 3600, n: 12, conta: 'Nubank Eduardo' });
+  c = ctx(abas, '2026-12-30');
+  lt = R.linhaDoTempo(c, null);
+  assert.deepEqual([lt.meses[0].mes, lt.meses[lt.meses.length - 1].mes, lt.meses.length], ['2026-11', '2028-01', 15]);
+  assert.equal(lt.meses[lt.meses.length - 1].mes, abas.lancamentos.map(l => l.fatura).sort().pop());
+  confereCascata(c);
+});
+
+test('mês a mês: o que não estica o gráfico', () => {
+  const ultimo = (mexe, pessoa) => {
+    const abas = abasBase('2026-12-01');
+    mexe(abas);
+    return R.ultimoMesComGasto(ctx(abas, '2026-12-10'), pessoa || null);
+  };
+  assert.equal(ultimo(() => {}), '2026-12');
+  // Recorrência que dura anos, receita futura, transferência, estorno e planejado desligado.
+  assert.equal(ultimo(a => rec(a, { nome: 'Escola', conta: 'Inter Eduardo', inicio: '2026-12-05', valor: 100 })), '2026-12');
+  assert.equal(ultimo(a => lanc(a, { data: '2027-06-10', tipo: 'receita', nome: 'Férias', categoria: 'Salário', valor: 100, conta: 'Inter Eduardo', situacao: 'previsto' })), '2026-12');
+  assert.equal(ultimo(a => lanc(a, { data: '2027-06-10', tipo: 'transferência', valor: 100, conta: 'Inter Eduardo', destino: 'VR Eduardo', situacao: 'previsto' })), '2026-12');
+  assert.equal(ultimo(a => lanc(a, { data: '2027-06-10', valor: -100, conta: 'Nubank Eduardo' })), '2026-12');
+  assert.equal(ultimo(a => plan(a, { data: '2027-06-10' })), '2026-12');
+  // Gasto no VR, porque o saldo do gráfico é sem ele, e data digitada errada.
+  assert.equal(ultimo(a => lanc(a, { data: '2027-06-10', valor: 100, conta: 'VR Eduardo', situacao: 'previsto' })), '2026-12');
+  assert.equal(ultimo(a => lanc(a, { data: '2206-06-10', valor: 100, conta: 'Inter Eduardo', situacao: 'previsto' })), '2026-12');
+  // O que estica: gasto com data futura, planejado ligado e a fatura da compra.
+  assert.equal(ultimo(a => lanc(a, { data: '2027-06-10', valor: 100, conta: 'Inter Eduardo', situacao: 'previsto' })), '2027-06');
+  assert.equal(ultimo(a => plan(a, { data: '2027-06-10', ligado: 'sim' })), '2027-06');
+  assert.equal(ultimo(a => plan(a, { data: '2027-06-30', ligado: 'sim', conta: 'Nubank Eduardo', parcelas: 3 })), '2027-10');
+  assert.equal(ultimo(a => lanc(a, { data: '2026-12-30', valor: 100, conta: 'Nubank Eduardo' })), '2027-02');
+  // Na visão de cada um, só o que é da pessoa ou sai da conta dela.
+  const dele = a => lanc(a, { data: '2027-06-10', valor: 100, conta: 'Inter Eduardo', deQuem: 'Eduardo', situacao: 'previsto' });
+  assert.deepEqual([ultimo(dele, 'Eduardo'), ultimo(dele, 'Geovana')], ['2027-06', '2026-12']);
+});
+
+const RESERVA_E = { nome: 'Reserva E', tipo: 'Reserva', dono: 'Eduardo', saldoInicial: 700, dataSaldo: '2026-12-01', ativa: 'sim' };
+const RESERVA_G = { nome: 'Reserva G', tipo: 'Reserva', dono: 'Geovana', saldoInicial: 0, dataSaldo: '2026-12-01', ativa: 'sim' };
+
+test('reserva: fora dos saldos, e a transferência para ela aparece como guardada', () => {
+  const abas = abasBase('2026-12-01');
+  abas.contas.push(Object.assign({}, RESERVA_E));
+  lanc(abas, { data: '2026-12-03', tipo: 'transferência', nome: 'Guardei', valor: 800, conta: 'Inter Eduardo', destino: 'Reserva E' });
+  const c = ctx(abas, '2026-12-10');
+  assert.equal(c.problemas.length, 0);
+  assert.equal(c.contas['Reserva E'].ehReserva, true);
+  assert.equal(reais(R.saldoDaConta(c, 'Reserva E', '2026-12-10')), 1500);
+  assert.equal(reais(R.saldoDaConta(c, 'Inter Eduardo', '2026-12-10')), 4200);
+  const lt = R.linhaDoTempo(c, null);
+  // Os 700 de partida da reserva não entram em lugar nenhum.
+  assert.equal(reais(lt.hoje), 7200);
+  assert.deepEqual([lt.meses[0].inicio, lt.meses[0].entra, lt.meses[0].sai, lt.meses[0].guarda, lt.meses[0].saldo].map(reais), [8000, 0, 0, 800, 7200]);
+  assert.equal(R.divida(c).total, 0);
+  confereCascata(c);
+  // Voltou dinheiro da reserva para a conta: é entrada.
+  lanc(abas, { data: '2026-12-08', tipo: 'transferência', nome: 'Resgate', valor: 300, conta: 'Reserva E', destino: 'Inter Eduardo' });
+  const c2 = ctx(abas, '2026-12-10'), dez = R.linhaDoTempo(c2, 'Eduardo').meses[0];
+  assert.deepEqual([dez.entra, dez.sai, dez.guarda, dez.saldo].map(reais), [300, 0, 800, 4500]);
+  confereCascata(c2);
+});
+
+test('quanto cada um guarda: a porcentagem das receitas, menos o que já foi para a reserva', () => {
+  const abas = abasBase('2026-12-01');
+  abas.config.guardaE = 20; abas.config.guardaG = 10;
+  abas.contas.push(Object.assign({}, RESERVA_E), Object.assign({}, RESERVA_G));
+  rec(abas, { nome: 'Salário', tipo: 'receita', categoria: 'Salário', conta: 'Inter Eduardo', deQuem: 'Eduardo', inicio: '2026-12-05', valor: 5000 });
+  rec(abas, { nome: 'Salário G', tipo: 'receita', categoria: 'Salário', conta: 'Nubank Geovana', deQuem: 'Geovana', inicio: '2026-12-05', valor: 4000 });
+  rec(abas, { nome: 'VR', tipo: 'receita', categoria: 'VR', conta: 'VR Eduardo', deQuem: 'Eduardo', inicio: '2026-12-02', valor: 900 });
+  plan(abas, { nome: 'Sofá', valor: 100, data: '2027-01-20', ligado: 'sim', deQuem: 'Eduardo' });
+  const falta = (c, m) => ['Eduardo', 'Geovana', null].map(p => reais(R.faltaGuardar(c, m, p)));
+  let c = ctx(abas, '2026-12-10');
+  // O VR não conta.
+  assert.deepEqual(falta(c, '2026-12'), [1000, 400, 1400]);
+  assert.deepEqual(falta(c, '2027-01'), [1000, 400, 1400]);
+  assert.deepEqual(R.linhaDoTempo(c, null).meses.map(x => [reais(x.guarda), reais(x.saldo)]), [[1400, 15600], [1400, 23100]]);
+  confereCascata(c);
+  // Já guardou 600 e tem 100 lançados para o fim do mês: faltam 300.
+  lanc(abas, { data: '2026-12-06', tipo: 'transferência', valor: 600, conta: 'Inter Eduardo', destino: 'Reserva E' });
+  lanc(abas, { data: '2026-12-28', tipo: 'transferência', valor: 100, conta: 'Inter Eduardo', destino: 'Reserva E', situacao: 'previsto' });
+  c = ctx(abas, '2026-12-10');
+  assert.deepEqual(falta(c, '2026-12'), [300, 400, 700]);
+  // O total guardado no mês continua o mesmo, e janeiro não muda.
+  assert.deepEqual(R.linhaDoTempo(c, null).meses.map(x => reais(x.guarda)), [1400, 1400]);
+  confereCascata(c);
+  // Guardou a mais: não falta nada, e o que passou não vira crédito no mês seguinte.
+  lanc(abas, { data: '2026-12-07', tipo: 'transferência', valor: 2000, conta: 'Inter Eduardo', destino: 'Reserva E' });
+  c = ctx(abas, '2026-12-10');
+  assert.deepEqual([falta(c, '2026-12'), falta(c, '2027-01')], [[0, 400, 400], [1000, 400, 1400]]);
+  // Transferência de uma reserva para outra não é dinheiro guardado de novo.
+  abas.contas.push(Object.assign({}, RESERVA_E, { nome: 'Investimentos E' }));
+  lanc(abas, { data: '2027-01-02', tipo: 'transferência', valor: 500, conta: 'Reserva E', destino: 'Investimentos E', situacao: 'previsto' });
+  c = ctx(abas, '2026-12-10');
+  assert.deepEqual(falta(c, '2027-01'), [1000, 400, 1400]);
+  confereCascata(c);
+  // Num mês que passou vale só o que aconteceu: nada é tirado.
+  c = ctx(abas, '2027-01-10');
+  const dez = R.linhaDoTempo(c, 'Geovana').meses[0];
+  assert.deepEqual([dez.passado, dez.guarda, dez.saldo], [true, 0, 300000]);
+  confereCascata(c);
+});
+
+test('quanto cada um guarda: 20 quando a planilha ainda não tem a linha, 0 desliga, valor estranho vale 0', () => {
+  const cfg = (valorE, valorG) => {
+    const linhas = [];
+    if (valorE !== undefined) linhas.push({ chave: 'quanto o Eduardo guarda (% das receitas)', valor: valorE });
+    if (valorG !== undefined) linhas.push({ chave: 'Quanto a Geovana guarda (% das receitas)', valor: valorG });
+    const abas = abasBase('2026-12-01');
+    abas.config = R.configDasLinhas(linhas);
+    return ctx(abas, '2026-12-10').config.guarda;
+  };
+  assert.deepEqual(cfg(), { Eduardo: 20, Geovana: 20 });
+  assert.deepEqual(cfg('', ''), { Eduardo: 20, Geovana: 20 });
+  assert.deepEqual(cfg(0, 12.5), { Eduardo: 0, Geovana: 12.5 });
+  assert.deepEqual(cfg('15', '7,5'), { Eduardo: 15, Geovana: 7.5 });
+  assert.deepEqual(cfg('bastante', 150), { Eduardo: 0, Geovana: 0 });
+});
+
+test('mês a mês com dados sorteados: entra, sai e guarda fecham com o saldo em toda visão', () => {
+  // Sorteio repetível, para a falha poder ser refeita.
+  let semente = 20261223;
+  const sorte = n => { semente = (semente * 1103515245 + 12345) % 2147483648; return Math.floor(semente / 2147483648 * n); };
+  const um = lista => lista[sorte(lista.length)];
+  const dia = () => R.somaDias('2026-10-01', sorte(260));
+  for (let rodada = 0; rodada < 120; rodada++) {
+    const abas = abasBase(um(['2026-10-01', '2026-11-01', '2026-12-01', '2026-12-08']), um([0, 0, 350.55, -120]));
+    abas.config.guardaE = um([0, 20, 33.3]); abas.config.guardaG = um([0, 20, 12.5]);
+    abas.contas.push(Object.assign({}, RESERVA_E), Object.assign({}, RESERVA_G),
+      { nome: 'Carteira', tipo: 'conta corrente', dono: um(R.PESSOAS), saldoInicial: sorte(50000) / 100, dataSaldo: um(['2026-11-15', '2026-12-05', '2026-12-28', '2027-02-10']), ativa: um(['sim', 'sim', 'não']) });
+    const contas = ['Inter Eduardo', 'Nubank Geovana', 'Carteira', 'VR Eduardo'], cartoes = ['Nubank Eduardo', 'C6 Geovana'];
+    const valor = () => (sorte(90000) + 1) / 100, quem = () => um(['Casal', 'Eduardo', 'Geovana']);
+    for (let k = 0; k < 14; k++) {
+      const data = dia(), situacao = data > '2026-12-10' ? um(['previsto', 'efetivado']) : um(['efetivado', 'efetivado', 'previsto']);
+      const tipo = sorte(10);
+      if (tipo < 4) lanc(abas, { data, valor: valor() * um([1, 1, 1, -1]), conta: um(contas), deQuem: quem(), situacao });
+      else if (tipo < 6) parcelada(abas, { data, valor: valor(), n: 1 + sorte(6), conta: um(cartoes), deQuem: quem() });
+      else if (tipo < 7) lanc(abas, { data, tipo: 'receita', categoria: 'Salário', valor: valor(), conta: um(contas), deQuem: quem(), situacao });
+      else if (tipo < 8) lanc(abas, { data, tipo: 'transferência', valor: valor(), conta: 'Inter Eduardo', destino: um(['Reserva E', 'VR Eduardo']), situacao });
+      else if (tipo < 9) lanc(abas, { data, tipo: 'acerto', valor: valor(), conta: 'Nubank Geovana', destino: 'Inter Eduardo', situacao });
+      else lanc(abas, { data, tipo: 'transferência', valor: valor(), conta: um(['Nubank Geovana', 'Reserva G']), destino: 'Nubank Geovana', situacao });
+    }
+    rec(abas, { nome: 'Salário', tipo: 'receita', categoria: 'Salário', conta: 'Inter Eduardo', deQuem: 'Eduardo', inicio: '2026-10-05', valor: valor() * 5 });
+    rec(abas, { nome: 'Aluguel', conta: um(contas.slice(0, 2)), inicio: '2026-11-10', valor: valor(), deQuem: quem() });
+    rec(abas, { nome: 'Streaming', conta: 'C6 Geovana', inicio: '2026-10-08', valor: valor() });
+    orc(abas, { categoria: 'Compras', dono: quem(), limite: valor() });
+    plan(abas, { nome: 'Sofá', valor: valor(), data: '2027-02-20', conta: um(['Nubank Eduardo', 'Inter Eduardo']), ligado: 'sim', deQuem: quem() });
+    const c = ctx(abas, '2026-12-10');
+    try { confereCascata(c, 3); } catch (e) { e.message = 'rodada ' + rodada + ': ' + e.message; throw e; }
+  }
+});
+
+test('mês a mês: rápido com 5 anos pela frente e centenas de lançamentos', () => {
+  const abas = abasBase('2026-11-01');
+  abas.config.guardaE = 20; abas.config.guardaG = 20;
+  for (let k = 0; k < 900; k++) lanc(abas, { data: R.somaDias('2026-11-01', k % 40), valor: 10 + k / 100, conta: k % 2 ? 'Inter Eduardo' : 'Nubank Eduardo' });
+  for (let k = 0; k < 15; k++) rec(abas, { nome: 'Conta ' + k, conta: k % 2 ? 'Inter Eduardo' : 'C6 Geovana', inicio: '2026-11-05', valor: 50 + k });
+  parcelada(abas, { data: '2026-12-01', valor: 4800, n: 48, conta: 'Nubank Eduardo' });
+  const c = ctx(abas, '2026-12-10'), t0 = process.hrtime.bigint();
+  const lt = R.linhaDoTempo(c, null);
+  R.linhaDoTempo(c, 'Eduardo');
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+  assert.equal(lt.meses.length, 50);
+  console.log('mês a mês de 50 meses, duas visões: ' + ms.toFixed(0) + ' ms');
+  assert.ok(ms < 3000, ms + ' ms');
 });
