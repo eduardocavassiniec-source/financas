@@ -115,8 +115,11 @@ function comecoDaNova(ctx, velha, nova, corte, linhas) {
   if (nova.frequencia !== velha.frequencia) return { inicio: R.ocorrencias(Object.assign({}, nova, { fim: '' }), corte, R.somaDias(corte, 800))[0] || corte };
   const inicio = dataNoPeriodo(nova, corte), dia = +nova.inicio.slice(8, 10);
   if (nova.frequencia === 'anual' || dia <= +inicio.slice(8, 10)) return { inicio };
+  const seguinte = R.dataNoMes(R.somaMesesAoMes(R.mesDe(inicio), 1), dia);
+  // Sem mês seguinte, porque ela acaba neste, a regra vale só para ele.
+  if (nova.fim && seguinte > nova.fim) return { inicio, fim: inicio };
   const temLinha = linhas.some(l => R.mesDe(l.data) === R.mesDe(inicio));
-  return { inicio: R.dataNoMes(R.somaMesesAoMes(R.mesDe(inicio), 1), dia), avulsa: temLinha ? '' : inicio };
+  return { inicio: seguinte, avulsa: temLinha ? '' : inicio };
 }
 
 function lancamentoDoMes(ctx, regra, codigo, data) {
@@ -187,7 +190,7 @@ export function opsDeMudanca(ctx, { rec, velha, nova, desde = '', soRegra = fals
     antiga.fim = R.ehData(velha.fim) ? R.menor(velha.fim, vespera) : vespera;
     const jaLancou = entraSozinha(ctx, velha) && R.ehData(lancadaAte) && !antes(velha, lancadaAte, corte);
     ops.push(alterar('recorrencias', velha, antiga, grupo));
-    ops.push(inserir('recorrencias', Object.assign({}, nova, { codigo: codigoNovo, inicio: c.inicio, anterior: recomeca ? '' : rec.codigo, lancadaAte: jaLancou ? lancadaAte : '' }), grupo));
+    ops.push(inserir('recorrencias', Object.assign({}, nova, { codigo: codigoNovo, inicio: c.inicio, fim: c.fim || nova.fim, anterior: recomeca ? '' : rec.codigo, lancadaAte: jaLancou ? lancadaAte : '' }), grupo));
     if (c.avulsa) ops.push(inserir('lancamentos', lancamentoDoMes(ctx, nova, codigoNovo, c.avulsa), grupo));
   }
 

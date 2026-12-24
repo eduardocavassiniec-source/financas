@@ -173,13 +173,13 @@ with sync_playwright() as pw:
     ok(True, 'boas-vindas: dá para ver de novo em Mais')
     cG.close()
 
-    # Modo escuro: acompanha o celular.
+    # Modo escuro: a tela inteira acompanha o tema do celular, a qualquer hora (aqui são 9h).
     cD, esc = celular(nav, 'Eduardo', esquema='dark')
     entrar(esc)
     fundo = esc.evaluate('getComputedStyle(document.body).backgroundColor')
-    papel, ceu = esc.eval_on_selector('.papel', 'e => getComputedStyle(e).backgroundColor'), esc.eval_on_selector('[aria-label="Saldo"]', 'e => getComputedStyle(e).backgroundImage')
-    escuro = lambda cor: max(int(n) for n in re.findall(r'\d+', cor)[:3]) < 60
-    ok(escuro(fundo) and escuro(papel) and escuro(ceu), f'modo escuro: fundo, papel e céu escuros ({fundo}, {papel}, {ceu[:40]})')
+    numero = esc.eval_on_selector('.resumo .numero', 'e => getComputedStyle(e).color')
+    luz = lambda cor: max(int(n) for n in re.findall(r'\d+', cor)[:3])
+    ok(luz(fundo) < 60 and luz(numero) > 200, f'modo escuro às 9h: fundo escuro, número claro ({fundo}, {numero})')
     esc.screenshot(path=f'{SAIDA}/08-escuro-inicio.png')
     esc.evaluate('location.hash = "#/contas"'); esc.wait_for_timeout(400); esc.screenshot(path=f'{SAIDA}/09-escuro-contas.png')
     esc.click('.barra .mais'); esc.wait_for_selector('[data-campo="valor"]'); esc.wait_for_timeout(300); esc.screenshot(path=f'{SAIDA}/10-escuro-lancar.png')

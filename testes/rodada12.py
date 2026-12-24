@@ -156,10 +156,10 @@ def cursor(p, sel):
     return p.evaluate('s => { const e = document.querySelector(s); return [e.selectionStart, e.selectionEnd, e.value.length]; }', sel)
 
 def saldo_hoje(p):
-    ir(p, 'inicio'); return cent(re.search(r'Hoje há (-?R\$\s*[\d.,]+)', p.inner_text('.no-ceu .sub')).group(1))
+    ir(p, 'inicio'); return cent(re.search(r'Hoje há (-?R\$\s*[\d.,]+)', p.inner_text('.resumo .sub')).group(1))
 
 def fim_do_mes(p):
-    ir(p, 'inicio'); return cent(p.inner_text('.no-ceu .numero'))
+    ir(p, 'inicio'); return cent(p.inner_text('.resumo .numero'))
 
 # Um dicionário por mês: o saldo e o que entra, sai e é guardado.
 def meses_da_tela(p):
@@ -358,7 +358,7 @@ def parte_termino(nav):
     c, p = celular(nav)
     r = regra('Curso', '17', 300, CE)
     gravar(r, do_mes(r, '2026-11-17')); atualizar(p)
-    abrir_regra(p, 'Curso'); tocar(p, '[data-campo="valor"]'); p.keyboard.type('35000'); por_data(p, 'fim', '2026-12-10'); salvar_regra(p, 'proximos')
+    abrir_regra(p, 'Curso'); tocar(p, '[data-campo="valor"]'); p.keyboard.type('35000'); p.click('[data-acao="ate"][data-valor="data"]'); por_data(p, 'fim', '2026-12-10'); salvar_regra(p, 'proximos')
     mes_da_tela(p, '2026-12'); a = 'Curso' in T(p, '#app'); mes_da_tela(p, '2027-01')
     ok(not a and 'Curso' not in T(p, '#app'), 'valor e data de fim juntos: a data de fim vale')
     r = regra('Diarista', '18', 180, CE); gravar(r, do_mes(r, '2026-11-18'), do_mes(r, '2026-12-18')); atualizar(p)

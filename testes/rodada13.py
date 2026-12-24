@@ -1,9 +1,9 @@
-# Conferência do visual Horizonte (23/12): o que é novo nas telas. O morro dos meses, as abas,
-# a busca, o Filtrar e o extrato em Lançamentos, o aviso do Acerto com o "Recebi", o céu e o
-# sol do Lançar, o mês que fechou no azul e o recado de quando os 20% são guardados.
+# Conferência do visual limpo (24/12): as barras dos meses, as abas, a busca, o Filtrar e o
+# extrato em Lançamentos, o aviso do Acerto com o "Recebi", as cores do Lançar, o aviso do
+# mês que fechou, o recado de quando os 20% são guardados e o tema do celular.
 # Dados inventados. Precisa do servidor local vazio, no dia 23/12:
 #   VAZIO=1 AGORA=2026-12-23T09:00:00 PORTA=8793 node testes/servidor-local.js
-# PARTE=tipos,busca,filtrar,recebi,morro,lancar,azul,guardou,largura,parado roda só essas partes.
+# PARTE=tipos,busca,filtrar,recebi,barras,lancar,fechou,guardou,largura,parado,tema roda só essas partes.
 import sys, os, re, json, urllib.request
 from playwright.sync_api import sync_playwright
 
@@ -13,7 +13,7 @@ BASE = f'{RAIZ}/index.html?script={RAIZ}/exec'
 SAIDA = sys.argv[1] if len(sys.argv) > 1 else '/tmp/rodada13'
 os.makedirs(SAIDA, exist_ok=True)
 CHAVE = 'chave de teste local'
-PARTES = os.environ.get('PARTE', 'tipos,busca,filtrar,recebi,morro,lancar,azul,guardou,largura,parado').split(',')
+PARTES = os.environ.get('PARTE', 'tipos,busca,filtrar,recebi,barras,lancar,fechou,guardou,largura,parado,tema').split(',')
 resultados, erros = [], []
 
 def pedir(corpo):
@@ -201,12 +201,12 @@ def parte_tipos(nav):
     saiu = sum(em_cent(l['valor']) for l in de_dezembro(lambda l: l['tipo'] == 'despesa'))
     n = len(de_dezembro())
     ok(abas_da_lista(p) == [f'Tudo {n} itens', f'Entradas {dinheiro(entrou)}', f'Saídas {dinheiro(saiu)}'], f'as três abas, com quantos são e quanto entrou e saiu ({abas_da_lista(p)})')
-    cara = lambda nome: p.evaluate("""n => { const e = [...document.querySelectorAll('.dias .item')].find(x => x.querySelector('.nome').textContent.includes(n)), b = e.querySelector('.bola, .par');
-        return [b.className, e.querySelector('.valor').textContent.replace(/\\u00a0/g, ' ')]; }""", nome)
+    cara = lambda nome: p.evaluate("""n => { const e = [...document.querySelectorAll('.dias .item')].find(x => x.querySelector('.nome').textContent.includes(n)), b = e.querySelector('.bola');
+        return [b.className, e.querySelector('.valor').textContent.replace(/\\u00a0/g, ' '), b.innerHTML]; }""", nome)
     v = {n: cara(n) for n in ('Freela', 'Aluguel', 'Para a reserva', 'Acerto (Pix)', 'Pagamento da fatura', 'Ajuste de saldo', 'Show')}
-    ok(v['Freela'] == ['bola receita', '+ R$ 300,00'] and v['Aluguel'] == ['bola despesa', '\u2212 R$ 2.300,00'], f"receita com + e despesa com o sinal de menos, cada uma com a sua cor ({v['Freela']}, {v['Aluguel']})")
-    ok(v['Para a reserva'] == ['bola contas', 'R$ 250,00'] and v['Pagamento da fatura'] == ['bola contas', 'R$ 400,00'] and v['Acerto (Pix)'] == ['par mini', 'R$ 90,00'], f"entre contas, sem sinal; o acerto com as iniciais dos dois ({v['Para a reserva']}, {v['Acerto (Pix)']})")
-    ok(v['Ajuste de saldo'] == ['bola ajuste', '\u2212 R$ 12,50'] and v['Show'][0] == 'bola despesa vai', f"ajuste com a balança, previsto com o contorno pontilhado ({v['Ajuste de saldo']}, {v['Show']})")
+    ok(v['Freela'][:2] == ['bola receita', '+ R$ 300,00'] and v['Aluguel'][:2] == ['bola despesa', '\u2212 R$ 2.300,00'], f"receita com + e despesa com o sinal de menos, cada uma com a sua cor ({v['Freela'][:2]}, {v['Aluguel'][:2]})")
+    ok([v[n][:2] for n in ('Para a reserva', 'Pagamento da fatura', 'Acerto (Pix)')] == [['bola contas', 'R$ 250,00'], ['bola contas', 'R$ 400,00'], ['bola contas', 'R$ 90,00']] and len({v[n][2] for n in ('Para a reserva', 'Pagamento da fatura', 'Acerto (Pix)')}) == 3, f"entre contas, sem sinal, e transferência, fatura e acerto com desenhos diferentes ({v['Acerto (Pix)'][:2]})")
+    ok(v['Ajuste de saldo'][:2] == ['bola ajuste', '\u2212 R$ 12,50'] and v['Show'][0] == 'bola despesa vai', f"ajuste com a balança, previsto com o contorno pontilhado ({v['Ajuste de saldo'][:2]}, {v['Show'][:2]})")
     est = p.evaluate("""() => { const e = [...document.querySelectorAll('.dias .item')].find(x => x.querySelector('.bola.estorno')); return [e.querySelector('.nome').textContent, e.querySelector('.valor').textContent.replace(/\\u00a0/g, ' ')]; }""")
     ok(est == ['Pizzaria', '+ R$ 60,00'], f'estorno volta com + ({est})')
     fundos = p.evaluate("""() => ['receita', 'despesa', 'estorno', 'contas', 'ajuste'].map(t => { const b = document.querySelector('.dias .bola.' + t), s = getComputedStyle(b); return [s.backgroundColor + s.borderColor + s.color, b.innerHTML]; })""")
@@ -214,7 +214,7 @@ def parte_tipos(nav):
     # O total de cada dia fecha com os itens dele.
     pior = p.evaluate("""() => { const v = t => { const m = /([\\u2212-]?)\\s?R\\$\\s*([\\d.]+),(\\d\\d)/.exec(t.replace(/\\u00a0/g, ' ')); return (m[1] ? -1 : 1) * (+m[2].replace(/\\./g, '') * 100 + +m[3]); };
         let pior = 0, n = 0; document.querySelectorAll('.grupo').forEach(g => { const t = g.querySelector('.total-dia'); if (!t) return; n++;
-            const soma = [...g.querySelectorAll('.item')].reduce((s, i) => i.querySelector('.bola.contas, .bola.ajuste, .par') ? s : s + v(i.querySelector('.valor').textContent), 0); pior = Math.max(pior, Math.abs(soma - v(t.textContent))); }); return [n, pior]; }""")
+            const soma = [...g.querySelectorAll('.item')].reduce((s, i) => i.querySelector('.bola.contas, .bola.ajuste') ? s : s + v(i.querySelector('.valor').textContent), 0); pior = Math.max(pior, Math.abs(soma - v(t.textContent))); }); return [n, pior]; }""")
     ok(pior[0] >= 1 and pior[1] == 0, f'o total de cada dia fecha com os itens ({pior})')
     foto(p, '01-tudo', True)
     p.click('.quais [data-grupo="entradas"]'); p.wait_for_timeout(250)
@@ -315,15 +315,14 @@ def parte_recebi(nav):
     ok('O Eduardo mandou para você' in t and 'R$ 87,40' in t and f'na {CG}, hoje' in t and 'Recebi' in t, f'ela vê quanto chegou, em que conta e quando ({t!r})')
     ok(not tem(e, '.chegou') and not tem(e, '.soube'), 'no celular de quem mandou, nada ainda')
     foto(g, '06-chegou')
-    antes, divida, saldo = linha('Acerto (Pix)'), T(g, '.divida .valor'), T(g, '.no-ceu')
-    g.click('[data-acao="recebi"]'); g.wait_for_timeout(150)
-    ok(T(g, '.chegou [data-acao="recebi"]') == 'Recebido', 'o botão vira Recebido na hora')
-    g.evaluate("document.querySelector('[data-acao=recebi]').click()")
-    g.wait_for_timeout(1300); aviso = T(g, '.recado') if tem(g, '.recado') else ''; salvar_e_esperar(g)
+    antes, divida, saldo = linha('Acerto (Pix)'), T(g, '.divida .valor'), T(g, '.resumo')
+    g.evaluate("(() => { const b = document.querySelector('[data-acao=recebi]'); b.click(); b.click(); })()"); g.wait_for_timeout(200)
+    ok(not tem(g, '.chegou'), 'um toque, e o aviso sai na hora')
+    aviso = T(g, '.recado') if tem(g, '.recado') else ''; salvar_e_esperar(g)
     depois = linha('Acerto (Pix)')
     ok(depois['obs'] == 'Pix do mercado. Geovana confirmou em 23/12/2026', f"na planilha, a confirmação entra na observação, uma vez só ({depois['obs']!r})")
     ok({k: v for k, v in depois.items() if k not in ('obs', '_fp') and v != antes[k]}.keys() <= {'alteradoPor', 'alteradoEm'}, 'e mais nada muda no lançamento')
-    ok(aviso == 'O Eduardo vai ver que você recebeu' and not tem(g, '.chegou') and T(g, '.divida .valor') == divida and T(g, '.no-ceu') == saldo, f'o aviso sai, e nem a dívida nem o saldo mudam ({aviso!r})')
+    ok(aviso == 'O Eduardo vai ver que você recebeu' and not tem(g, '.chegou') and T(g, '.divida .valor') == divida and T(g, '.resumo') == saldo, f'o recado diz que o outro vai saber, e nem a dívida nem o saldo mudam ({aviso!r})')
     # Ele fica sabendo, toca em Ok e não vê de novo.
     voltar_ao_app(e); t = T(e, '.soube') if tem(e, '.soube') else ''
     ok('A Geovana recebeu os R$ 87,40' in t and 'confirmado em 23/12' in t, f'ele fica sabendo que ela recebeu ({t!r})')
@@ -360,54 +359,68 @@ def parte_recebi(nav):
     ok('A Geovana mandou para você' in T(p, '.chegou') and 'R$ 1.234,56' in T(p, '.chegou') and p.evaluate('document.documentElement.scrollWidth') <= 360, 'do outro lado também, em 360 e no escuro'); foto(p, '08-chegou-escuro-360')
     c.close()
 
-# 5. O morro: um botão por mês, o mesmo desenho em todos eles, e a casinha em cima do mês aberto.
-CASA = """() => { const b = document.querySelector('.mes-col[aria-pressed="true"]'), k = document.querySelector('.casa-lugar'); if (!b || !k) return null;
-    const x = b.getBoundingClientRect(), y = k.getBoundingClientRect();
-    return { mes: b.dataset.mes, dif: Math.abs(x.left + x.width / 2 - y.left - y.width / 2), dentro: y.left >= 0 && y.right <= innerWidth, alto: Math.round(y.top) }; }"""
+# 5. As barras: uma por mês, as mesmas em todos eles, com a do mês aberto em destaque e à vista.
+BARRAS = """() => [...document.querySelectorAll('.mes-col')].map(b => { const r = b.getBoundingClientRect(), i = b.querySelector('i'), s = i.getBoundingClientRect();
+    return { mes: b.dataset.mes, saldo: b.getAttribute('aria-label'), aberto: b.getAttribute('aria-pressed') === 'true', alto: Math.round(s.height * 10) / 10, topo: Math.round((s.top - r.top) * 10) / 10,
+        cor: getComputedStyle(i).backgroundColor, a_vista: r.left >= -1 && r.right <= innerWidth + 1, toque: [r.width, r.height] }; })"""
 
-def parte_morro(nav):
+def parte_barras(nav):
     c, p = celular(nav)
-    desenho = lambda: p.get_attribute('.morro .m1', 'd')
-    meses = [b.get_attribute('data-mes') for b in p.query_selector_all('.mes-col')]
-    ok(meses[0] == '2026-11' and meses[-1] == '2027-11' and len(meses) == 13, f'morro de nov/2026 à última parcela ({meses[0]} a {meses[-1]})')
-    d0, ruins, alturas = desenho(), [], set()
+    barras = lambda: p.evaluate(BARRAS)
+    b0 = barras(); meses = [b['mes'] for b in b0]
+    ok(meses[0] == '2026-11' and meses[-1] == '2027-11' and len(meses) == 13, f'uma barra por mês, de nov/2026 à última parcela ({meses[0]} a {meses[-1]})')
+    ok(min(b['toque'][0] for b in b0) >= 27 and min(b['toque'][1] for b in b0) >= 100, f"cada mês tem lugar para o dedo ({b0[0]['toque']})")
+    forma, ruins, cores = [(b['alto'], b['topo']) for b in b0], [], set()
     for m in meses:
-        p.click(f'.mes-col[data-mes="{m}"]'); p.wait_for_timeout(1250); k = p.evaluate(CASA); alturas.add(k['alto'] if k else None)
-        valor = p.get_attribute(f'.mes-col[data-mes="{m}"]', 'aria-label')
-        if not k or k['mes'] != m or not k['dentro'] or (k['dif'] > 3 and m not in (meses[0], meses[-1])) or cent(T(p, '.no-ceu .numero')) != cent(valor) or desenho() != d0: ruins.append((m, k, valor))
-    ok(not ruins, f'em todos os meses: o mesmo morro, a casinha em cima do mês aberto e à vista, e o número do mês ({ruins[:2]})')
-    ok(len(alturas) > 3, f'a casinha sobe e desce com o saldo ({sorted(alturas)})')
-    p.click('.mes-col[data-mes="2027-03"]'); p.wait_for_timeout(1250); foto(p, '09-marco')
-    ok('Março 2027' in T(p, '.mes-nav').replace(' de ', ' ') and 'Vocês devem fechar março com' in T(p, '.no-ceu') and 'que em fevereiro' in T(p, '.no-ceu'), f"tocar em março abre março ({T(p, '.no-ceu')!r})")
+        p.click(f'.mes-col[data-mes="{m}"]'); p.wait_for_timeout(420); bs = barras(); abertas = [b for b in bs if b['aberto']]; cores |= {(b['aberto'], b['cor']) for b in bs}
+        if [b['mes'] for b in abertas] != [m] or not abertas[0]['a_vista'] or [(b['alto'], b['topo']) for b in bs] != forma or cent(T(p, '.resumo .numero')) != cent(abertas[0]['saldo']): ruins.append((m, abertas))
+    ok(not ruins, f'em todos os meses: as mesmas barras, a do mês aberto à vista, e o número grande é o dela ({ruins[:2]})')
+    ok(len(cores) == 2 and len({k for _, k in cores}) == 2, f'o mês aberto tem uma cor, e os outros, a mesma cor clara ({sorted(cores)})')
+    p.click('.mes-col[data-mes="2027-03"]'); p.wait_for_timeout(420); foto(p, '09-marco')
+    ok('Março 2027' in T(p, '.mes-nav').replace(' de ', ' ') and 'Vocês devem fechar março com' in T(p, '.resumo') and 'que em fevereiro' in T(p, '.resumo'), f"tocar em março abre março ({T(p, '.resumo')!r})")
     ok('Contas de março' in T(p, '[aria-label="Falta pagar e receber"]'), 'e embaixo ficam as contas de março')
     # Mês antes do app, e mês depois da última parcela.
     ir(p, 'inicio'); mes(p, -5)
-    ok('Outubro foi antes do app' in T(p, '.no-ceu') and p.evaluate(CASA) is None and len(p.query_selector_all('.mes-col')) == 13, 'outubro, antes do app: sem casinha, com o morro no lugar')
-    mes(p, 14); k = p.evaluate(CASA)
-    ok(k and k['mes'] == '2027-12' and k['dentro'], f'dezembro de 2027, depois da última parcela: a paisagem vai até lá ({k})')
+    ok('Outubro foi antes do app' in T(p, '.resumo') and len(barras()) == 13 and not [b for b in barras() if b['aberto']], 'outubro, antes do app: nenhum mês em destaque, com as barras no lugar')
+    mes(p, 14); p.wait_for_timeout(300); a = [b for b in barras() if b['aberto']]
+    ok(len(a) == 1 and a[0]['mes'] == '2027-12' and a[0]['a_vista'], f'dezembro de 2027, depois da última parcela: as barras vão até lá ({a})')
     c.close()
     # Mês que deve ficar negativo.
     gravar(ins('planejados', dict(codigo='PCASA', nome='Entrada do apartamento', categoria='Moradia', valor=30000, data='2027-02-10', conta=CE, parcelas=1, deQuem='Casal', pctE=50, obs='', ligado='sim', lancamento='')))
     c, p = celular(nav)
-    ok(tem(p, '.mes-col.neg[data-mes="2027-02"]') and tem(p, '.morro .agua') and 'Fevereiro deve terminar negativo' in T(p, '.avisos'), 'fevereiro negativo: a água sobe, o mês fica marcado e o aviso diz')
-    p.click('.avisos [data-acao="ver-mes"]'); p.wait_for_timeout(1250)
-    ok(tem(p, '.casa-lugar.boia') and tem(p, '.no-ceu .numero.negativo') and cent(T(p, '.no-ceu .numero')) < 0, 'tocar no aviso leva até ele, com a casinha na água'); foto(p, '10-negativo')
+    zero = p.evaluate("parseFloat(getComputedStyle(document.querySelector('.faixa')).getPropertyValue('--zero'))"); sinal = lambda b: cent(b['saldo']) < 0
+    v = p.evaluate("() => [...document.querySelectorAll('.mes-col')].map(b => [b.dataset.mes, b.classList.contains('neg'), parseFloat(b.querySelector('i').style.top), parseFloat(b.querySelector('i').style.height)])")
+    certo = all(abs((topo if neg else topo + alto) - zero) < .2 for _, neg, topo, alto in v)
+    ok([m for m, neg, *_ in v if neg] == [b['mes'] for b in barras() if sinal(b)] and v[3][0] == '2027-02' and v[3][1] and certo, f'os meses negativos descem da linha do zero, e os outros sobem dela ({v[2:4]}, zero em {zero})')
+    ok('Fevereiro deve terminar negativo' in T(p, '.avisos'), 'e o aviso diz qual é o primeiro')
+    p.click('.avisos [data-acao="ver-mes"]'); p.wait_for_timeout(420)
+    ok(tem(p, '.mes-col.neg[data-mes="2027-02"][aria-pressed="true"]') and tem(p, '.resumo .numero.negativo') and cent(T(p, '.resumo .numero')) < 0, 'tocar no aviso leva até ele'); foto(p, '10-negativo')
     casal = {b.get_attribute('data-mes'): cent(b.get_attribute('aria-label')) for b in p.query_selector_all('.mes-col')}
     p.click('[data-acao="visao"][data-valor="eu"]'); p.wait_for_timeout(300); e = {b.get_attribute('data-mes'): cent(b.get_attribute('aria-label')) for b in p.query_selector_all('.mes-col')}; c.close()
     c, p = celular(nav, 'Geovana', 360, True); p.click('[data-acao="visao"][data-valor="eu"]'); p.wait_for_timeout(300); g = {b.get_attribute('data-mes'): cent(b.get_attribute('aria-label')) for b in p.query_selector_all('.mes-col')}
-    ok(set(casal) == set(e) == set(g) and max(abs(e[m] + g[m] - casal[m]) for m in casal) <= 2, 'na visão Eu, o morro de cada um, e os dois somados dão o do casal')
+    ok(set(casal) == set(e) == set(g) and max(abs(e[m] + g[m] - casal[m]) for m in casal) <= 2, 'na visão Eu, os meses de cada um, e os dois somados dão os do casal')
     foto(p, '11-escuro-360'); c.close()
+    # Meses que não cabem na tela: a faixa desliza até o que foi aberto, e a página não fica mais larga.
+    gravar(do_dia('2029-06-10', 'Última do sofá', 300, CE, categoria='Compras', situacao='previsto'))
+    for largura in (320, 390):
+        c, p = celular(nav, largura=largura); ruins = []
+        for m in ('2028-03', '2029-06', '2027-08', '2026-11'):
+            p.evaluate("m => document.querySelector(`.mes-col[data-mes='${m}']`).click()", m); p.wait_for_timeout(450); bs = barras(); k = [b['aberto'] for b in bs].index(True)
+            vizinhos = [b for b in bs[max(0, k - 1):k + 2] if not b['a_vista']]
+            if bs[k]['mes'] != m or vizinhos or len(bs) != 32 or p.evaluate('document.documentElement.scrollWidth') > largura: ruins.append((m, vizinhos, len(bs)))
+        ok(not ruins, f'{largura}, 32 meses: o mês aberto e os vizinhos ficam à vista ({ruins})'); c.close()
 
-# 6. Lançar: a cor do céu, as categorias em desenho e o sol ao salvar.
+# 6. Lançar: a cor de cada tipo, as categorias em desenho e a volta na hora ao salvar.
 def parte_lancar(nav):
     c, p = celular(nav)
     barra = lambda: p.eval_on_selector_all('meta[name="theme-color"]', 'e => e.map(x => x.content)')
     inicio = barra(); p.click('[data-acao="lancar"]'); p.wait_for_timeout(500)
     cores = {}
     for tipo in ('despesa', 'receita', 'transferência', 'acerto'):
-        p.click(f'[data-acao="tipo"][data-valor="{tipo}"]'); p.wait_for_timeout(500)
-        cores[tipo] = (p.evaluate("getComputedStyle(document.querySelector('.ceu-lancar')).backgroundImage"), tuple(barra()))
-    ok(len({v[0] for v in cores.values()}) == 4 and len({v[1] for v in cores.values()}) == 4, 'cada tipo tem a sua cor de céu, e a barra do celular acompanha')
+        p.click(f'[data-acao="tipo"][data-valor="{tipo}"]'); p.wait_for_timeout(300)
+        cores[tipo] = p.evaluate("getComputedStyle(document.querySelector('.tipos [aria-pressed=\"true\"]')).backgroundColor")
+    ok(len({cores['despesa'], cores['receita'], cores['acerto']}) == 3 and cores['transferência'] == cores['acerto'], f'o tipo escolhido diz se o dinheiro sai, entra ou só muda de conta ({cores})')
+    ok(T(p, '.de-para') in ('Da Geovana para o Eduardo', 'Do Eduardo para a Geovana'), f"no Acerto, de quem para quem ({T(p, '.de-para')!r})")
     p.click('[data-acao="tipo"][data-valor="despesa"]'); p.wait_for_timeout(300)
     cats = p.eval_on_selector_all('.cat-op:not(.nova)', 'e => e.map(x => x.dataset.nome)')
     ok(cats[0] == 'Alimentação', f'a categoria que eles mais lançam vem primeiro ({cats[:3]})')
@@ -415,10 +428,8 @@ def parte_lancar(nav):
     v = p.evaluate("() => { const e = document.querySelector('.cat-op[aria-pressed=true]').getBoundingClientRect(); return [e.left, e.right]; }")
     ok(v[0] >= 0 and v[1] <= 390, f'a categoria escolhida fica à vista na fileira ({v})')
     p.click('.cat-op[data-nome="Alimentação"]'); p.wait_for_timeout(200); p.select_option('[data-campo="conta"]', CE); p.wait_for_timeout(200); foto(p, '12-lancar')
-    p.click('[data-acao="salvar"]'); p.wait_for_timeout(260)
-    ok(p.evaluate("(() => { const s = document.querySelector('.sol-salvo'); return !!s && s.getBoundingClientRect().top < innerHeight; })()"), 'ao salvar, o sol sobe com o visto'); foto(p, '13-sol')
-    p.wait_for_selector('.no-ceu', timeout=2500); p.wait_for_selector('.recado', timeout=2500)
-    ok(T(p, '.recado') == 'Lançado' and barra() == inicio, 'e volta para o Início, com o recado e a cor de antes')
+    p.click('[data-acao="salvar"]'); p.wait_for_timeout(200)
+    ok(tem(p, '.resumo') and T(p, '.recado') == 'Lançado' and barra() == inicio, 'salvar volta na hora para o Início, com o recado'); foto(p, '13-salvou')
     salvar_e_esperar(p); ok([l['valor'] for l in lancs('Padaria')] == [35.9], 'planilha: R$ 35,90')
     # Passear pelos tipos não deixa nada para trás: nem o "só meu" da receita, nem a conta e o valor do acerto.
     campo = lambda n: p.input_value(f'[data-campo="{n}"]')
@@ -436,52 +447,48 @@ def parte_lancar(nav):
     p.click('[data-acao="tipo"][data-valor="despesa"]'); p.wait_for_timeout(300)
     ok(sugerido != 'R$ 0,00' and v1 == ('R$ 0,00', CE) and (campo('valor'), campo('conta'), campo('nome'), de_quem()) == ('R$ 0,00', CE, '', 'Casal'), f'o valor que o app sugere no acerto não vai para os outros tipos ({sugerido}, {v1})')
     p.click('[data-acao="fechar"]'); p.wait_for_timeout(400)
-    # Toque no sol pula a espera e não acerta nada da tela de trás.
+    # Dois toques seguidos em Salvar: o segundo cai onde a tela seguinte tem o +, e não vale.
     p.click('[data-acao="lancar"]'); p.wait_for_timeout(400); p.fill(VAL, '1000'); p.fill('[data-campo="nome"]', 'Café'); p.click('.cat-op[data-nome="Alimentação"]'); p.wait_for_timeout(150); p.select_option('[data-campo="conta"]', CE); p.wait_for_timeout(150)
-    p.click('[data-acao="salvar"]'); p.wait_for_timeout(120); p.touchscreen.tap(195, 500); p.wait_for_timeout(500)
-    ok(tem(p, '.no-ceu') and not tem(p, '.fundo-folha') and '#/inicio' in p.url, 'tocar durante o sol volta na hora, sem abrir nada da tela de trás')
+    x, y = p.evaluate("(() => { const r = document.querySelector('[data-acao=salvar]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    p.touchscreen.tap(x, y); no_mais = p.evaluate("([x, y]) => !!document.elementFromPoint(x, y).closest('[data-acao=lancar]')", [x, y]); p.touchscreen.tap(x, y); p.wait_for_timeout(300)
+    ok(no_mais and tem(p, '.resumo') and not tem(p, '.fundo-folha') and '#/inicio' in p.url, f'dois toques seguidos em Salvar: volta para o Início e não abre outro lançamento ({no_mais}, {p.url[-12:]})')
     salvar_e_esperar(p); ok(len(lancs('Café')) == 1, 'e grava uma vez só')
-    c.close()
+    p.click('[data-acao="lancar"]'); p.wait_for_timeout(400); ok(tem(p, '.tipos'), 'logo depois, o + volta a valer'); c.close()
+    # Salvar com um campo faltando, num celular baixo e com a tela rolada: ela vai até o campo.
+    for parado in (False, True):
+        c, p = celular(nav, largura=360, parado=parado); p.set_viewport_size({'width': 360, 'height': 640}); p.click('[data-acao="lancar"]'); p.wait_for_timeout(500); vistos = []
+        for nome, texto in (('valor', '1234'), ('nome', 'Zebra'), ('categoria', '')):
+            p.evaluate('window.scrollTo(0, document.body.scrollHeight)'); p.wait_for_timeout(250); p.click('[data-acao="salvar"]'); p.wait_for_timeout(900)
+            vistos.append((nome, p.evaluate("() => { const r = s => document.querySelector(s).getBoundingClientRect(), e = r('.erro-campo'); return e.top >= 0 && e.bottom <= r('.rodape-fixo').top; }")))
+            if nome == 'valor' and not parado: foto(p, '18-sem-valor')
+            if texto: p.fill(f'[data-campo="{nome}"]', texto)
+        ok(all(v for _, v in vistos), f'salvar com um campo faltando{", sem movimento" if parado else ""}: a tela vai até ele ({vistos})'); c.close()
 
-# 7. O mês que fechou no azul: uma vez em cada celular, nos primeiros dias do mês seguinte.
-def parte_azul(nav):
+# 7. O mês que fechou: um aviso no Início, nos primeiros dias do mês seguinte, até o Ok, em cada celular.
+def parte_fechou(nav):
     def abrir(quem='Eduardo', dia='2027-01-02', **o):
-        hora(dia + 'T09:00:00'); return celular(nav, quem, hora=dia + 'T13:00:00Z', entrar=False, **o)
-    def espera(p):
-        p.wait_for_timeout(1700)
-        if tem(p, '.boas-vindas'): p.click('[data-acao="comecar"]'); p.wait_for_timeout(500); voltar_ao_app(p, 1500)
-        return tem(p, '.fechou')
-    c, p = abrir(); apareceu = espera(p); t = T(p, '.fechou') if apareceu else ''
+        hora(dia + 'T09:00:00'); return celular(nav, quem, hora=dia + 'T13:00:00Z', **o)
+    diz = lambda p: T(p, '.fechou') if tem(p, '.fechou') else ''
+    c, p = abrir(); t = diz(p)
     dez = p.evaluate("""async () => { const { app } = await import('./js/app.js'), { R } = await import('./js/formato.js'); return R.saldoPrevisto(app.ctx, '2026-12', null); }""")
-    ok('Dezembro fechou no azul' in t and f'{dinheiro(dez)} nas contas' in t, f'2 de janeiro: a tela do mês que fechou, com o saldo dele ({t!r})')
-    ok('guard' not in t, 'ninguém guardou nada, então não fala nisso'); foto(p, '14-azul')
-    p.click('.fechou [data-acao="continuar"]'); p.wait_for_timeout(500)
-    ok(not tem(p, '.fechou') and tem(p, '.no-ceu') and p.evaluate('document.body.style.overflow') == '', 'Continuar fecha e deixa o Início rolar')
-    voltar_ao_app(p); p.reload(); p.wait_for_selector('.divida'); p.wait_for_timeout(1700)
-    ok(not tem(p, '.fechou'), 'não aparece de novo neste celular'); c.close()
-    # No celular dela aparece também, e o voltar do celular fecha.
-    c, p = abrir('Geovana'); ok(espera(p), 'no celular dela também aparece')
-    p.go_back(); p.wait_for_timeout(600)
-    ok(not tem(p, '.fechou') and tem(p, '.no-ceu'), 'o voltar do celular fecha e fica no Início'); c.close()
-    # Só no Início, e só depois de fechar o que está aberto.
-    c, p = abrir(); ir(p, 'contas'); p.wait_for_timeout(1500); ok(not tem(p, '.fechou'), 'em Contas não aparece')
-    p.evaluate("location.hash = '#/inicio'"); p.wait_for_timeout(1300); ok(tem(p, '.fechou'), 'aparece quando a pessoa vai ao Início'); c.close()
+    ok(t == f'Dezembro fechou com {dinheiro(dez)} nas contas Ok', f'2 de janeiro: o aviso do mês que fechou, com o saldo dele, e sem falar de guardar, porque ninguém guardou ({t!r})'); foto(p, '14-fechou')
+    mes(p, -1); ok(not tem(p, '.fechou') and dinheiro(dez) in T(p, '.resumo'), 'em dezembro, o número grande já diz o mesmo, e o aviso não aparece'); mes(p, 1); ok(diz(p) == t, 'de volta a janeiro, ele continua lá')
+    p.click('.fechou [data-acao="fechou"]'); p.wait_for_timeout(300); ok(not tem(p, '.fechou'), 'Ok tira o aviso')
+    voltar_ao_app(p); p.reload(); p.wait_for_selector('.divida'); p.wait_for_timeout(1200)
+    ok(not tem(p, '.fechou'), 'e ele não volta neste celular'); c.close()
+    c, p = abrir('Geovana'); ok(diz(p) == t, 'no celular dela também aparece'); c.close()
     # Com conta de dezembro esperando confirmação, o mês não fechou.
     a = next(l for l in lancs('Academia') if l['data'].startswith('2026-12')); gravar(apagar('lancamentos', a))
-    c, p = abrir(); ok(not espera(p), 'com uma conta de dezembro sem confirmar, não aparece')
+    c, p = abrir(); ok(not tem(p, '.fechou'), 'com uma conta de dezembro sem confirmar, não aparece')
     gravar(do_dia('2026-12-12', 'Academia', 110, CG, categoria='Saúde', recorrencia=a['recorrencia'])); voltar_ao_app(p, 2200)
     ok(tem(p, '.fechou'), 'confirmada a última, aparece'); c.close()
-    # Dia 11 já passou da hora; mês no vermelho não tem festa.
-    c, p = abrir(dia='2027-01-11'); ok(not espera(p), 'no dia 11 não aparece mais'); c.close()
+    c, p = abrir(dia='2027-01-10'); ok(tem(p, '.fechou'), 'no dia 10 ainda aparece'); c.close()
+    c, p = abrir(dia='2027-01-11'); ok(not tem(p, '.fechou'), 'no dia 11 não aparece mais'); c.close()
     gravar(ins('contas', dict(nome='Reserva Eduardo', tipo='Reserva', dono='Eduardo', saldoInicial=0, dataSaldo='2026-11-01', ativa='sim')), ins('contas', dict(nome='Reserva Geovana', tipo='Reserva', dono='Geovana', saldoInicial=0, dataSaldo='2026-11-01', ativa='sim')),
            do_dia('2026-12-06', 'Guardar', 1000, CE, tipo='transferência', destino='Reserva Eduardo'), do_dia('2026-12-06', 'Guardar', 300, CG, tipo='transferência', destino='Reserva Geovana'))
-    c, p = abrir(escuro=True, largura=360); t = T(p, '.fechou') if espera(p) else ''
-    ok('Vocês guardaram R$ 1.300,00.' in t, f'guardaram uma parte: diz quanto ({t!r})'); foto(p, '15-azul-escuro'); c.close()
-    gravar(do_dia('2026-12-07', 'Guardar', 500, CG, tipo='transferência', destino='Reserva Geovana'))
-    c, p = abrir(parado=True); t = T(p, '.fechou') if espera(p) else ''
-    ok('Cada um guardou os seus 20%. Juntos, foram R$ 1.800,00.' in t, f'cada um guardou os 20%: diz isso ({t!r})')
-    ok(p.evaluate("document.getAnimations().filter(a => a.playState === 'running').length") == 0, 'com o celular em reduzir movimento, a tela aparece parada'); c.close()
-    gravar(do_dia('2026-12-31', 'Conserto do carro', 60000, CE, categoria='Transporte')); c, p = abrir(); ok(not espera(p), 'mês que fechou negativo não tem festa'); c.close()
+    c, p = abrir(escuro=True, largura=320); t = diz(p)
+    ok('Vocês guardaram R$ 1.300,00' in t and p.evaluate('document.documentElement.scrollWidth') <= 320, f'guardaram uma parte: diz quanto ({t!r})'); foto(p, '15-fechou-escuro'); c.close()
+    gravar(do_dia('2026-12-31', 'Conserto do carro', 60000, CE, categoria='Transporte')); c, p = abrir(); ok(not tem(p, '.fechou'), 'mês que fechou negativo não tem aviso'); c.close()
 
 # 8. O recado de quando os 20% do mês são guardados, e o que não entrou na planilha.
 def parte_guardou(nav):
@@ -515,6 +522,13 @@ def parte_largura(nav):
                 if x > 0: passa.append(f'{rota}{" (no fim)" if fim else ""} {x}px')
             p.evaluate('window.scrollTo(0, 0)')
         ok(not passa, f'{largura}{", escuro" if escuro else ""}: nada passa da largura em {len(ROTAS)} telas ({passa})')
+        # Digitar um valor comprido encolhe o número, em vez de empurrar a tela para o lado.
+        ir(p, 'inicio'); p.click('.barra .mais'); p.wait_for_selector(VAL); fora = []
+        for digitos in ('99999', '999999', '9999999', '99999999', '999999999'):
+            p.fill(VAL, digitos); p.wait_for_timeout(80)
+            q = p.evaluate("(() => { const r = document.querySelector('.valor-grande .quanto'), f = [...r.querySelectorAll('.sinal, .espelho')].map(e => e.getBoundingClientRect()); return [document.documentElement.scrollWidth - innerWidth, Math.round(Math.min(...f.map(x => x.left))), Math.round(Math.max(...f.map(x => x.right)))]; })()")
+            if q[0] > 0 or q[1] < 8 or q[2] > largura - 8: fora.append((digitos, q))
+        ok(not fora, f'{largura}: no Lançar, de R$ 999,99 a R$ 9.999.999,99 o valor cabe na tela ({fora})')
         c.close()
 
 # 10. Nada fica se mexendo sozinho, e "reduzir movimento" vale em tudo.
@@ -523,12 +537,33 @@ def parte_parado(nav):
     for rota in ('inicio', 'lancamentos', 'contas', 'mais', 'linha-do-tempo'):
         ir(p, rota); p.wait_for_timeout(1400); n = p.evaluate("document.getAnimations().filter(a => a.playState === 'running').length")
         if n: mexendo[rota] = n
-    ok(not mexendo, f'parada, a tela não gasta bateria com animação ({mexendo})'); c.close()
+    ok(not mexendo, f'parada, a tela não gasta bateria com animação ({mexendo})')
+    ir(p, 'inicio'); n = p.evaluate("(() => { document.querySelector('.mes-col[data-mes=\"2027-10\"]').click(); return document.getAnimations().filter(a => a.playState === 'running').length; })()"); p.wait_for_timeout(500)
+    ok(n == 1 and p.evaluate("document.getAnimations().filter(a => a.playState === 'running').length") == 0, f'abrir um mês longe desliza a faixa uma vez, e ela para ({n})'); c.close()
     c, p = celular(nav, parado=True); ligadas = lambda: p.evaluate("document.getAnimations().filter(a => a.playState === 'running').length")
-    p.click('.mes-col[data-mes="2027-04"]'); a = ligadas(); p.click('[data-acao="lancar"]'); p.wait_for_timeout(60); b = ligadas()
+    p.click('.mes-col[data-mes="2027-10"]'); a = ligadas(); p.click('[data-acao="lancar"]'); p.wait_for_timeout(60); b = ligadas()
     p.wait_for_timeout(300); p.fill(VAL, '1000'); p.fill('[data-campo="nome"]', 'Café'); p.click('.cat-op[data-nome="Alimentação"]'); p.wait_for_timeout(150); p.select_option('[data-campo="conta"]', CE); p.wait_for_timeout(150); p.click('[data-acao="salvar"]'); p.wait_for_timeout(60); s = ligadas()
-    p.wait_for_selector('.no-ceu'); ok(a == b == s == 0, f'reduzir movimento: trocar de mês, abrir o Lançar e salvar sem animação ({a}, {b}, {s})')
+    p.wait_for_selector('.resumo'); ok(a == b == s == 0, f'reduzir movimento: trocar de mês, abrir o Lançar e salvar sem animação ({a}, {b}, {s})')
     salvar_e_esperar(p); ok(len(lancs('Café')) == 1, 'e tudo funciona igual'); c.close()
+
+# 11. O claro e o escuro seguem o celular, a qualquer hora, com a barra do alto na cor da tela. E nada pintado de
+# fundo, fora o tracejado da legenda do Mês a mês, que mostra como é a linha do que está previsto.
+def parte_tema(nav):
+    luz = lambda cor: max(int(n) for n in re.findall(r'\d+', cor)[:3])
+    hexa = lambda cor: '#%02X%02X%02X' % tuple(int(n) for n in re.findall(r'\d+', cor)[:3])
+    for quando, h in (('2026-12-23T18:26:00Z', '15h26'), ('2026-12-23T23:30:00Z', '20h30')):
+        for escuro in (False, True):
+            c, p = celular(nav, escuro=escuro, hora=quando); onde = f'{h}, celular no {"escuro" if escuro else "claro"}'
+            v = p.evaluate("""() => { const e = (s, k) => getComputedStyle(document.querySelector(s))[k], m = [...document.querySelectorAll('meta[name="theme-color"]')].filter(x => matchMedia(x.media).matches);
+                return { corpo: e('body', 'backgroundColor'), numero: e('.resumo .numero', 'color'), barra: m.map(x => x.content) }; }""")
+            ok([hexa(v['corpo'])] == v['barra'] == ['#0D1719' if escuro else '#FFFFFF'] and (luz(v['numero']) > 200) == escuro, f'{onde}: a tela {"escura" if escuro else "clara"}, e a barra do alto na mesma cor ({v})')
+            pintadas = []
+            for rota in ROTAS:
+                ir(p, rota); n = p.evaluate("() => [document.body, ...document.querySelectorAll('#app *')].filter(e => !e.matches('.cas-chave-linha') && /gradient|url/.test(getComputedStyle(e).backgroundImage)).length")
+                if n: pintadas.append((rota, n))
+            p.evaluate("location.hash = '#/inicio'"); p.wait_for_timeout(400); p.click('[data-acao="lancar"]'); p.wait_for_timeout(400)
+            n = p.evaluate("() => [...document.querySelectorAll('#app *')].filter(e => !e.matches('.cas-chave-linha') && /gradient|url/.test(getComputedStyle(e).backgroundImage)).length")
+            ok(not pintadas and not n, f'{onde}: nenhuma tela tem fundo pintado ({pintadas}, {n})'); foto(p, f'17-{h}-{"escuro" if escuro else "claro"}'); c.close()
 
 with sync_playwright() as pw:
     nav = pw.chromium.launch(executable_path=os.environ.get('CHROME', '/usr/bin/google-chrome'), args=['--no-sandbox'])

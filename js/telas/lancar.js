@@ -2,21 +2,22 @@
 
 import { R, esc, moeda, mesCurto, nomeMes, dataCurta, rotuloData, centavosDeDigitos, lerNumero, ICONE, iconeDaCategoria } from '../formato.js';
 import { campoValor, textoDeCentavos } from '../valor.js';
-import { bolaDaPessoa, tresDeQuem, opcoesSelect, listaDeContas, complementoDaConta } from './comum.js';
-import { ceu, MORROS, semMovimento } from '../paisagem.js';
+import { tresDeQuem, opcoesSelect, listaDeContas, complementoDaConta } from './comum.js';
+import { semMovimento } from '../meses.js';
 import { linha, itemPorCodigo, lancadoNoMes } from '../acoes.js';
 import { opsDeMudanca, lancadosDesde, dataNoPeriodo } from '../mudar-recorrencia.js';
+import { camposDoFim, resumoDoFim, fimDoForm, erroDoFim, mostrarAte, mudarAte, mudarVezes, lerVezes } from '../repeticao.js';
 import * as Dados from '../dados.js';
 
 export const formulario = true;
 
-const TIPOS_NOVO = [['despesa', 'Despesa', 'sai'], ['receita', 'Receita', 'entra'], ['transferência', 'Transferir', 'troca'], ['acerto', 'Acerto', 'acerto']];
+const TIPOS_NOVO = [['despesa', 'Despesa'], ['receita', 'Receita'], ['transferência', 'Transferir'], ['acerto', 'Acerto']];
 
 function formVazio(app) {
   return {
     modo: 'novo', tipo: 'despesa', valorCent: 0, negativo: false, nome: '', data: app.hoje, categoria: '', conta: '', destino: '',
     parcelas: 1, fat1: '', deQuem: 'Casal', divisao: { modo: 'padrao', pct: app.ctx.config.divisaoPadrao, parteECent: 0 },
-    repete: false, estimado: false, obs: '', tocado: {}, erro: ''
+    repete: false, estimado: false, ate: '', vezes: 0, fim: '', automatica: false, obs: '', tocado: {}, erro: ''
   };
 }
 
@@ -187,8 +188,25 @@ function conferirPrimeiraFatura(app, f) {
   if (f.fat1 === calculada || f.fat1 < R.somaMesesAoMes(calculada, -1) || f.fat1 > R.somaMesesAoMes(calculada, 2)) f.fat1 = '';
 }
 
+// De quando em diante as recorrências contam: o ponto de partida ou a data da conta.
+function comecoDaConta(app, f) {
+  const c = app.ctx.contas[f.conta], ponto = app.ctx.config.ponto || '';
+  return c && c.dataSaldo ? R.maior(ponto, c.dataSaldo) : ponto;
+}
+
+// Na conta, com valor fixo, a recorrência pode entrar sozinha na data.
+const podeEntrarSozinha = (app, f) => { const c = app.ctx.contas[f.conta]; return !!c && !f.estimado; };
+function entraSozinha(app, f) {
+  if (!podeEntrarSozinha(app, f)) return false;
+  // Crédito de VR que se repete já vem marcado para entrar sozinho.
+  return f.tocado.automatica ? f.automatica : f.tipo === 'receita' && !!app.ctx.contas[f.conta].ehVR;
+}
+
 // Lançamento com data anterior à da conta não entra no saldo dela.
 function avisoDataDaConta(app, f) {
+  // Repetição que começou antes do app: o que já passou só entra na contagem.
+  const comeco = f.repete ? comecoDaConta(app, f) : '';
+  if (comeco && f.data < comeco) return `<div class="faixa-alerta"><p>${comeco === app.ctx.config.ponto ? 'O app' : '<strong>' + esc(f.conta) + '</strong>'} começa em ${R.dataCurta(comeco)}${comeco === app.ctx.config.ponto ? '' : ' no app'}. As vezes de antes disso só entram na contagem, sem virar lançamento.</p></div>`;
   const nomes = [f.conta, f.destino].filter(n => { const c = app.ctx.contas[n]; return c && c.dataSaldo && f.data < c.dataSaldo; });
   if (!nomes.length) return '';
   const c = app.ctx.contas[nomes[0]];
@@ -248,18 +266,16 @@ function rotuloValor(app, f) {
   if (f.tipo === 'despesa' && c && c.ehCartao && (f.parcelas > 1 || f.modo === 'compra')) return 'Valor total da compra';
   if (f.tipo === 'acerto') return 'Valor do acerto';
   if (f.tipo === 'transferência') return 'Valor da transferência';
+  if (f.repete) return 'Valor de cada vez';
   return 'Valor';
 }
 
-/* O céu diz o tipo antes de a pessoa ler: fim de tarde no que sai, manhã no que
-   entra (e no que volta), névoa entre contas e o sol do acerto. As cores de cada
-   um estão em estilo.css; aqui ficam as da barra de cima do celular. */
-const CENAS = { despesa: ['#FFD2BE', '#2A1016'], receita: ['#BFE2F1', '#0A1530'], troca: ['#D8E1E6', '#12181F'], acerto: ['#FFE1A0', '#1E1708'] };
-function cena(f) {
-  if (f.tipo === 'despesa') return f.negativo ? 'receita' : 'despesa';
-  return f.tipo === 'receita' || f.tipo === 'acerto' ? f.tipo : 'troca';
+// A cor do tipo escolhido, a mesma da lista: terracota no que sai, verde no que entra
+// (e no que volta) e cinza entre contas.
+function cor(f) {
+  if (f.tipo === 'despesa') return f.negativo ? 'entra' : 'sai';
+  return f.tipo === 'receita' ? 'entra' : 'neutra';
 }
-export function ceuDaTela(app) { return app.form ? CENAS[cena(app.form)] : null; }
 
 // O sinal fica fora do campo, com a cara da lista: − no que sai, + no que entra ou volta.
 function sinalDoValor(f) {
@@ -269,7 +285,7 @@ function sinalDoValor(f) {
 }
 
 // O valor que não cabe na letra grande.
-const VALOR_LONGO = 13;
+const VALOR_LONGO = 12;
 function campoDoValor(app, f) {
   const texto = 'R$ ' + textoDeCentavos(f.valorCent), rotulo = rotuloValor(app, f), sinal = sinalDoValor(f);
   // O texto escondido dá a largura do campo, para o sinal ficar encostado no valor.
@@ -338,7 +354,7 @@ function camposDoGasto(app, f, c, mostraParcelas) {
   if (f.conta && !contas.some(x => x.valor === f.conta)) contas.push({ valor: f.conta, texto: f.conta });
   // A fatura aparece uma vez só: embaixo das parcelas, quando elas aparecem.
   const ajuda = [esc(complementoDaConta(c)), c && c.ehCartao && !mostraParcelas && f.parcelas === 1 && !f.recorrencia ? dicaParcelas(app, f) : ''].filter(Boolean).join('<br>');
-  const data = campoData(f, 'Data', f.modo === 'mes' || f.modo === 'adiante') + avisoDataDaConta(app, f);
+  const data = campoData(f, f.repete ? 'Primeira vez' : 'Data', f.modo === 'mes' || f.modo === 'adiante') + avisoDataDaConta(app, f);
   const parte = `<div data-parte style="display:contents">${campoParteDoOutro(app, f)}</div>`;
   return `<div class="campo"><span class="rot">Nome</span><input class="texto" type="text" data-campo="nome" value="${esc(f.nome)}" placeholder="${f.volta ? 'o que tinha sido pago' : 'estabelecimento ou gasto'}" autocomplete="off" enterkeyhint="done"></div>
     <div class="sugestoes" data-sugestoes></div>
@@ -347,7 +363,9 @@ function camposDoGasto(app, f, c, mostraParcelas) {
     ${mostraParcelas ? campoParcelas(app, f) : ''}
     ${f.negativo && f.modo === 'novo' ? campoDeQuem(app, f) + parte + data : data + campoDeQuem(app, f) + parte}
     ${f.modo === 'novo' && f.parcelas === 1 && !f.negativo ? chave('repete', f.repete, 'Repete todo mês') : ''}
+    ${f.repete ? camposDoFim(app, f, f.data, 'mensal', f.valorCent) : ''}
     ${f.repete || f.modo === 'adiante' ? chave('estimado', f.estimado, 'O valor varia', 'usa a média do que foi pago') : ''}
+    ${f.repete && podeEntrarSozinha(app, f) ? chave('automatica', entraSozinha(app, f), 'Entra sozinha na data', 'para débito automático, sem confirmar') : ''}
     ${campoObs(f)}
     ${f.volta ? '<p class="nota-form">Diminui o gasto da categoria e não conta como receita. Se o gasto foi do casal, o app divide a devolução entre vocês.</p>' : ''}`;
 }
@@ -368,7 +386,7 @@ function camposDaTroca(app, f, c) {
   const origem = listaDeContas(app, (x, cartao) => !cartao, !ehAcerto);
   const destinos = listaDeContas(app, (x, cartao) => !cartao && x.nome !== f.conta && (!dono || (ehAcerto ? x.dono !== dono : x.dono === dono)), !ehAcerto);
   const de = dono || (d ? (d.dono === 'Geovana' ? 'Eduardo' : 'Geovana') : app.pessoa);
-  return `${ehAcerto ? `<div class="de-para" role="img" aria-label="${de === 'Geovana' ? 'Da Geovana para o Eduardo' : 'Do Eduardo para a Geovana'}">${bolaDaPessoa(de)}${ICONE.seta}${bolaDaPessoa(de === 'Geovana' ? 'Eduardo' : 'Geovana')}</div>` : ''}
+  return `${ehAcerto ? `<p class="de-para">${de === 'Geovana' ? 'Da Geovana para o Eduardo' : 'Do Eduardo para a Geovana'}</p>` : ''}
     ${campoSelect(ehAcerto ? 'Sai de' : 'De', 'conta', f.conta, opcoesSelect(origem, f.conta, 'Escolha'), 'Escolha')}
     ${campoSelect(ehAcerto ? 'Entra em' : 'Para', 'destino', f.destino, opcoesSelect(destinos, f.destino, 'Escolha'), 'Escolha')}
     ${campoData(f)}${avisoDataDaConta(app, f)}${campoObs(f)}
@@ -380,14 +398,14 @@ export function render(app) {
   if (!f) { setTimeout(() => app.ir('inicio', { trocar: true })); return '<div class="tela"></div>'; }
   f.hoje = app.hoje;
   const c = contaObj(app, f.conta), mostraParcelas = podeParcelar(app, f), escolheTipo = f.modo === 'novo' && !f.estorno;
-  const tipos = escolheTipo ? `<div class="tipos" role="group" aria-label="Tipo">${TIPOS_NOVO.map(([v, t, desenho]) => `<button data-acao="tipo" data-valor="${v}" aria-pressed="${(f.volta ? 'receita' : f.tipo) === v}">${ICONE[desenho]}${t}</button>`).join('')}</div>` : '';
+  const tipos = escolheTipo ? `<div class="tipos" role="group" aria-label="Tipo">${TIPOS_NOVO.map(([v, t]) => `<button data-acao="tipo" data-valor="${v}" aria-pressed="${(f.volta ? 'receita' : f.tipo) === v}">${t}</button>`).join('')}</div>` : '';
   const origem = escolheTipo && (f.tipo === 'receita' || f.volta) ? `<div class="pilulas que-dinheiro" role="group" aria-label="Que dinheiro é este">
       <button class="pilula" data-acao="volta" data-valor="" aria-pressed="${!f.volta}">Dinheiro novo</button><button class="pilula" data-acao="volta" data-valor="1" aria-pressed="${!!f.volta}">Recebi de volta</button></div>` : '';
   const campos = f.tipo === 'despesa' || f.tipo === 'receita' ? camposDoGasto(app, f, c, mostraParcelas)
     : f.tipo === 'ajuste' || f.tipo === 'pagamento de fatura' ? camposDoAcertoDeConta(f) : camposDaTroca(app, f, c);
-  return `<div class="tela com-ceu cena-${cena(f)}">${ceu(`<span class="sol-salvo" aria-hidden="true">${ICONE.certo}</span>
-      <div class="barra-ceu"><button class="icone-botao" data-acao="fechar" aria-label="Fechar">${ICONE.fechar}</button><h1>${titulo(f)}</h1></div>
-      ${tipos}${campoDoValor(app, f)}`, { classe: 'ceu-lancar', rotulo: 'Tipo e valor' })}
+  return `<div class="tela com-topo cor-${cor(f)}"><section class="topo" aria-label="Tipo e valor">
+      <div class="barra-topo"><button class="icone-botao" data-acao="fechar" aria-label="Fechar">${ICONE.fechar}</button><h1>${titulo(f)}</h1></div>
+      ${tipos}${campoDoValor(app, f)}</section>
     <div class="papel lancando">${origem}${explicacoes(app, f, mostraParcelas)}${campos}
       ${f.modo === 'linha' || f.modo === 'compra' ? `<button class="botao-texto perigo" data-acao="apagar">Apagar ${f.modo === 'compra' ? 'a compra inteira' : 'este lançamento'}</button>` : ''}</div>
   </div><div class="rodape-fixo"><div><button class="botao" data-acao="salvar">Salvar</button></div></div>`;
@@ -396,7 +414,6 @@ export function render(app) {
 export function aoMontar(app, raiz) {
   atualizarSugestoes(app, raiz);
   mostrarCategoria(app, raiz);
-  trocarCeu(app, raiz);
   marcarErro(app, raiz);
 }
 
@@ -413,18 +430,7 @@ function mostrarCategoria(app, raiz) {
   fileira.addEventListener('scroll', () => { f._fileira = fileira.scrollLeft; }, { passive: true });
 }
 
-// Trocou o tipo: o céu de antes fica por cima do novo e some, só na opacidade.
-let ceuDeAntes = null;
-function trocarCeu(app, raiz) {
-  const de = ceuDeAntes, para = app.form ? cena(app.form) : null, morros = raiz.querySelector('.ceu-lancar > .morros');
-  ceuDeAntes = null;
-  if (!de || !para || de === para || !morros || !morros.animate || semMovimento()) return;
-  morros.insertAdjacentHTML('afterend', `<span class="veu cena-${de}" aria-hidden="true">${MORROS}</span>`);
-  const veu = morros.nextElementSibling;
-  veu.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 280, easing: 'ease-out' }).onfinish = () => veu.remove();
-}
-
-// Aviso de campo faltando: aparece em vermelho no próprio campo, que vem para o meio da tela.
+// Aviso de campo faltando: aparece em vermelho no próprio campo.
 function marcarErro(app, raiz) {
   const f = app.form;
   if (!f || !f.erro || !f.erroCampo) return;
@@ -435,9 +441,15 @@ function marcarErro(app, raiz) {
   aviso.className = 'erro-campo';
   aviso.setAttribute('role', 'alert');
   aviso.textContent = f.erro;
-  if (caixa.classList.contains('valor-grande')) caixa.appendChild(aviso);
+  if (caixa.classList.contains('valor-grande') || caixa.classList.contains('ate-quando')) caixa.appendChild(aviso);
   else { caixa.classList.add('erro'); caixa.insertAdjacentElement('afterend', aviso); }
-  caixa.scrollIntoView({ block: 'center', behavior: semMovimento() ? 'auto' : 'smooth' });
+}
+
+// Ao tocar em Salvar, o campo que falta vem para o meio da tela.
+function irAteOErro() {
+  const aviso = document.querySelector('.erro-campo'), behavior = semMovimento() ? 'auto' : 'smooth';
+  if (aviso) aviso.scrollIntoView({ block: 'center', behavior });
+  else window.scrollTo({ top: 0, behavior });
 }
 
 function limparErro(app, campo) {
@@ -446,35 +458,6 @@ function limparErro(app, campo) {
   f.erro = ''; f.erroCampo = '';
   document.querySelectorAll('.erro-campo').forEach(e => e.remove());
   document.querySelectorAll('.campo.erro, .campo-cheio.erro').forEach(e => e.classList.remove('erro'));
-}
-
-/* Salvou: o sol nasce com o visto e a tela volta. O lançamento já está gravado
-   quando ele começa a subir. Um toque pula, e quem rolou a tela para baixo, ou
-   pediu menos movimento no celular, volta na hora. */
-const NASCER = 520;
-function nascerDoSol(depois) {
-  const tela = document.querySelector('#app > .tela'), alto = tela && tela.querySelector('.ceu-lancar');
-  const sol = alto && alto.querySelector('.sol-salvo'), rodape = document.querySelector('#app > .rodape-fixo');
-  if (!sol || !sol.animate || semMovimento() || alto.getBoundingClientRect().bottom < 170) { depois(); return; }
-  if (document.activeElement) document.activeElement.blur();
-  rodape.classList.add('salvou');
-  rodape.querySelector('.botao').innerHTML = ICONE.certo + 'Salvo';
-  sol.animate([{ transform: 'translate(-50%, 160px)' }, { transform: 'translate(-50%, 0)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.3,1.1)', fill: 'forwards' });
-  alto.querySelector('.valor-grande').animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, fill: 'forwards' });
-  // Por cima da tela inteira, para o toque que pula não acertar nada da tela seguinte.
-  const pula = document.createElement('button');
-  pula.className = 'pula';
-  pula.setAttribute('aria-label', 'Continuar');
-  const fim = () => {
-    if (!pula.isConnected) return;
-    clearTimeout(tempo);
-    pula.remove();
-    // Quem já saiu da tela pelo Voltar do celular não volta duas vezes.
-    depois(!tela.isConnected);
-  };
-  const tempo = setTimeout(fim, NASCER);
-  pula.addEventListener('click', fim);
-  document.body.appendChild(pula);
 }
 
 // A transferência que completa o que se guarda no mês ganha um recado só dela.
@@ -554,10 +537,12 @@ export function aoDigitar(app, alvo, ev) {
     if (dp) dp.innerHTML = dicaParcelas(app, f);
     const dd = raiz.querySelector('[data-dica="divisao"]');
     if (dd && f.deQuem === 'Casal') dd.textContent = textoDivisao(app, f);
+    refazerResumo(app, raiz);
     const parte = raiz.querySelector('[data-parte]');
     if (parte) parte.innerHTML = campoParteDoOutro(app, f);
     return;
   }
+  if (campo === 'vezes') { lerVezes(f, alvo.value); refazerResumo(app, raiz); return; }
   if (campo === 'nome') {
     f.nome = alvo.value;
     if (ev.type === 'change') {
@@ -572,6 +557,7 @@ export function aoDigitar(app, alvo, ev) {
   // Seletores e data só valem quando a escolha termina, para não fechar o seletor no meio.
   if (ev.type !== 'change') return;
   if (campo === 'data') { if (R.ehData(alvo.value)) f.data = alvo.value; conferirPrimeiraFatura(app, f); app.redesenhar(); return; }
+  if (campo === 'fim') { f.fim = R.ehData(alvo.value) ? alvo.value : ''; app.redesenhar(); return; }
   if (campo === 'fat1') {
     f.fat1 = R.ehMes(alvo.value) && alvo.value !== R.faturaDaData(contaObj(app, f.conta), f.data) ? alvo.value : '';
     app.redesenhar(); return;
@@ -591,6 +577,11 @@ export function aoDigitar(app, alvo, ev) {
     app.redesenhar(); return;
   }
   if (campo === 'destino') { f.destino = alvo.value; f.destinoTocado = true; app.redesenhar(); }
+}
+
+function refazerResumo(app, raiz) {
+  const f = app.form, dica = raiz.querySelector('[data-dica="fim"]');
+  if (dica) dica.innerHTML = resumoDoFim(app, f, f.data, 'mensal', f.valorCent);
 }
 
 function novaCategoria(app) {
@@ -626,7 +617,6 @@ export const acoes = {
   fechar(app) { app.form = null; app.voltar(); },
   tipo(app, alvo) {
     const f = app.form, eraGasto = f.tipo === 'despesa' || f.tipo === 'receita';
-    ceuDeAntes = cena(f);
     // Quem passa pelo Transferir ou pelo Acerto e volta encontra o nome e a conta que
     // tinha deixado, e não os do acerto. O valor que o app sugeriu fica só nele.
     if (eraGasto) f._gasto = { nome: f.nome, conta: f.conta };
@@ -653,7 +643,6 @@ export const acoes = {
   // "Recebi de volta": grava como o Estornar, uma despesa negativa na categoria.
   volta(app, alvo) {
     const f = app.form;
-    ceuDeAntes = cena(f);
     f.volta = !!alvo.dataset.valor;
     f.negativo = f.volta;
     f.tipo = f.volta ? 'despesa' : 'receita';
@@ -690,7 +679,10 @@ export const acoes = {
   },
   'nova-categoria'(app) { novaCategoria(app); },
   dequem(app, alvo) { app.form.deQuem = alvo.dataset.valor; app.form.tocado.deQuem = true; app.redesenhar(); },
-  repete(app) { app.form.repete = !app.form.repete; app.redesenhar(); },
+  repete(app) { app.form.repete = !app.form.repete; app.redesenhar(); if (app.form.repete) mostrarAte(); },
+  ate(app, alvo) { limparErro(app, 'vezes'); limparErro(app, 'fim'); mudarAte(app.form, alvo.dataset.valor, app.form.data); app.redesenhar(); mostrarAte(); },
+  vezes(app, alvo) { limparErro(app, 'vezes'); mudarVezes(app.form, +alvo.dataset.delta, app.form.data); app.redesenhar(); },
+  automatica(app) { const f = app.form; f.automatica = !entraSozinha(app, f); f.tocado.automatica = true; app.redesenhar(); },
   estimado(app) { app.form.estimado = !app.form.estimado; app.redesenhar(); },
   sinal(app) { app.form.negativo = !app.form.negativo; app.redesenhar(); },
   sugestao(app, alvo) {
@@ -715,7 +707,7 @@ export const acoes = {
     if (erro) {
       f.erro = erro.texto; f.erroCampo = erro.campo;
       app.redesenhar();
-      if (!erro.campo) window.scrollTo(0, 0);
+      irAteOErro();
       return;
     }
     const ops = montarOps(app, f), n = f.mudadas || 0;
@@ -723,14 +715,10 @@ export const acoes = {
     const recado = f.modo === 'novo' ? (parteDoOutro(app, f) && f.mandou ? 'Lançado, com o acerto' : 'Lançado') : n > 1 ? 'Salvo, e ' + n + ' lançamentos mudaram junto' : 'Salvo';
     app.form = null;
     app.salvar(ops);
-    const guardou = antes ? jaGuardou(app, mes, antes) : '', dados = app.recados;
-    nascerDoSol(jaSaiu => {
-      if (!jaSaiu) app.voltar();
-      // Enquanto o sol subia, a planilha pode ter respondido que a mudança não entrou:
-      // esse recado é o que vale.
-      if (app.recados !== dados) return;
-      if (guardou) app.recado(guardou, 4500); else if (ops.length) app.recado(recado);
-    });
+    const guardou = antes ? jaGuardou(app, mes, antes) : '';
+    if (guardou) app.recado(guardou, 4500); else if (ops.length) app.recado(recado);
+    app.ignorarToques();
+    app.voltar();
   }
 };
 
@@ -795,6 +783,8 @@ function validar(app, f) {
     if (rec && R.ehData(f.original.data) && R.periodo(rec, f.data) !== R.periodo(rec, f.original.data)) {
       return aviso('data', 'Escolha uma data em ' + (rec.frequencia === 'anual' ? f.original.data.slice(0, 4) : nomeMes(R.mesDe(f.original.data)).toLowerCase()) + ', que é quando esta recorrência cai.');
     }
+    const semFim = f.repete && erroDoFim(f, f.data);
+    if (semFim) return semFim;
     const outro = parteDoOutro(app, f);
     if (outro && f.mandou === undefined) return aviso('mandou', 'Toque em Sim ou em Não.');
     if (outro && f.mandou && !outro.destino) return aviso('destino', 'Escolha em qual conta ' + (outro.para === 'Geovana' ? 'da Geovana' : 'do Eduardo') + ' entrou.');
@@ -846,18 +836,17 @@ function montarOps(app, f) {
     if (f.repete && dm) {
       const rec = {
         codigo: R.novoCodigo('R'), nome: base.nome, tipo: f.tipo, categoria: f.categoria, conta: f.conta, deQuem: f.deQuem,
-        pctE: pctDaRecorrencia(app, f), frequencia: 'mensal', inicio: f.data, fim: '', valor: R.real(f.valorCent),
+        pctE: pctDaRecorrencia(app, f), frequencia: 'mensal', inicio: f.data, fim: fimDoForm(f, f.data), valor: R.real(f.valorCent),
         valorE: f.estimado ? 'estimado' : 'fixo', anterior: '', lancadaAte: '', obs: base.obs,
-        // Crédito de VR que se repete entra sozinho na data, sem pedir confirmação.
-        automatica: !f.estimado && f.tipo === 'receita' && app.ctx.contas[f.conta] && app.ctx.contas[f.conta].ehVR ? 'sim' : 'não'
+        automatica: entraSozinha(app, f) ? 'sim' : 'não'
       };
       const ops = [];
-      if (f.data <= app.hoje) {
+      if (f.data <= app.hoje && f.data >= comecoDaConta(app, f)) {
         const l = linha(Object.assign({}, base, partes(app, f, valorCent, pagador), {
           codigo: R.novoCodigo('L'), data: f.data, valor: R.real(valorCent), situacao: 'efetivado', recorrencia: rec.codigo,
           fatura: ehCartao ? R.faturaDaData(c, f.data) : ''
         }));
-        if (ehCartao) rec.lancadaAte = f.data;
+        if (ehCartao || rec.automatica === 'sim') rec.lancadaAte = f.data;
         ops.push(op('inserir', 'lancamentos', l, g));
       }
       ops.unshift(op('inserir', 'recorrencias', rec, g));

@@ -822,7 +822,7 @@ function telas(edu, hoje) {
   const app = {
     rota: '', partes: [], pessoa: 'Eduardo', outra: 'Geovana', hoje, ops: null, form: null,
     get ctx() { return edu.ctx(hoje); },
-    grupo: () => R.novoCodigo('G'), salvar(ops) { this.ops = ops; }, voltar() {}, ir() {}, redesenhar() {}, recado() {}
+    grupo: () => R.novoCodigo('G'), salvar(ops) { this.ops = ops; }, voltar() {}, ir() {}, redesenhar() {}, recado() {}, ignorarToques() {}
   };
   return app;
 }

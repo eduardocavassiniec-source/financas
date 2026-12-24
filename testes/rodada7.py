@@ -67,7 +67,7 @@ def T(p, sel):
     return re.sub(r'\n\s*\n+', '\n', p.inner_text(sel))
 
 def fim_do_mes(p):
-    return T(p, '.no-ceu .numero')
+    return T(p, '.resumo .numero')
 
 # Uma conta de falta pagar, numa linha só: "dia 6 Geladeira planejado R$ 3.000,00 ...".
 # Passando de cinco, as mais distantes abrem em "Ver as outras".

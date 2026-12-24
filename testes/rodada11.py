@@ -159,10 +159,10 @@ def cursor(p, sel):
     return p.evaluate('s => { const e = document.querySelector(s); return [e.selectionStart, e.selectionEnd, e.value.length]; }', sel)
 
 def saldo_hoje(p):
-    ir(p, 'inicio'); return cent(re.search(r'Hoje há (-?R\$\s*[\d.,]+)', p.inner_text('.no-ceu .sub')).group(1))
+    ir(p, 'inicio'); return cent(re.search(r'Hoje há (-?R\$\s*[\d.,]+)', p.inner_text('.resumo .sub')).group(1))
 
 def fim_do_mes(p):
-    ir(p, 'inicio'); return cent(p.inner_text('.no-ceu .numero'))
+    ir(p, 'inicio'); return cent(p.inner_text('.resumo .numero'))
 
 # O que Contas diz sobre o fim do mês do Início.
 def nota_da_previsao(p):
@@ -343,13 +343,14 @@ def parte_teclado(nav):
 def parte_grafico(nav):
     c, p = celular(nav)
     n = lambda sel: len(p.query_selector_all(sel))
-    ok(n('.mes-col') == 13 and n('.mes-col.passado') == 1, 'Início: o morro tem 13 meses, de nov/2026 à última parcela, em nov/2027, e um já aconteceu')
-    ok(p.get_attribute('.meses', 'aria-label') == 'Mês a mês' and p.get_attribute('.mes-col[data-mes="2026-12"]', 'aria-pressed') == 'true', 'Início: o morro se chama Mês a mês, com dezembro marcado')
-    cheia, clara = p.evaluate("""() => ['.trilha:not(.prevista)', '.trilha.prevista'].map(s => getComputedStyle(document.querySelector('.morro ' + s)).strokeDasharray)""")
-    ok(cheia == 'none' and clara != 'none', f'trilha cheia no que aconteceu, pontilhada na previsão ({cheia} e {clara})')
+    ditos = [b.get_attribute('aria-label') for b in p.query_selector_all('.mes-col')]
+    ok(len(ditos) == 13 and [d.split(':')[0] for d in ditos if 'previsto' not in d] == ['Novembro de 2026'], f'Início: 13 barras, de nov/2026 à última parcela, em nov/2027, e só novembro já aconteceu ({ditos[:2]})')
+    ok(T(p, '.saldos .abre') == 'Mês a mês' and p.get_attribute('.mes-col[data-mes="2026-12"]', 'aria-pressed') == 'true' and n('.mes-col[aria-pressed="true"]') == 1, 'Início: "Mês a mês" em cima das barras, com dezembro marcado')
+    altos = p.eval_on_selector_all('.mes-col i', 'es => es.map(e => e.getBoundingClientRect().height)'); saldos = [cent(d) for d in ditos]
+    ok(max(abs(a - s / max(saldos) * max(altos)) for a, s in zip(altos, saldos)) < .6, f'a altura de cada barra é proporcional ao saldo do mês ({[round(a) for a in altos]})')
     fim = fim_do_mes(p)
     foto(p, '02-inicio', True)
-    p.click('.no-ceu[data-rota="linha-do-tempo"]'); p.wait_for_timeout(500)
+    p.click('.saldos .abre'); p.wait_for_timeout(500)
     m = meses_da_tela(p)
     ok(list(m)[0] == '2026-11' and list(m)[-1] == '2027-11' and len(m) == 13, 'tela: de nov/2026 a nov/2027')
     ok(fecha(m, 580000) <= 1, f'cada mês fecha: começa no anterior, mais entra, menos sai, menos guarda (diferença {fecha(m, 580000)})')
@@ -357,7 +358,7 @@ def parte_grafico(nav):
     ok(m['2026-12']['guarda'] == 180000 and m['2026-12']['saldo'] == fim, f"dezembro: falta guardar 20% de 9.000, e o fim do mês é o do Início ({m['2026-12']})")
     ok(m['2027-07']['sai'] - m['2027-06']['sai'] == 520000, 'julho sai R$ 5.200,00 a mais, da viagem')
     ok(geometria(p) <= 1.5, f'as barras encontram o ponto do saldo (erro de {geometria(p):.1f}px)')
-    ok(T(p, '.cas-legenda') == 'entra\nsai\nguarda\nsaldo\nprevisto', 'legenda com o guarda')
+    ok(T(p, '.cas-legenda') == 'saldo\nprevisto' and T(p, '.lt-esg').split('\n')[::2] == ['entra', 'sai', 'guarda'], 'as cores do entra, do sai e do guarda, com os valores em cima, e a legenda da linha embaixo')
     ok('já aconteceu' in T(p, '[data-acao="abrir-mes"][data-mes="2026-11"]') and n('.lin-mes .tag:text-is("já aconteceu")') == 1, 'novembro marcado como já aconteceu')
     ok(p.evaluate("(() => { const r = document.querySelector('.lt-rola'); return r.scrollWidth <= r.clientWidth + 1; })()"), '13 meses cabem sem deslizar')
     foto(p, '03-mes-a-mes', True)
@@ -367,7 +368,7 @@ def parte_grafico(nav):
     p.click('[data-acao="lt-mes"][data-mes="2027-02"]'); p.wait_for_timeout(250)
     ok('fim de fev/2027, previsto' in T(p, '.lt-cab'), 'num mês futuro, diz que é previsto')
     p.click('[data-acao="abrir-mes"][data-mes="2026-11"]'); p.wait_for_timeout(500)
-    ok('Novembro' in T(p, '.mes-nav') and 'Vocês fecharam novembro com' in T(p, '.no-ceu') and cent(T(p, '.no-ceu .numero')) == 949000, 'abrir novembro leva ao Início de novembro, com o mesmo saldo')
+    ok('Novembro' in T(p, '.mes-nav') and 'Vocês fecharam novembro com' in T(p, '.resumo') and cent(T(p, '.resumo .numero')) == 949000, 'abrir novembro leva ao Início de novembro, com o mesmo saldo')
 
     # Visão Eu: os dois somados dão o casal.
     ir(p, 'inicio'); p.click('.mes-nav [data-delta="1"]'); p.wait_for_timeout(300); p.click('[data-acao="visao"][data-valor="eu"]'); p.wait_for_timeout(300)
@@ -511,7 +512,7 @@ def parte_reserva(nav):
     ops = [{'aba': 'contas', 'tipo': 'alterar', 'chave': x['nome'], 'dados': dict(x, ativa='não'), 'fp': x['_fp'], 'grupo': 'z'} for x in abas()['contas'] if x['tipo'] != 'Reserva']
     pedir({'acao': 'gravar', 'ops': ops, 'grupos': {}})
     c, p = celular(nav)
-    ok('Sem conta corrente cadastrada' in T(p, '.no-ceu') and p.query_selector('.no-ceu .numero') is None and p.query_selector('.mes-col') is None, 'só com reservas em uso, o Início não mostra saldo vazio nem o morro dos meses')
+    ok('Sem conta corrente cadastrada' in T(p, '.resumo') and p.query_selector('.resumo .numero') is None and p.query_selector('.mes-col') is None, 'só com reservas em uso, o Início não mostra saldo vazio nem as barras dos meses')
     ir(p, 'contas'); ok('Nenhuma conta corrente ou VR' in T(p, '#app'), 'e Contas diz que não há conta corrente ou VR')
     c.close()
 

@@ -3,15 +3,17 @@
 import { R, esc, moeda, dataBR, dataCurta, lerNumero, ICONE, iconeDaCategoria } from '../formato.js';
 import { campoValor, paraCampo } from '../valor.js';
 import { apagarRecorrencia } from '../acoes.js';
+import { fimDaRegra, quantasFaltam, camposDoFim, resumoDoFim, fimDoForm, erroDoFim, mostrarAte, mudarAte, mudarVezes, lerVezes } from '../repeticao.js';
 import { aindaAcontece, opcoesDeInicio, opsDeMudanca, opsDeEncerrar, versaoAnteriorAte } from '../mudar-recorrencia.js';
 import { topoVolta, tresDeQuem, nadaAqui, opcoesSelect, listaDeContas } from './comum.js';
 
 export const formulario = false;
 
+// A próxima que ainda não aconteceu: a de hoje, já lançada, não é mais a próxima.
 function proxima(app, rec) {
   const ate = R.somaDias(app.hoje, 800);
-  const d = R.ocorrencias(rec, app.hoje, ate)[0];
-  return d || '';
+  const feita = d => (app.ctx.porRecTodas[rec.codigo] || []).some(l => l.situacao !== 'previsto' && R.periodo(rec, l.data) === R.periodo(rec, d));
+  return R.ocorrencias(rec, app.hoje, ate).find(d => !feita(d)) || '';
 }
 
 // Conta e de quem é. O dia já aparece na próxima data; sem ela, vem escrito aqui.
@@ -26,6 +28,12 @@ function descricaoRegra(rec, prox) {
   return quando + rec.conta + ' · ' + quem;
 }
 
+// "faltam 19 de 24", na que tem número de vezes.
+function quantoFalta(app, r) {
+  const v = quantasFaltam(app.ctx, r);
+  return v && v.faltam ? (v.faltam === 1 ? 'falta 1' : 'faltam ' + v.faltam) + ' de ' + v.total : '';
+}
+
 export function ehFormulario(app) { return app.rota === 'recorrencia'; }
 
 function lista(app) {
@@ -36,14 +44,14 @@ function lista(app) {
   const comProblema = ctx.todasRecs.filter(r => r.motivos);
   const bola = r => (r.motivos ? `<span class="bola problema" aria-hidden="true">${ICONE.alerta}</span>`
     : `<span class="bola ${r.tipo}${aindaAcontece(ctx, r) ? '' : ' vai'}" aria-hidden="true">${iconeDaCategoria(r.categoria, r.tipo)}</span>`);
-  const item = (r, sub, valor, embaixo = '') => `<button class="item" data-acao="abrir" data-codigo="${esc(r.codigo)}">${bola(r)}<span class="meio">
+  const item = (r, sub, valor, embaixo = '', falta = '') => `<button class="item" data-acao="abrir" data-codigo="${esc(r.codigo)}">${bola(r)}<span class="meio">
       <span class="nome">${esc(r.nome)}${r.valorE === 'estimado' ? '<span class="tag">estimado</span>' : ''}${r._ehCartao ? '<span class="tag">cartão</span>' : ''}${r._auto ? '<span class="tag">entra sozinha</span>' : ''}</span>
-      <span class="lbl">${esc(sub)}</span></span><span class="fim">${valor === '' ? '' : `<span class="num valor${r.tipo === 'receita' ? ' entrou' : ''}">${r.tipo === 'receita' ? '+ ' : '\u2212 '}${moeda(valor)}</span>`}${embaixo ? `<span class="lbl">${esc(embaixo)}</span>` : ''}</span></button>`;
+      <span class="lbl">${esc(sub)}${falta ? '<br>' + esc(falta) : ''}</span></span><span class="fim">${valor === '' ? '' : `<span class="num valor${r.tipo === 'receita' ? ' entrou' : ''}">${r.tipo === 'receita' ? '+ ' : '\u2212 '}${moeda(valor)}</span>`}${embaixo ? `<span class="lbl">${esc(embaixo)}</span>` : ''}</span></button>`;
   let h = '';
-  if (ativas.length) h += `<div class="grupo"><p class="lbl">Ativas</p><div class="lista">${ativas.map(({ r, p }) => item(r, descricaoRegra(r, p), R.valorEstimado(ctx, r), p ? 'próxima ' + dataCurta(p) : '')).join('')}</div></div>`;
+  if (ativas.length) h += `<div class="grupo"><p class="lbl">Ativas</p><div class="lista">${ativas.map(({ r, p }) => item(r, descricaoRegra(r, p), R.valorEstimado(ctx, r), p ? 'próxima ' + dataCurta(p) : '', quantoFalta(app, r))).join('')}</div></div>`;
   if (comProblema.length) h += `<div class="grupo"><p class="lbl">Com problema na planilha</p><div class="lista">${comProblema.map(r => item(r, r.motivos.join('; '), '')).join('')}</div></div>`;
   if (encerradas.length) h += `<div class="grupo"><p class="lbl">Encerradas</p><div class="lista">${encerradas.map(r => item(r, 'até ' + dataBR(r.fim) + ' · ' + r.conta, R.cent(r.valor))).join('')}</div></div>`;
-  return h || nadaAqui(ICONE.repete, 'Nenhuma recorrência ainda.', '<button class="botao medio" data-acao="nova">Criar a primeira</button>');
+  return h || nadaAqui('Nenhuma recorrência ainda.', '<button class="botao medio" data-acao="nova">Criar a primeira</button>');
 }
 
 /* ------------------------------------------------------------ formulário */
@@ -58,9 +66,11 @@ function abrirForm(app, codigo) {
     categoria: b.categoria || '', conta: b.conta || '', deQuem: b.deQuem || 'Casal',
     pct: b.deQuem === 'Casal' && R.ehNumero(b.pctE) ? String(b.pctE).replace('.', ',') : String(ctx.config.divisaoPadrao),
     frequencia: b.frequencia || 'mensal', inicio: R.ehData(b.inicio) ? b.inicio : app.hoje, fim: R.ehData(b.fim) ? b.fim : '',
+    ate: '', vezes: 0,
     obs: b.obs || '', erro: '',
     automatica: b.automatica === 'sim', mexeuAuto: !!rec
   };
+  if (rec) Object.assign(app.formRec, fimDaRegra(ctx, rec));
 }
 
 // Receita nova fica com o dono da conta, enquanto ninguém mexer no "de quem".
@@ -82,7 +92,8 @@ function formulario_(app) {
   // No valor que varia, a previsão é a média: quem digita um valor novo precisa saber
   // que a média recomeça dele.
   const media = f.original && !f.original.motivos && f.estimado && f.original.valorE === 'estimado' ? R.valorEstimado(ctx, f.original) : 0;
-  const ficam = f.fim ? lancadas.filter(l => l.data > f.fim && l.data <= app.hoje && l.situacao === 'efetivado').length : 0;
+  const fim = fimDoForm(f, f.inicio, f.frequencia);
+  const ficam = fim ? lancadas.filter(l => l.data > fim && l.data <= app.hoje && l.situacao === 'efetivado').length : 0;
   let h = `<div class="tela sem-barra">${topoVolta(nova ? 'Nova recorrência' : 'Recorrência', 'recorrencias')}`;
   if (f.original && f.original.motivos) h += `<div class="faixa-erro"><span>Na planilha: ${esc(f.original.motivos.join('; '))}.</span></div>`;
   if (f.erro) h += `<p class="erro-texto">${esc(f.erro)}</p>`;
@@ -100,8 +111,8 @@ function formulario_(app) {
       ${f.deQuem === 'Casal' ? `<div class="campo"><span class="rot">% do Eduardo</span><input class="texto num" inputmode="decimal" data-campo="pct" value="${esc(f.pct)}"></div>` : ''}
       <div class="campo"><span class="rot">Frequência</span><div class="pilulas"><button class="pilula" data-acao="freq" data-valor="mensal" aria-pressed="${f.frequencia === 'mensal'}">Mensal</button><button class="pilula" data-acao="freq" data-valor="anual" aria-pressed="${f.frequencia === 'anual'}">Anual</button></div></div>
       <label class="campo"><span class="rot">Primeira data</span><span class="val"><span>${dataBR(f.inicio)}</span><span class="ajuda">dá o dia de cada ${f.frequencia === 'anual' ? 'ano' : 'mês'}</span></span><input class="sobre" type="date" data-campo="inicio" value="${esc(f.inicio)}"></label>
-      <label class="campo"><span class="rot">Termina em</span><span class="val"><span>${f.fim ? dataBR(f.fim) : 'sem fim'}</span>${ficam ? `<span class="ajuda">${ficam === 1 ? 'o lançamento feito depois dessa data continua' : 'os ' + ficam + ' lançamentos feitos depois dessa data continuam'}</span>` : ''}</span><input class="sobre" type="date" data-campo="fim" value="${esc(f.fim)}"></label>
-      ${f.fim ? '<button class="botao-texto" data-acao="sem-fim">Tirar a data de fim</button>' : ''}
+      ${camposDoFim(app, f, f.inicio, f.frequencia, R.cent(lerNumero(f.valor) || 0))}
+      ${ficam ? `<p class="lbl ficam">${ficam === 1 ? 'O lançamento feito depois do fim continua.' : 'Os ' + ficam + ' lançamentos feitos depois do fim continuam.'}</p>` : ''}
       <div class="campo"><span class="rot">Observação</span><input class="texto" data-campo="obs" value="${esc(f.obs)}" placeholder="opcional"></div>
     </div>`;
   if (!nova) h += `<button class="botao-borda perigo" data-acao="encerrar">Encerrar hoje</button><button class="botao-texto perigo" data-acao="apagar-rec">Apagar a recorrência</button>`;
@@ -123,7 +134,12 @@ export function aoDigitar(app, alvo, ev) {
   const f = app.formRec;
   if (!f) return;
   const campo = alvo.dataset.campo;
-  if (['nome', 'valor', 'pct', 'obs'].includes(campo)) { f[campo] = alvo.value; return; }
+  if (['nome', 'valor', 'pct', 'obs', 'vezes'].includes(campo)) {
+    if (campo === 'vezes') lerVezes(f, alvo.value); else f[campo] = alvo.value;
+    const dica = document.querySelector('[data-dica="fim"]');
+    if (dica && (campo === 'valor' || campo === 'vezes')) dica.innerHTML = resumoDoFim(app, f, f.inicio, f.frequencia, R.cent(lerNumero(f.valor) || 0));
+    return;
+  }
   if (ev.type !== 'change') return;
   if (campo === 'inicio' || campo === 'fim') { if (!alvo.value || R.ehData(alvo.value)) f[campo] = alvo.value; }
   else f[campo] = alvo.value;
@@ -140,7 +156,7 @@ function dadosDoForm(app, f) {
     nome: f.nome.trim(), tipo: f.tipo, categoria: f.categoria, conta: f.conta, deQuem: f.deQuem,
     // Regra sem % própria segue a divisão padrão do casal, e continua seguindo.
     pctE: b && b.deQuem === 'Casal' && !R.ehNumero(b.pctE) && pct === app.ctx.config.divisaoPadrao ? '' : pct,
-    frequencia: f.frequencia, inicio: f.inicio, fim: f.fim || '',
+    frequencia: f.frequencia, inicio: f.inicio, fim: fimDoForm(f, f.inicio, f.frequencia),
     valor: lerNumero(f.valor), valorE: f.estimado ? 'estimado' : 'fixo', obs: f.obs.trim(),
     automatica: podeEntrarSozinha(app, f) && f.automatica ? 'sim' : 'não'
   };
@@ -204,7 +220,8 @@ function validar(app, f) {
   if (f.tipo === 'receita' && app.ctx.cartoes[f.conta]) return 'Receita entra numa conta, não num cartão.';
   if (f.deQuem === 'Casal') { const p = lerNumero(f.pct); if (p === null || p < 0 || p > 100) return 'O % do Eduardo vai de 0 a 100.'; }
   if (!R.ehData(f.inicio)) return 'Escolha a primeira data.';
-  if (f.fim && f.fim < f.inicio) return 'A data de fim vem antes da primeira data.';
+  const semFim = erroDoFim(f, f.inicio, f.frequencia);
+  if (semFim) return semFim.texto;
   const ate = f.original && R.mesDe(f.inicio) < R.mesDe(f.original.inicio) ? versaoAnteriorAte(app.ctx, f.original, f.inicio) : '';
   if (ate) return 'Até ' + dataBR(ate) + ' vale a versão anterior desta recorrência, que está em Encerradas. Escolha a primeira data depois disso.';
   return '';
@@ -218,7 +235,8 @@ export const acoes = {
   automatica(app) { app.formRec.automatica = !app.formRec.automatica; app.formRec.mexeuAuto = true; app.redesenhar(); },
   dequem(app, alvo) { app.formRec.deQuem = alvo.dataset.valor; app.formRec.mexeuDeQuem = true; app.redesenhar(); },
   freq(app, alvo) { app.formRec.frequencia = alvo.dataset.valor; app.redesenhar(); },
-  'sem-fim'(app) { app.formRec.fim = ''; app.redesenhar(); },
+  ate(app, alvo) { const f = app.formRec; mudarAte(f, alvo.dataset.valor, f.inicio, f.frequencia); app.redesenhar(); mostrarAte(); },
+  vezes(app, alvo) { const f = app.formRec; mudarVezes(f, +alvo.dataset.delta, f.inicio, f.frequencia); app.redesenhar(); },
   // Encerrar pede confirmação, como no lançamento previsto.
   encerrar(app) {
     const f = app.formRec, b = f.original._bruta || f.original;

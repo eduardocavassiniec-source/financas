@@ -1,12 +1,13 @@
 // Ações que aparecem em várias telas: abrir um lançamento, confirmar um
 // previsto, pagar e ajustar fatura, ajustar saldo.
 
-import { R, esc, moeda, dataBR, dataCurta, mesCurto, nomeMes, lerNumero, rotuloData, rotuloDeQuem, ICONE } from './formato.js';
+import { R, esc, moeda, dataBR, dataCurta, mesCurto, nomeMes, lerNumero, rotuloData, rotuloDeQuem } from './formato.js';
 import { campoValor, textoDeCentavos } from './valor.js';
 import * as Lancar from './telas/lancar.js';
 import { listaDeContas, opcoesSelect, bolaDoItem, valorComSinal, itemLista, nadaAqui } from './telas/comum.js';
 import * as Dados from './dados.js';
 import { opsDeEncerrar } from './mudar-recorrencia.js';
+import { vezDoItem } from './repeticao.js';
 
 export function itemPorCodigo(app, codigo) {
   const ctx = app.ctx;
@@ -30,10 +31,10 @@ function cabecaDoItem(app, it, detalhe) {
   const valor = R.cent(it.valor), dm = (it.tipo === 'despesa' || it.tipo === 'receita') && !it.motivos;
   const quando = it.planejado ? 'planejado para ' + dataBR(it.data) : it.virtual ? 'previsto para ' + dataBR(it.data) : dataBR(it.data);
   const onde = it.tipo === 'transferência' || it.tipo === 'acerto' ? (it.conta || '?') + ' para ' + (it.destino || '?') : it.conta || 'sem conta';
-  const minha = app.pessoa === 'Eduardo' ? it._e : it._g;
+  const minha = app.pessoa === 'Eduardo' ? it._e : it._g, vez = it.motivos ? null : vezDoItem(app.ctx, it);
   const deQuem = dm ? [it.categoria, rotuloDeQuem(it), it.deQuem === 'Casal' && it._e !== undefined ? 'sua parte ' + moeda(Math.abs(minha)) : ''].filter(Boolean).join(' · ') : '';
   return `<div class="cabeca-item">${bolaDoItem(it, !it.motivos && R.statusDoItem(it, app.hoje) === 'previsto')}
-      <div class="meio"><h2>${esc(it.nome || '(sem nome)')}</h2><p class="lbl">${esc(detalhe || quando + ' · ' + onde + (it.parcela ? ' · parcela ' + it.parcela : ''))}</p></div></div>
+      <div class="meio"><h2>${esc(it.nome || '(sem nome)')}</h2><p class="lbl">${esc(detalhe || quando + ' · ' + onde + (it.parcela ? ' · parcela ' + it.parcela : '') + (vez ? ' · ' + vez.n + ' de ' + vez.total + ' vezes' : ''))}</p></div></div>
     <div class="valor-item">${valorComSinal(it, valor)}${deQuem ? `<p class="lbl">${esc(deQuem)}</p>` : ''}${it.obs ? `<p class="lbl">${esc(it.obs)}</p>` : ''}</div>`;
 }
 
@@ -41,9 +42,9 @@ function botao(acao, texto, classe = 'botao-borda') {
   return `<button class="${classe}" data-acao="${acao}">${esc(texto)}</button>`;
 }
 
-// O que dá para fazer, uma linha para cada coisa, com o desenho antes do texto.
-function opcao(acao, texto, desenho) {
-  return `<button class="opcao com-desenho${/^apagar/.test(acao) ? ' perigo' : ''}" data-acao="${acao}"><span class="bola" aria-hidden="true">${ICONE[desenho]}</span>${esc(texto)}</button>`;
+// O que dá para fazer, uma linha para cada coisa.
+function opcao(acao, texto) {
+  return `<button class="opcao${/^apagar/.test(acao) ? ' perigo' : ''}" data-acao="${acao}">${esc(texto)}</button>`;
 }
 
 // Toque num lançamento: mostra o que dá para fazer com ele.
@@ -58,20 +59,20 @@ export function folhaDoItem(app, codigo) {
   if (contaPrevista && !it.motivos) html += botao('confirmar', it.tipo === 'receita' ? 'Confirmar que recebeu' : 'Confirmar que pagou', 'botao medio');
   const estorna = it.tipo === 'despesa' && R.cent(it.valor) > 0 && !it.motivos, b = [];
   if (it.virtual) {
-    b.push(opcao('mudar-mes', 'Mudar só este mês', 'calendario'), opcao('mudar-adiante', 'Mudar daqui em diante', 'repete'),
-      opcao('encerrar', 'Encerrar a recorrência a partir daqui', 'parar'), opcao('apagar-rec', 'Apagar a recorrência', 'lixo'));
+    b.push(opcao('mudar-mes', 'Mudar só este mês'), opcao('mudar-adiante', 'Mudar daqui em diante'),
+      opcao('encerrar', 'Encerrar a recorrência a partir daqui'), opcao('apagar-rec', 'Apagar a recorrência'));
   } else if (it.compra) {
-    b.push(opcao('editar-linha', 'Editar só esta parcela', 'editar'), opcao('editar-compra', 'Editar a compra inteira', 'camadas'));
-    if (it.tipo === 'despesa' && R.cent(it.valor) > 0) b.push(opcao('estornar', 'Estornar', 'estorno'));
-    b.push(opcao('apagar-linha', 'Apagar só esta parcela', 'lixo'), opcao('apagar-compra', 'Apagar a compra inteira', 'lixo'));
+    b.push(opcao('editar-linha', 'Editar só esta parcela'), opcao('editar-compra', 'Editar a compra inteira'));
+    if (it.tipo === 'despesa' && R.cent(it.valor) > 0) b.push(opcao('estornar', 'Estornar'));
+    b.push(opcao('apagar-linha', 'Apagar só esta parcela'), opcao('apagar-compra', 'Apagar a compra inteira'));
   } else if (rec && !it.motivos) {
-    b.push(opcao('editar-linha', 'Editar só este mês', 'editar'), opcao('mudar-adiante', 'Mudar a recorrência daqui em diante', 'repete'));
-    if (estorna && !contaPrevista) b.push(opcao('estornar', 'Estornar', 'estorno'));
-    b.push(opcao('apagar-linha', contaPrevista ? 'Apagar este mês' : 'Desfazer a confirmação deste mês', 'lixo'));
+    b.push(opcao('editar-linha', 'Editar só este mês'), opcao('mudar-adiante', 'Mudar a recorrência daqui em diante'));
+    if (estorna && !contaPrevista) b.push(opcao('estornar', 'Estornar'));
+    b.push(opcao('apagar-linha', contaPrevista ? 'Apagar este mês' : 'Desfazer a confirmação deste mês'));
   } else {
-    b.push(opcao('editar-linha', it.motivos ? 'Corrigir' : 'Editar', 'editar'));
-    if (estorna && !contaPrevista) b.push(opcao('estornar', 'Estornar', 'estorno'));
-    b.push(opcao('apagar-linha', 'Apagar', 'lixo'));
+    b.push(opcao('editar-linha', it.motivos ? 'Corrigir' : 'Editar'));
+    if (estorna && !contaPrevista) b.push(opcao('estornar', 'Estornar'));
+    b.push(opcao('apagar-linha', 'Apagar'));
   }
   html += `<div class="opcoes-folha">${b.join('')}</div>`;
   const quem = (it.criadoPor ? 'Lançado por ' + it.criadoPor : '') + (it.alteradoPor && it.alteradoEm && it.alteradoEm !== it.criadoEm ? ', alterado por ' + it.alteradoPor + ' em ' + dataBR(String(it.alteradoEm).slice(0, 10)) : '');
@@ -407,7 +408,7 @@ export function itensDaFatura(app, nome, mes) {
   const linhas = f.itens.concat(f.pagamentos).map(it => itemLista(app, it, { sub: dataCurta(it.data) + ' · ' + esc(it.tipo === 'pagamento de fatura' ? it.conta : it.categoria || it.tipo), inteiro: true })).join('');
   app.abrirFolha({
     html: `<div><h2>Fatura de ${mesCurto(mes)}</h2><p class="lbl">${esc(nome)} · fecha ${dataBR(f.fechamento)} · vence ${dataBR(f.vencimento)}</p></div>
-      <div class="lista">${linhas || nadaAqui(ICONE.cartao, 'Nada nesta fatura.')}</div>
+      <div class="lista">${linhas || nadaAqui('Nada nesta fatura.')}</div>
       <div class="linha total-folha"><span class="forte">Total</span><span class="num">${moeda(f.total)}</span></div>`,
     acoes: { 'abrir-item': alvo => { app.fecharFolha(); folhaDoItem(app, alvo.dataset.codigo); } }
   });
@@ -425,7 +426,7 @@ function folhaDoPlanejado(app, it) {
     html: `${cabecaDoItem(app, total, detalhe)}
       ${it.parcela && !it.inteiro ? `<p class="lbl">Esta é a parcela ${esc(it.parcela)}, de <span class="sem-quebra">${moeda(it._c)}</span>.</p>` : ''}
       ${botao('confirmar', plano._ehCartao ? 'Confirmar a compra' : 'Confirmar que pagou', 'botao medio')}
-      <div class="opcoes-folha">${opcao('editar', 'Editar o planejado', 'editar')}${opcao('desligar', 'Desligar o planejado', 'desligar')}</div>`,
+      <div class="opcoes-folha">${opcao('editar', 'Editar o planejado')}${opcao('desligar', 'Desligar o planejado')}</div>`,
     acoes: {
       confirmar: () => confirmarPlanejado(app, plano),
       editar: () => { app.fecharFolha(); app.ir('planejado/' + encodeURIComponent(plano.codigo)); },

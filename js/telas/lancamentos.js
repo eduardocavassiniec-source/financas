@@ -6,9 +6,8 @@
 // banco: valores inteiros e o que cada lançamento fez no saldo, incluindo
 // transferência, acerto e fatura paga.
 
-import { R, esc, moeda, ICONE, iconeDaCategoria, nomeMes, maiuscula, rotuloDoDia } from '../formato.js';
+import { R, esc, moeda, ICONE, nomeMes, maiuscula, rotuloDoDia } from '../formato.js';
 import { linhaMesVisao, itemLista, listaDeContas, notaAntesDoPonto, valorNaVisao, especie } from './comum.js';
-import { ceu } from '../paisagem.js';
 
 const semAcento = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
@@ -120,8 +119,8 @@ const temRecorte = f => !!(f.grupo || (f.busca && f.busca.trim()) || filtrosLiga
 
 function abas(app, r) {
   const atual = app.filtros.grupo || '';
-  const aba = (chave, nome, icone, texto) => `<button class="${chave || 'tudo'}" data-acao="grupo" data-grupo="${chave}" aria-pressed="${atual === chave}"><span>${icone}${nome}</span><strong class="num">${texto}</strong></button>`;
-  return aba('', 'Tudo', '', r.total === 1 ? '1 item' : r.total + ' itens') + aba('entradas', 'Entradas', ICONE.entra, moeda(r.entrou)) + aba('saidas', 'Saídas', ICONE.sai, moeda(r.saiu));
+  const aba = (chave, nome, texto) => `<button class="${chave || 'tudo'}" data-acao="grupo" data-grupo="${chave}" aria-pressed="${atual === chave}"><span>${nome}</span><strong class="num">${texto}</strong></button>`;
+  return aba('', 'Tudo', r.total === 1 ? '1 item' : r.total + ' itens') + aba('entradas', 'Entradas', moeda(r.entrou)) + aba('saidas', 'Saídas', moeda(r.saiu));
 }
 
 function etiquetas(app) {
@@ -130,15 +129,15 @@ function etiquetas(app) {
 
 function botaoFiltrar(app) {
   const n = filtrosLigados(app.filtros).length;
-  return `${ICONE.filtro}Filtrar${n ? `<b class="num">${n}</b>` : ''}`;
+  return `Filtrar${n ? `<b class="num">${n}</b>` : ''}`;
 }
 
 export function render(app) {
   const r = recorte(app), busca = app.filtros.busca || '';
-  return `<div class="tela com-ceu">
-    ${ceu(linhaMesVisao(app), { classe: 'ceu-lanc', rotulo: 'Mês', casa: true })}
+  return `<div class="tela com-topo">
+    <section class="topo" aria-label="Mês">${linhaMesVisao(app)}</section>
     <h1 class="oculto">Lançamentos</h1>
-    <div class="quais" role="group" aria-label="O que aparece na lista">${abas(app, r)}</div>
+    <div class="quais" role="group" aria-label="O que aparece na lista"><div>${abas(app, r)}</div></div>
     <div class="papel lancamentos">
       ${app.linhaSituacao()}
       <div class="procura">
@@ -154,12 +153,7 @@ export function render(app) {
   </div>`;
 }
 
-export function aoMontar(app, raiz) {
-  procurarFora(app);
-  // Presa no alto, a barra ganha um fundo atrás, para a lista não aparecer por cima dela.
-  const barra = raiz.querySelector('.quais');
-  if (window.IntersectionObserver) new IntersectionObserver(([e]) => barra.classList.toggle('presa', !e.isIntersecting), { rootMargin: '-44px 0px 0px' }).observe(raiz.querySelector('.ceu'));
-}
+export function aoMontar(app) { procurarFora(app); }
 
 // Quem está digitando na busca não pode perder o teclado: quando os dados mudam
 // nessa hora, o app refaz só a lista (js/app.js chama "repintar").
@@ -188,7 +182,7 @@ export function repintar(app) {
 function trocar(app) {
   repintar(app);
   const papel = document.querySelector('.lancamentos'), abasEl = document.querySelector('.quais');
-  const topo = papel.getBoundingClientRect().top + window.scrollY - abasEl.offsetHeight / 2;
+  const topo = papel.getBoundingClientRect().top + window.scrollY - abasEl.offsetHeight;
   if (window.scrollY > topo) window.scrollTo(0, topo);
 }
 
@@ -249,14 +243,14 @@ export const acoes = {
   },
   filtrar(app) {
     const f = Object.assign({}, app.filtros), ctx = app.ctx;
-    const opcao = (chave, valor, texto, icone = '') => `<button class="chip" data-acao="escolher" data-chave="${chave}" data-valor="${esc(valor)}" aria-pressed="${f[chave] === valor}">${icone}${esc(texto)}</button>`;
+    const opcao = (chave, valor, texto) => `<button class="chip" data-acao="escolher" data-chave="${chave}" data-valor="${esc(valor)}" aria-pressed="${f[chave] === valor}">${esc(texto)}</button>`;
     const parte = (titulo, botoes) => `<div class="parte"><p class="lbl forte">${titulo}</p><div class="opcoes-chip">${botoes}</div></div>`;
     const el = app.abrirFolha({
       html: `<h2>Filtrar</h2>
-        ${parte('Categoria', ctx.listaCategorias.filter(c => c.ativa !== false || f.categoria === c.nome).map(c => opcao('categoria', c.nome, c.nome, iconeDaCategoria(c.nome, c.tipo))).join(''))}
+        ${parte('Categoria', ctx.listaCategorias.filter(c => c.ativa !== false || f.categoria === c.nome).map(c => opcao('categoria', c.nome, c.nome)).join(''))}
         ${parte('Conta ou cartão', listaDeContas(app, null, true).map(c => opcao('conta', c.valor, c.texto)).join(''))}
         ${parte('De quem é', ['Casal', 'Eduardo', 'Geovana'].map(p => opcao('pessoa', p, p)).join(''))}
-        ${parte('Transferências, acertos e faturas pagas', opcao('grupo', 'contas', 'Só entre contas', ICONE.troca))}
+        ${parte('Transferências, acertos e faturas pagas', opcao('grupo', 'contas', 'Só entre contas'))}
         <div class="botoes rodape-folha"><button class="botao-borda" data-acao="nenhum">Limpar</button><button class="botao medio" data-acao="ver"></button></div>`,
       acoes: {
         escolher: alvo => {

@@ -1,8 +1,8 @@
 // Categorias, contas e cartões, configurações e problemas da planilha.
 
-import { R, esc, moeda, dataBR, lerNumero, ICONE, iconeDaCategoria } from '../formato.js';
+import { R, esc, moeda, dataBR, lerNumero, ICONE } from '../formato.js';
 import { campoValor, paraCampo } from '../valor.js';
-import { topoVolta, bolaDaConta, nadaAqui, opcoesSelect } from './comum.js';
+import { topoVolta, nadaAqui, opcoesSelect } from './comum.js';
 import * as Dados from '../dados.js';
 
 export function ehFormulario(app) { return app.rota === 'conta' || app.rota === 'cartao' || app.rota === 'configuracoes'; }
@@ -15,8 +15,8 @@ function categorias(app) {
   const ctx = app.ctx;
   const bloco = tipo => {
     const cs = ctx.listaCategorias.filter(c => c.tipo === tipo).sort((a, b) => (b.ativa - a.ativa) || a.nome.localeCompare(b.nome, 'pt-BR'));
-    return `<div class="grupo"><p class="lbl">${tipo === 'despesa' ? 'Despesas' : 'Receitas'}</p><div class="lista">${cs.map(c => `
-      <button class="item" data-acao="categoria" data-nome="${esc(c.nome)}"><span class="bola ${tipo}${c.ativa ? '' : ' vai'}" aria-hidden="true">${iconeDaCategoria(c.nome, tipo)}</span><span class="meio"><span class="nome">${esc(c.nome)}${c.ativa ? '' : '<span class="tag">arquivada</span>'}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('')}</div></div>`;
+    return `<div class="grupo"><p class="lbl">${tipo === 'despesa' ? 'Despesas' : 'Receitas'}</p><div class="lista opcoes">${cs.map(c => `
+      <button class="item" data-acao="categoria" data-nome="${esc(c.nome)}"><span class="meio"><span class="nome">${esc(c.nome)}${c.ativa ? '' : '<span class="tag">arquivada</span>'}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('')}</div></div>`;
   };
   return `<div class="tela sem-barra">${topoVolta('Categorias', 'mais', '<button class="botao-texto" data-acao="nova-categoria">Nova</button>')}
     <p class="explica">Poucas categorias, e o nome do lançamento diz o detalhe. Elas valem para os dois.</p>
@@ -90,9 +90,9 @@ function cadastro(app) {
   const cartoes = ctx.listaCartoes.slice().sort((a, b) => (b.ativo - a.ativo) || a.nome.localeCompare(b.nome, 'pt-BR'));
   return `<div class="tela sem-barra">${topoVolta('Contas e cartões', 'mais')}
     <div class="grupo"><div class="linha"><p class="lbl forte">Contas</p><button class="botao-texto" data-acao="ir" data-rota="conta/nova">Nova conta</button></div>
-      <div class="lista">${contas.map(c => `<button class="item" data-acao="ir" data-rota="conta/${encodeURIComponent(c.nome)}">${bolaDaConta(c)}<span class="meio"><span class="nome">${esc(c.nome)}${c.ativa ? '' : '<span class="tag">arquivada</span>'}</span><span class="lbl">${esc(c.tipo)} · ${esc(c.dono)}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('') || '<p class="vazio">Nenhuma conta ainda.</p>'}</div></div>
+      <div class="lista opcoes">${contas.map(c => `<button class="item" data-acao="ir" data-rota="conta/${encodeURIComponent(c.nome)}"><span class="meio"><span class="nome">${esc(c.nome)}${c.ativa ? '' : '<span class="tag">arquivada</span>'}</span><span class="lbl">${esc(c.tipo)} · ${esc(c.dono)}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('') || '<p class="vazio">Nenhuma conta ainda.</p>'}</div></div>
     <div class="grupo"><div class="linha"><p class="lbl forte">Cartões</p><button class="botao-texto" data-acao="ir" data-rota="cartao/novo">Novo cartão</button></div>
-      <div class="lista">${cartoes.map(c => `<button class="item" data-acao="ir" data-rota="cartao/${encodeURIComponent(c.nome)}">${bolaDaConta(c)}<span class="meio"><span class="nome">${esc(c.nome)}${c.ativo ? '' : '<span class="tag">arquivado</span>'}</span><span class="lbl">${esc(c.dono)} · fecha ${c.fechamento}, vence ${c.vencimento}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('') || '<p class="vazio">Nenhum cartão ainda.</p>'}</div></div>
+      <div class="lista opcoes">${cartoes.map(c => `<button class="item" data-acao="ir" data-rota="cartao/${encodeURIComponent(c.nome)}"><span class="meio"><span class="nome">${esc(c.nome)}${c.ativo ? '' : '<span class="tag">arquivado</span>'}</span><span class="lbl">${esc(c.dono)} · fecha ${c.fechamento}, vence ${c.vencimento}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('') || '<p class="vazio">Nenhum cartão ainda.</p>'}</div></div>
     <p class="explica">Toda conta e todo cartão têm um dono só. Arquivar tira das listas e guarda o histórico.</p></div>`;
 }
 
@@ -275,8 +275,8 @@ export function oferecerDataDasContas(app) {
 function problemas(app) {
   const ps = app.ctx.problemas;
   return `<div class="tela sem-barra">${topoVolta('Problemas da planilha', 'mais')}
-    ${ps.length ? `<p class="explica">Estas linhas ficam fora das contas até serem corrigidas, na planilha ou aqui. As de lançamento, de recorrência e de planejado dá para abrir e corrigir no app.</p><div class="lista">${ps.map(p => `<button class="item" ${p.aba === 'lancamentos' && p.chave ? `data-acao="abrir-item" data-codigo="${esc(p.chave)}"` : p.aba === 'recorrencias' && p.chave ? `data-acao="ir" data-rota="recorrencia/${esc(p.chave)}"` : p.aba === 'planejados' && p.chave ? `data-acao="ir" data-rota="planejado/${esc(p.chave)}"` : ''}>
-      <span class="bola problema" aria-hidden="true">${ICONE.alerta}</span><span class="meio"><span class="nome">${esc(p.nome || p.chave || '(sem nome)')}</span><span class="lbl">aba ${esc(NOMES_ABAS[p.aba])}, linha ${p.linha || '?'}: ${esc(p.motivos.join('; '))}</span></span></button>`).join('')}</div>` : nadaAqui(ICONE.conferido, 'Nenhum problema. Tudo o que está na planilha entra nas contas.')}
+    ${ps.length ? `<p class="explica">Estas linhas ficam fora das contas até serem corrigidas, na planilha ou aqui. As de lançamento, de recorrência e de planejado dá para abrir e corrigir no app.</p><div class="lista opcoes">${ps.map(p => `<button class="item" ${p.aba === 'lancamentos' && p.chave ? `data-acao="abrir-item" data-codigo="${esc(p.chave)}"` : p.aba === 'recorrencias' && p.chave ? `data-acao="ir" data-rota="recorrencia/${esc(p.chave)}"` : p.aba === 'planejados' && p.chave ? `data-acao="ir" data-rota="planejado/${esc(p.chave)}"` : ''}>
+      <span class="meio"><span class="nome">${esc(p.nome || p.chave || '(sem nome)')}</span><span class="lbl">aba ${esc(NOMES_ABAS[p.aba])}, linha ${p.linha || '?'}: ${esc(p.motivos.join('; '))}</span></span></button>`).join('')}</div>` : nadaAqui('Nenhum problema. Tudo o que está na planilha entra nas contas.')}
   </div>`;
 }
 

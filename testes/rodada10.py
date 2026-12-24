@@ -203,10 +203,10 @@ with sync_playwright() as pw:
     ok(nome_do_mes(edu) == 'Janeiro 2027', 'Lançamentos: deslizar troca o mês')
     deslizar(edu, 100, 500, 290, 500)
     # Uma fileira que rola para os lados fica com o gesto.
-    q = edu.evaluate("""() => { const f = document.querySelector('.quais'); f.style.cssText = 'display:flex;overflow-x:auto'; [...f.children].forEach(e => { e.style.flex = '0 0 150px'; });
+    q = edu.evaluate("""() => { const f = document.querySelector('.quais > div'); f.style.cssText = 'display:flex;overflow-x:auto'; [...f.children].forEach(e => { e.style.flex = '0 0 150px'; });
         return f.getBoundingClientRect().top + 15; }""")
     deslizar(edu, 260, q, 90, q)
-    ok(nome_do_mes(edu) == 'Dezembro 2026' and edu.evaluate("document.querySelector('.quais').scrollLeft") > 20, 'fileira que rola: rola, e o mês fica')
+    ok(nome_do_mes(edu) == 'Dezembro 2026' and edu.evaluate("document.querySelector('.quais > div').scrollLeft") > 20, 'fileira que rola: rola, e o mês fica')
     ir(edu, 'contas'); antes = T(edu, '.tela'); deslizar(edu, 300, 500, 120, 500)
     ok(T(edu, '.tela') == antes, 'Contas: deslizar não faz nada')
     # Com folha aberta, o gesto é da folha.

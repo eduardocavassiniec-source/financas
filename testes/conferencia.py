@@ -47,7 +47,7 @@ def celular(nav, pessoa, largura, altura):
 
 def esperar_salvar(p):
     p.wait_for_function('() => !document.querySelector(".situacao.atencao") && !/Atualizando/.test(document.querySelector(".situacao")?.textContent || "x")', timeout=15000)
-    p.wait_for_timeout(300)
+    p.wait_for_timeout(500)  # o app ignora toques por 350 ms depois de salvar
 
 def atualizar(p):
     p.evaluate('import("./js/dados.js").then(d => d.sincronizar())')
@@ -93,8 +93,8 @@ with sync_playwright() as pw:
     nav = pw.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
     cE, edu = celular(nav, 'Eduardo', 412, 915)
     cG, geo = celular(nav, 'Geovana', 390, 844)
-    ok(divida_texto(edu) == 'R$ 517,50', 'dívida de partida e lançamentos semeados: R$ 517,50 nos dois celulares')
-    ok(divida_texto(geo) == 'R$ 517,50' and 'Você deve ao Eduardo' in geo.inner_text('.divida'), 'na Geovana aparece "Você deve ao Eduardo"')
+    ok(divida_texto(edu) == 'R$ 1.867,50', 'dívida de partida e lançamentos semeados, com a parcelada inteira: R$ 1.867,50 nos dois celulares')
+    ok(divida_texto(geo) == 'R$ 1.867,50' and 'Você deve ao Eduardo' in geo.inner_text('.divida'), 'na Geovana aparece "Você deve ao Eduardo"')
 
     # Caso 1: parcelada lançada com atraso, no C6 da Geovana, comprada em 03/12.
     lancar(geo, '120000', 'Loja de Móveis', categoria='Compras', conta='C6 Geovana', data='2026-12-03', parcelas=6)
@@ -104,7 +104,7 @@ with sync_playwright() as pw:
     ok(len(ps) == 6 and faturas[0] == '2026-12' and faturas[-1] == '2027-05', f'caso 1: 6 parcelas de dez/2026 a mai/2027 ({faturas[0]} a {faturas[-1]})')
     ok(all(abs(l['valor'] - 200) < 0.001 and abs(l['parte Eduardo'] - 100) < 0.001 for l in ps), 'caso 1: R$ 200 por parcela, R$ 100 de cada um')
     atualizar(edu)
-    ok(divida_texto(edu) == 'R$ 417,50', 'caso 1: só a parcela de 03/12 entra na dívida (517,50 menos 100)')
+    ok(divida_texto(edu) == 'R$ 1.267,50', 'caso 1: a compra inteira entra na dívida, e não só a parcela de 03/12 (1.867,50 menos 600)')
 
     # Caso 2: compra no dia do fechamento do C6 (05/12) vai para a fatura de jan/2027.
     lancar(geo, '5000', 'Padaria', categoria='Alimentação', conta='C6 Geovana', data='2026-12-05')
@@ -125,7 +125,7 @@ with sync_playwright() as pw:
     est = [l for l in linhas('lançamentos') if l['nome'] == 'Uber' and l['valor'] < 0]
     ok(len(est) == 1 and abs(est[0]['valor'] + 10) < 0.001 and abs(est[0]['parte Eduardo'] + 5) < 0.001, 'caso 3: estorno gravado como despesa de -R$ 10, -R$ 5 de cada')
     atualizar(edu)
-    ok(divida_texto(edu) == 'R$ 422,50', 'caso 3: estorno devolve R$ 5 na dívida (417,50 mais 5)')
+    ok(divida_texto(edu) == 'R$ 1.272,50', 'caso 3: estorno devolve R$ 5 na dívida (1.267,50 mais 5)')
 
     # Caso 7: correção à mão na planilha (valor do Carrefour de 400 para 450).
     carrefour = [l for l in linhas('lançamentos') if l['nome'] == 'Carrefour'][0]
@@ -133,7 +133,7 @@ with sync_playwright() as pw:
     atualizar(edu)
     car2 = [l for l in linhas('lançamentos') if l['nome'] == 'Carrefour'][0]
     ok(abs(car2['parte Geovana'] - 225) < 0.001 and car2['alterado por'] == 'Eduardo', 'caso 7: partes refeitas pela planilha (225 e 225) e carimbo do Eduardo')
-    ok(divida_texto(edu) == 'R$ 447,50', 'caso 7: a correção à mão entra na dívida do app (422,50 mais 25)')
+    ok(divida_texto(edu) == 'R$ 1.297,50', 'caso 7: a correção à mão entra na dívida do app (1.272,50 mais 25)')
 
     # Caso 8: linha com problema (parte errada à mão) fica fora e aparece no aviso.
     teste('editar', {'aba': 'lançamentos', 'codigo': carrefour['código'], 'coluna': 'parte Eduardo', 'valor': 100})
@@ -142,7 +142,7 @@ with sync_playwright() as pw:
     tem_aviso = '1 linha da planilha' in edu.inner_text('#app')
     foto(edu, '02-linha-com-problema')
     ok(tem_aviso, 'caso 8: aviso de 1 linha com problema no topo')
-    ok(divida_texto(edu) == 'R$ 222,50', 'caso 8: o Carrefour com problema sai da dívida (447,50 menos 225)')
+    ok(divida_texto(edu) == 'R$ 1.072,50', 'caso 8: o Carrefour com problema sai da dívida (1.297,50 menos 225)')
     ir(edu, 'problemas')
     foto(edu, '03-problemas')
     edu.click('.item')
@@ -152,7 +152,7 @@ with sync_playwright() as pw:
     foto(edu, '04-corrigir')
     edu.click('[data-acao="salvar"]')
     esperar_salvar(edu)
-    ok(divida_texto(edu) == 'R$ 447,50' and '1 linha da planilha' not in edu.inner_text('#app'), 'caso 8: corrigida pelo app, volta para as contas')
+    ok(divida_texto(edu) == 'R$ 1.297,50' and '1 linha da planilha' not in edu.inner_text('#app'), 'caso 8: corrigida pelo app, volta para as contas')
 
     # Caso 9: os dois mudando a Feira ao mesmo tempo.
     atualizar(geo)

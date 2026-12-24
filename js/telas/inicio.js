@@ -1,16 +1,17 @@
-// Início: no céu, com quanto o mês fecha e o morro do saldo de cada mês. No
-// papel, quem deve a quem, os avisos, o que falta pagar e receber, os gastos por
-// categoria, o que entrou e saiu e o VR.
+// Início: no alto, com quanto o mês fecha e o saldo de cada mês. Embaixo, quem deve a
+// quem, os avisos, o que falta pagar e receber, os gastos por categoria, o que entrou e
+// saiu e o VR.
 
-import { R, esc, moeda, ICONE, iconeDaCategoria, dataBR, dataCurta, maiuscula } from '../formato.js';
-import { linhaMesVisao, blocoVR, notaAntesDoPonto, bolaDaPessoa, parDePessoas, barraDupla } from './comum.js';
-import { paisagem, andar, pularCasa, semMovimento } from '../paisagem.js';
+import { R, esc, moeda, ICONE, dataBR, dataCurta, maiuscula } from '../formato.js';
+import { linhaMesVisao, blocoVR, notaAntesDoPonto, barraDupla } from './comum.js';
+import { mesAMes, deslizar } from '../meses.js';
+import { vezDoItem } from '../repeticao.js';
 import * as Acoes from '../acoes.js';
 import * as Dados from '../dados.js';
 
 const soNome = mes => R.nomeDoMes(mes).split(' de ')[0];
 
-/* ---------------------------------------------------------------- no céu */
+/* --------------------------------------------------- com quanto o mês fecha */
 
 // Quanto vocês devem fechar o mês (ou fecharam), com a conta da linha do tempo:
 // no mês atual e nos próximos, já sem o que falta gastar dos orçamentos e guardar.
@@ -21,7 +22,7 @@ function saldoDoMes(app) {
   const correntes = ctx.listaContas.filter(c => c.ativa && !c.ehVR && !c.ehReserva && (!eu || c.dono === app.quemVe));
   const total = R.saldoPrevisto(ctx, app.mes, app.quemVe);
   if (total === null) {
-    return `<div class="no-ceu"><p class="rotulo">${correntes.length ? esc(maiuscula(soNome(app.mes))) + ' foi antes do app' : 'Sem conta corrente cadastrada'}</p>
+    return `<div class="resumo"><p class="rotulo">${correntes.length ? esc(maiuscula(soNome(app.mes))) + ' foi antes do app' : 'Sem conta corrente cadastrada'}</p>
       <p class="sub">${correntes.length ? 'O saldo aparece a partir do ponto de partida' : 'Cadastre em Mais, Contas e cartões'}</p></div>`;
   }
   const rotulo = (eu ? (passado ? 'Você fechou ' : 'Você deve fechar ') : (passado ? 'Vocês fecharam ' : 'Vocês devem fechar ')) + soNome(app.mes) + ' com';
@@ -34,9 +35,7 @@ function saldoDoMes(app) {
     sub = antes === null ? 'Foi o primeiro mês no app' : !dif ? 'O mesmo que em ' + soNome(anterior) : moeda(Math.abs(dif)) + (dif < 0 ? ' a menos' : ' a mais') + ' que em ' + soNome(anterior);
   }
   const valor = moeda(total);
-  return `<button class="no-ceu" data-acao="ir" data-rota="linha-do-tempo" aria-label="${esc(rotulo + ' ' + valor + '. ' + sub)}. Abrir o mês a mês">
-    <span class="abre">${ICONE.grafico}</span>
-    <p class="rotulo">${esc(rotulo)}</p><p class="numero${valor.length > 12 ? ' longo' : ''}${total < 0 ? ' negativo' : ''}">${valor}</p><p class="sub">${esc(sub)}</p></button>`;
+  return `<div class="resumo"><p class="rotulo">${esc(rotulo)}</p><p class="numero${valor.length > 12 ? ' longo' : ''}${total < 0 ? ' negativo' : ''}">${valor}</p><p class="sub">${esc(sub)}</p></div>`;
 }
 
 /* -------------------------------------------------------- quem deve a quem */
@@ -51,9 +50,8 @@ export function textoDivida(app, total) {
 function quemDeve(app) {
   const d = R.divida(app.ctx), t = textoDivida(app, d.total);
   return `<section class="divida" aria-label="Quem deve a quem">
-    ${parDePessoas(d.total < 0 ? 'Eduardo' : 'Geovana')}
     <div class="meio"><p class="rotulo">${esc(t.rotulo)}</p><p class="valor num">${moeda(t.valor)}</p></div>
-    <button class="botao-claro" data-acao="ir" data-rota="divida">${d.total ? 'Acertar' : 'Ver'}</button>
+    <button class="botao-borda pilula" data-acao="ir" data-rota="divida">${d.total ? 'Acertar' : 'Ver'}</button>
   </section>`;
 }
 
@@ -80,25 +78,30 @@ function acertoQueChegou(app) {
   const recentes = acertosRecentes(app);
   const chegou = recentes.filter(l => l._destDono === app.pessoa && !CONFIRMOU.test(l.obs)).slice(0, 2);
   const soube = recentes.filter(l => l._dono === app.pessoa && CONFIRMOU.test(l.obs) && !Dados.preferencia('soube:' + l.codigo)).slice(0, 2);
-  return chegou.map(l => `<section class="chegou" aria-label="Acerto que chegou" data-codigo="${esc(l.codigo)}">
-      <div class="caminho" aria-hidden="true">${bolaDaPessoa(l._dono)}<span class="moeda">R$</span>${bolaDaPessoa(app.pessoa)}</div>
-      <div><p class="rotulo">${esc(maiuscula(comArtigo(l._dono)))} mandou para você</p><p class="valor num">${moeda(l._c)}</p>
-        <p class="nota">${esc((deQue(l) ? deQue(l) + ', ' : '') + 'na ' + l.destino + (l.data === app.hoje ? ', hoje' : ', em ' + dataCurta(l.data)))}</p></div>
+  return chegou.map(l => `<section class="novidade chegou" aria-label="Acerto que chegou" data-codigo="${esc(l.codigo)}">
+      <div class="meio"><p>${esc(maiuscula(comArtigo(l._dono)))} mandou para você</p><p class="valor num">${moeda(l._c)}</p>
+        <p class="lbl">${esc((deQue(l) ? deQue(l) + ', ' : '') + 'na ' + l.destino + (l.data === app.hoje ? ', hoje' : ', em ' + dataCurta(l.data)))}</p></div>
       <button class="botao medio" data-acao="recebi">Recebi</button></section>`).join('')
-    + soube.map(l => `<section class="soube" aria-label="Acerto confirmado"><span class="com-visto">${bolaDaPessoa(l._destDono)}${ICONE.certo}</span>
-      <p><strong>${esc(maiuscula(comArtigo(l._destDono)))} recebeu os <span class="num">${moeda(l._c)}</span></strong><span class="lbl">${esc((deQue(l) ? deQue(l) + ', ' : '') + 'confirmado em ' + CONFIRMOU.exec(l.obs)[1])}</span></p>
+    + soube.map(l => `<section class="novidade soube" aria-label="Acerto confirmado">
+      <div class="meio"><p class="forte">${esc(maiuscula(comArtigo(l._destDono)))} recebeu os <span class="num">${moeda(l._c)}</span></p>
+        <p class="lbl">${esc((deQue(l) ? deQue(l) + ', ' : '') + 'confirmado em ' + CONFIRMOU.exec(l.obs)[1])}</p></div>
       <button class="botao-borda pilula" data-acao="soube" data-codigo="${esc(l.codigo)}">Ok</button></section>`).join('');
 }
 
-// A moeda anda até quem recebeu, e a casinha pula.
-function moedaChega(cartao) {
-  const moedaEl = cartao.querySelector('.moeda'), bola = cartao.querySelector('.caminho').lastElementChild;
-  if (!moedaEl.animate || semMovimento()) return Promise.resolve();
-  const ate = bola.getBoundingClientRect().left + bola.offsetWidth / 2 - moedaEl.getBoundingClientRect().left - moedaEl.offsetWidth / 2;
-  moedaEl.animate([{ transform: 'none' }, { transform: `translate(${(ate / 2).toFixed(1)}px, -16px) rotate(180deg)` }, { transform: `translate(${ate.toFixed(1)}px, 0) rotate(360deg) scale(.5)`, opacity: 0 }], { duration: 480, easing: 'ease-in-out', fill: 'forwards' });
-  bola.animate([{ transform: 'none' }, { transform: 'scale(1.22)' }, { transform: 'none' }], { duration: 320, delay: 430, easing: 'ease-out' });
-  pularCasa();
-  return new Promise(ok => setTimeout(ok, 1100));
+/* ------------------------------------------------------ o mês que fechou */
+
+// Nos primeiros dias do mês, com quanto o anterior fechou no azul e o que foi guardado
+// nele. O Ok tira daqui, em cada celular. Com conta dele esperando confirmação, o mês
+// ainda não fechou.
+const ATE_O_DIA = 10;
+function mesQueFechou(app) {
+  const ctx = app.ctx, mesHoje = app.hoje.slice(0, 7), mes = R.somaMesesAoMes(mesHoje, -1);
+  if (app.mes !== mesHoje || +app.hoje.slice(8, 10) > ATE_O_DIA || !ctx.config.ponto || mes < ctx.config.ponto.slice(0, 7)) return '';
+  if (Dados.preferencia('fechou:' + mes) || R.pendentes(ctx, mes + '-01', R.ultimoDiaDoMes(mes)).some(it => !it.auto)) return '';
+  const saldo = R.saldoPrevisto(ctx, mes, null), guardaram = R.entraESai(ctx, mes, null).guarda;
+  return saldo > 0 ? `<section class="novidade fechou" aria-label="O mês que fechou">
+      <div class="meio"><p class="forte">${esc(maiuscula(soNome(mes)))} fechou com <span class="num">${moeda(saldo)}</span> nas contas</p>${guardaram ? `<p class="lbl">Vocês guardaram ${moeda(guardaram)}</p>` : ''}</div>
+      <button class="botao-borda pilula" data-acao="fechou" data-mes="${esc(mes)}">Ok</button></section>` : '';
 }
 
 /* ---------------------------------------------------------------- avisos */
@@ -145,6 +148,7 @@ function avisos(app, r, naLista) {
 /* ------------------------------------------------- falta pagar e receber */
 
 const PERTO = 3;
+const vezDe = (app, it) => { const v = vezDoItem(app.ctx, it); return v ? v.n + '/' + v.total : ''; };
 
 // "vence amanhã" ou "venceu 10/12". Longe do dia, a folhinha já basta.
 function prazo(app, data, verbo) {
@@ -172,7 +176,7 @@ function oQueFalta(app) {
     // O valor é o que sai ou entra na conta. Na visão Eu, a parte da pessoa vai junto quando é diferente.
     const parte = app.quemVe && (it.tipo === 'despesa' || recebe) ? (app.quemVe === 'Eduardo' ? it._e : it._g) : null;
     return { recebe, data: it.data, nome: it.nome, valor: it._c, verbo: it.planejado ? 'planejado para' : recebe ? 'recebe' : 'vence', chave: it.codigo,
-      tag: it.planejado ? 'planejado' : it.estimado ? 'estimado' : '', onde: it.conta + (it.inteiro ? ', em ' + it.parcelas + 'x' : ''),
+      tag: it.planejado ? 'planejado' : [vezDe(app, it), it.estimado ? 'estimado' : ''].filter(Boolean).join(' · '), onde: it.conta + (it.inteiro ? ', em ' + it.parcelas + 'x' : ''),
       nota: parte !== null && parte !== it._c ? 'sua parte ' + moeda(parte) : '',
       abrir: `data-acao="abrir-item" ${cod}`, fazer: `data-acao="confirmar" ${cod}`, botao: futuro ? '' : recebe ? 'Recebi' : 'Paguei' };
   });
@@ -238,9 +242,8 @@ function gastosDoMes(app, r) {
   return `<section class="cartao" aria-label="Gastos por categoria">
     <div><div class="titulo-lado"><h2>Gastos do mês</h2><p class="num">${moeda(r.gastos.total)}</p></div>${legenda}</div>
     <div class="cats">${lista.map(c => `<button class="cat-bloco" data-acao="categoria" data-nome="${esc(c.nome)}">
-        <span class="bola calma" aria-hidden="true">${iconeDaCategoria(c.nome)}</span>
-        <span class="cat-texto"><span class="cat-nome"><span>${esc(c.nome)}</span><span class="num">${moeda(c.total)}</span></span>
-          ${barraDupla(c.efetivado, c.previsto, maximo)}${(porCategoria[c.nome] || []).map(s => linhaOrcamento(app, s)).join('')}</span></button>`).join('')}
+        <span class="cat-nome"><span>${esc(c.nome)}</span><span class="num">${moeda(c.total)}</span></span>
+        ${barraDupla(c.efetivado, c.previsto, maximo)}${(porCategoria[c.nome] || []).map(s => linhaOrcamento(app, s)).join('')}</button>`).join('')}
     </div></section>`;
 }
 
@@ -288,15 +291,16 @@ export function render(app) {
   const r = R.resumoDoMes(app.ctx, app.mes, app.visaoRegras);
   const semCadastro = !app.ctx.listaContas.length && !app.ctx.listaCartoes.length;
   const lista = oQueFalta(app), vrs = app.mes === app.hoje.slice(0, 7) ? app.ctx.listaContas.filter(c => c.ativa && c.ehVR && (!app.quemVe || c.dono === app.quemVe)) : [];
-  return `<div class="tela com-ceu">
+  return `<div class="tela com-topo">
     <h1 class="oculto">Início</h1>
-    <section class="ceu ceu-inicio" aria-label="Saldo">${paisagem(app)}${linhaMesVisao(app)}${saldoDoMes(app)}</section>
+    <section class="topo" aria-label="Saldo">${linhaMesVisao(app)}${saldoDoMes(app)}${mesAMes(app)}</section>
     <div class="papel">
       ${app.linhaSituacao()}
       ${semCadastro ? '<button class="faixa-erro boa" data-acao="ir" data-rota="ponto"><span><strong>Falta o ponto de partida.</strong> Cadastre contas, cartões e saldos para começar.</span><span class="forte">Abrir</span></button>' : ''}
       ${faixaProblemas(app)}
       ${notaAntesDoPonto(app)}
       ${acertoQueChegou(app)}
+      ${mesQueFechou(app)}
       <div class="junto">${quemDeve(app)}${avisos(app, r, new Set(lista.map(x => x.chave)))}</div>
       ${falta(app, lista)}
       ${gastosDoMes(app, r)}
@@ -306,7 +310,7 @@ export function render(app) {
   </div>`;
 }
 
-export function aoMontar(app, raiz) { andar(raiz); }
+export function aoMontar(app, raiz) { deslizar(raiz); }
 
 export const acoes = {
   // Tocar numa categoria, ou num aviso de orçamento, abre a tela dela.
@@ -315,20 +319,15 @@ export const acoes = {
     const it = Acoes.itemPorCodigo(app, alvo.dataset.codigo);
     if (it) Acoes.confirmar(app, it);
   },
-  async recebi(app, alvo) {
-    const cartao = alvo.closest('.chegou'), l = app.ctx.linhas.find(x => x.codigo === cartao.dataset.codigo);
-    if (!l || cartao.classList.contains('feito')) return;
-    cartao.classList.add('feito');
-    alvo.innerHTML = ICONE.certo + 'Recebido';
-    await moedaChega(cartao);
-    // Enquanto a moeda andava, o outro celular pode ter mudado ou apagado o acerto.
-    const agora = app.ctx.linhas.find(x => x.codigo === l.codigo);
-    if (!agora) { app.render(false); return; }
-    const base = agora._bruta, nota = `${app.pessoa} confirmou em ${dataBR(app.hoje)}`;
+  recebi(app, alvo) {
+    const l = app.ctx.linhas.find(x => x.codigo === alvo.closest('.chegou').dataset.codigo);
+    if (!l || CONFIRMOU.test(l.obs)) return;
+    const base = l._bruta, nota = `${app.pessoa} confirmou em ${dataBR(app.hoje)}`;
     app.salvar([Dados.op.alterar('lancamentos', l.codigo, Object.assign({}, base, { obs: base.obs ? base.obs + '. ' + nota : nota }), app.grupo(), base)],
       maiuscula(comArtigo(app.outra)) + ' vai ver que você recebeu');
   },
   soube(app, alvo) { Dados.guardarPreferencia('soube:' + alvo.dataset.codigo, '1'); app.render(false); },
+  fechou(app, alvo) { Dados.guardarPreferencia('fechou:' + alvo.dataset.mes, '1'); app.render(false); },
   'mais-avisos'(app) { app._avisosTudo = true; app.render(false); },
   'falta-tudo'(app, alvo) { app['_falta' + alvo.dataset.qual] = app.mes; app.render(false); },
   'ver-fatura'(app, alvo) { Acoes.itensDaFatura(app, alvo.dataset.cartao, alvo.dataset.mes); },

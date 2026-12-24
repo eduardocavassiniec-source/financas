@@ -67,7 +67,7 @@ def T(p, sel):
     return re.sub(r'\n\s*\n+', '\n', p.inner_text(sel))
 
 def fim_do_mes(p):
-    return T(p, '.no-ceu .numero')
+    return T(p, '.resumo .numero')
 
 def grupo(p, titulo):
     g = p.query_selector(f'.grupo:has(> p.lbl:text-is("{titulo}"))')
@@ -131,13 +131,13 @@ with sync_playwright() as pw:
     nav = pw.chromium.launch(executable_path='/usr/bin/google-chrome')
     c, edu = celular(nav)
 
-    # O morro do Início tem os mesmos meses, sem as barras.
-    ok(len(edu.query_selector_all('.mes-col')) == 11 and edu.query_selector('.cas-barra') is None, 'Início: o morro tem os mesmos 11 meses')
+    # As barras do Início têm os mesmos meses, só com o saldo.
+    ok(len(edu.query_selector_all('.mes-col')) == 11 and edu.query_selector('.cas-barra') is None, 'Início: as barras têm os mesmos 11 meses')
 
     ir(edu, 'linha-do-tempo')
     ok(len(edu.query_selector_all('.lt-cascata .lt-col')) == 11 and len(edu.query_selector_all('.lt-cascata .cas-entra')) == 11
        and len(edu.query_selector_all('.lt-cascata .cas-sai')) == 11 and len(edu.query_selector_all('.lt-cascata .cas-ponto')) == 11, 'cascata: 11 meses, cada um com entra, sai e o ponto do saldo')
-    ok(edu.query_selector('.lt-cascata .cas-linha polyline') is not None and T(edu, '.cas-legenda') == 'entra\nsai\nsaldo\nprevisto', 'cascata: a linha do saldo e a legenda')
+    ok(edu.query_selector('.lt-cascata .cas-linha polyline') is not None and T(edu, '.cas-legenda') == 'saldo\nprevisto' and T(edu, '.lt-esg').split('\n')[::2] == ['entra', 'sai'], 'cascata: a linha do saldo com a legenda, e as cores do entra e do sai com os valores em cima')
     ok(not edu.is_visible('.como-ler p'), 'a explicação fica fechada até alguém tocar em "Como ler este gráfico"')
     edu.click('.como-ler summary'); edu.wait_for_timeout(150)
     nota = T(edu, '.como-ler p')

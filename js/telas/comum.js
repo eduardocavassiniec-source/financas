@@ -1,7 +1,7 @@
 // Pedaços de tela usados em mais de um lugar.
 
 import { R, esc, moeda, ICONE, iconeDaCategoria, nomeMes, mesCurto, rotuloDeQuem, dataCurta, dataBR } from '../formato.js';
-import { MORROS } from '../paisagem.js';
+import { vezDoItem } from '../repeticao.js';
 
 export function seletorVisao(app, mini = false) {
   return `<div class="seg${mini ? ' mini' : ''}" role="group" aria-label="Visão">
@@ -69,17 +69,17 @@ export function barraOrcamento(s) {
     </span>`;
 }
 
-// O alto das telas de dentro. "dentro" é o que vai no céu, embaixo do título.
+// O alto das telas de dentro. "dentro" é o que vai embaixo do título, como o número da tela.
 export function topoVolta(titulo, padrao = 'inicio', direita = '', dentro = '') {
-  return `<div class="topo-volta">${MORROS}
+  return `<div class="topo-volta">
     <button class="icone-botao" data-acao="voltar" data-padrao="${padrao}" aria-label="Voltar">${ICONE.voltar}</button>
-    <h1>${esc(titulo)}</h1><span class="espaco"></span>${direita}${dentro ? `<div class="no-topo">${dentro}</div>` : ''}
+    <h1${direita ? '' : ' class="inteiro"'}>${esc(titulo)}</h1><span class="espaco"></span>${direita}${dentro ? `<div class="no-topo">${dentro}</div>` : ''}
   </div>`;
 }
 
-// Tela sem nada para mostrar: o desenho, a frase e, se houver, o que fazer.
-export function nadaAqui(desenho, texto, botao = '') {
-  return `<div class="nada-aqui"><span class="bola calma" aria-hidden="true">${desenho}</span><p>${esc(texto)}</p>${botao}</div>`;
+// Tela sem nada para mostrar: a frase e, se houver, o que fazer.
+export function nadaAqui(texto, botao = '') {
+  return `<div class="nada-aqui"><p>${esc(texto)}</p>${botao}</div>`;
 }
 
 // Quanto aparece para o item: na visão individual, a parte da pessoa.
@@ -100,31 +100,15 @@ export function especie(it) {
   return 'ajuste';
 }
 
-export function bolaDaPessoa(nome) {
-  return `<span class="bola ${nome === 'Geovana' ? 'geo' : 'edu'}" aria-hidden="true">${esc(nome.charAt(0))}</span>`;
-}
-
-// As iniciais dos dois, a de quem paga primeiro.
-export function parDePessoas(primeiro, classe = '') {
-  return `<span class="par${classe}" aria-hidden="true">${bolaDaPessoa(primeiro)}${bolaDaPessoa(primeiro === 'Geovana' ? 'Eduardo' : 'Geovana')}</span>`;
-}
-
-// A conta ou o cartão, com o desenho do que é e a cor do dono.
-export function bolaDaConta(c) {
-  const desenho = c.ehCartao ? ICONE.cartao : c.ehVR ? ICONE.garfo : c.ehReserva ? ICONE.reserva : ICONE.carteira;
-  return `<span class="bola ${c.dono === 'Geovana' ? 'geo' : 'edu'}" aria-hidden="true">${desenho}</span>`;
-}
-
 // Eu, o casal ou a outra pessoa, em três botões do mesmo tamanho.
 export function tresDeQuem(app, atual) {
-  return `<div class="tres" role="group" aria-label="De quem">${[[app.pessoa, 'Eu'], ['Casal', 'Casal'], [app.outra, app.outra]].map(([v, t]) => `<button class="pilula${v === 'Geovana' ? ' geo' : ''}" data-acao="dequem" data-valor="${v}" aria-pressed="${atual === v}">${t}</button>`).join('')}</div>`;
+  return `<div class="tres" role="group" aria-label="De quem">${[[app.pessoa, 'Eu'], ['Casal', 'Casal'], [app.outra, app.outra]].map(([v, t]) => `<button class="pilula" data-acao="dequem" data-valor="${v}" aria-pressed="${atual === v}">${t}</button>`).join('')}</div>`;
 }
 
 export function bolaDoItem(it, vai) {
   const tipo = especie(it);
-  if (it.tipo === 'acerto' && !it.motivos) return parDePessoas(it._dono, ' mini');
   const desenho = tipo === 'problema' ? ICONE.alerta : tipo === 'receita' ? ICONE.entra : tipo === 'estorno' ? ICONE.estorno
-    : tipo === 'despesa' ? iconeDaCategoria(it.categoria) : it.tipo === 'pagamento de fatura' ? ICONE.cartao : it.tipo === 'ajuste' ? ICONE.balanca : ICONE.troca;
+    : tipo === 'despesa' ? iconeDaCategoria(it.categoria) : it.tipo === 'pagamento de fatura' ? ICONE.cartao : it.tipo === 'acerto' ? ICONE.acerto : it.tipo === 'ajuste' ? ICONE.balanca : ICONE.troca;
   return `<span class="bola ${tipo}${vai ? ' vai' : ''}" aria-hidden="true">${desenho}</span>`;
 }
 
@@ -149,10 +133,12 @@ export function descricao(it) {
   return esc((R.cent(it.valor) < 0 ? 'Estorno' : cat) + ' · ' + conta);
 }
 
-export function tagsDoItem(it, hoje) {
+export function tagsDoItem(app, it) {
+  const hoje = app.hoje, vez = it.motivos ? null : vezDoItem(app.ctx, it);
   let t = '';
   if (it.motivos) t += '<span class="tag erro">problema</span>';
   if (it.parcela) t += `<span class="tag">${esc(it.parcela)}</span>`;
+  if (vez) t += `<span class="tag" aria-label="${vez.n} de ${vez.total} vezes">${vez.n}/${vez.total}</span>`;
   if (it.recorrencia) t += `<span class="repete" role="img" aria-label="recorrência">${ICONE.repete}</span>`;
   if (it.planejado) t += '<span class="tag">planejado</span>';
   if (it.estimado) t += '<span class="tag">estimado</span>';
@@ -175,7 +161,7 @@ export function itemLista(app, it, opcoes = {}) {
   const quanto = extrato === undefined ? valorComSinal(it, valor)
     : `<span class="num valor${tipo === 'contas' || tipo === 'ajuste' ? ' neutro' : extrato > 0 ? ' entrou' : ''}">${comSinal(extrato)}</span>`;
   return `<button class="item${vai ? ' previsto' : ''}" data-acao="abrir-item" data-codigo="${esc(it.codigo)}">
-    ${bolaDoItem(it, vai)}<span class="meio"><span class="nome">${esc(it.nome || '(sem nome)')}${tagsDoItem(it, app.hoje)}</span><span class="lbl">${sub}</span></span>
+    ${bolaDoItem(it, vai)}<span class="meio"><span class="nome">${esc(it.nome || '(sem nome)')}${tagsDoItem(app, it)}</span><span class="lbl">${sub}</span></span>
     <span class="fim">${quanto}${direita ? `<span class="lbl">${direita}</span>` : ''}</span>
   </button>`;
 }
@@ -227,6 +213,6 @@ export function blocoVR(app, contas, acao) {
   return `<section class="cartao" aria-label="VR"><h2>VR${juntas ? ' até ' + dataCurta(datas[0]) : ''}</h2>
     <div class="vrs">${usos.map(({ c, u }) => `<button class="vr-uso" ${acao(c)}>
       <span class="lbl">${esc(contas.length > 1 && !nomeDiz(c, c.dono) ? c.nome + ' ' + doDono(c.dono) : c.nome)}</span><strong class="num">${moeda(u.saldo)}</strong>
-      <span class="barra-vr" role="img" aria-label="${u.pct}% usado"><span style="width:${100 - u.pct}%"></span></span>
+      <span class="barra-vr" role="img" aria-label="${u.pct}% usado"><span style="width:${u.total ? 100 - u.pct : 0}%"></span></span>
       <span class="lbl">de ${moeda(u.total)}${!juntas && u.proximo ? ', até ' + dataCurta(u.proximo.data) : ''}</span></button>`).join('')}</div></section>`;
 }

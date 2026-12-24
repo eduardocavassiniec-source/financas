@@ -40,12 +40,13 @@ test('caso 1: compra parcelada lançada com atraso espalha as parcelas pelas fat
   assert.deepEqual(ps.map(p => p.fatura), ['2027-01', '2027-02', '2027-03', '2027-04', '2027-05', '2027-06', '2027-07', '2027-08', '2027-09', '2027-10']);
   assert.ok(ps.every(p => p.valor === 300 && p.parteE === 150 && p.parteG === 150));
   assert.equal(ps[2].parcela, '3/10');
-  // Lançada em 15/01: só a primeira parcela já gerou dívida (R$ 150).
-  let c = ctx(abas, '2027-01-15');
-  assert.equal(reais(R.divida(c).total), 150);
-  // Em 20/01 a segunda parcela entra na dívida.
-  c = ctx(abas, '2027-01-20');
-  assert.equal(reais(R.divida(c).total), 300);
+  // Em quem deve a quem, a compra conta inteira no dia dela (R$ 1.500), e uma vez só.
+  assert.equal(reais(R.divida(ctx(abas, '2026-12-19')).total), 0);
+  assert.equal(reais(R.divida(ctx(abas, '2026-12-20')).total), 1500);
+  const c = ctx(abas, '2027-01-20');
+  const d = R.divida(c);
+  assert.equal(reais(d.total), 1500);
+  assert.deepEqual(d.itens.map(i => [i.item.nome, i.item.data, reais(i.delta), i.parcelas]), [['Magazine Luiza', '2026-12-20', 1500, 10]]);
   // Cada parcela conta no mês dela.
   assert.equal(reais(R.resumoDoMes(c, '2026-12', 'casal').gastos.total), 300);
   assert.equal(reais(R.resumoDoMes(c, '2027-03', 'casal').gastos.previsto), 300);
@@ -90,7 +91,7 @@ test('caso 4: acerto abate a dívida e não conta como gasto', () => {
   assert.equal(r.receitas.total, 0);
 });
 
-test('quem deve a quem bate com o esboço (R$ 482,50)', () => {
+test('quem deve a quem bate com o esboço (R$ 482,50), com a parcelada inteira', () => {
   const abas = abasBase('2026-12-01', 626.25);
   lanc(abas, { data: '2026-12-02', valor: 44.90, conta: 'Nubank Eduardo', nome: 'Netflix', categoria: 'Assinaturas' });
   lanc(abas, { data: '2026-12-02', valor: 32.40, conta: 'C6 Geovana', nome: 'Uber', categoria: 'Transporte' });
@@ -98,8 +99,8 @@ test('quem deve a quem bate com o esboço (R$ 482,50)', () => {
   lanc(abas, { data: '2026-12-04', valor: 400, conta: 'Inter Eduardo', nome: 'Carrefour', categoria: 'Alimentação' });
   parcelada(abas, { data: '2026-12-04', valor: 3000, n: 10, conta: 'Nubank Eduardo', nome: 'Magazine Luiza' });
   const d = R.divida(ctx(abas, '2026-12-04'));
-  assert.equal(reais(d.total), 482.5);
-  assert.deepEqual(d.itens.map(i => reais(i.delta)).sort((a, b) => a - b), [-500, -16.2, 22.45, 150, 200]);
+  assert.equal(reais(d.total), 1832.5);
+  assert.deepEqual(d.itens.map(i => reais(i.delta)).sort((a, b) => a - b), [-500, -16.2, 22.45, 200, 1500]);
 });
 
 test('receita: quem recebeu deve ao outro a parte dele', () => {
@@ -326,8 +327,10 @@ test('ponto de partida: ajuste da fatura aberta completa o que o app já soma', 
   // Em dezembro, o único gasto é a parcela de 20/12.
   assert.equal(reais(R.resumoDoMes(c, '2026-12', 'casal').gastos.total), 300);
   assert.equal(R.divida(c).total, 0);
-  c = ctx(abas, '2026-12-20');
-  assert.equal(reais(R.divida(c).total), 150);
+  // A compra é de antes da troca: a parte do outro já está na dívida de partida, e
+  // nenhuma parcela soma de novo em quem deve a quem.
+  c = ctx(abas, '2027-02-20');
+  assert.equal(R.divida(c).total, 0);
 });
 
 test('ocorrências mensais e anuais', () => {
@@ -742,7 +745,8 @@ test('visão de cada um: a dívida de hoje e a das parcelas futuras entram como 
   const abas = abasBase('2026-12-01');
   parcelada(abas, { data: '2026-12-08', nome: 'Cadeira', valor: 900, n: 3, conta: 'Nubank Eduardo' });
   const c = ctx(abas, '2026-12-10');
-  assert.equal(reais(R.divida(c).total), 150);
+  // Quem deve a quem conta a compra inteira, e a previsão espera o mês de cada parcela.
+  assert.equal(reais(R.divida(c).total), 450);
   assert.deepEqual(R.linhaDoTempo(c, 'Eduardo').meses.slice(0, 4).map(x => reais(x.saldo)), [5150, 5000, 4850, 4550]);
   assert.deepEqual(R.linhaDoTempo(c, 'Geovana').meses.slice(0, 4).map(x => reais(x.saldo)), [2850, 2700, 2550, 2550]);
   assert.deepEqual(R.linhaDoTempo(c, null).meses.slice(0, 4).map(x => reais(x.saldo)), [8000, 7700, 7400, 7100]);
@@ -843,8 +847,8 @@ test('entra e sai na visão de cada um: o gasto dos dois sai pela parte de cada 
   lanc(abas, { data: '2026-12-15', nome: 'Luz', categoria: 'Moradia', valor: 200, conta: 'Inter Eduardo', situacao: 'previsto' });
   parcelada(abas, { data: '2026-12-08', nome: 'Cadeira', valor: 900, n: 3, conta: 'Nubank Eduardo' });
   const c = ctx(abas, '2026-12-10');
-  // Hoje: a Geovana deve 150 da cadeira e o Eduardo, 150 do mercado.
-  assert.equal(R.divida(c).total, 0);
+  // Hoje: a Geovana deve 450 da cadeira e o Eduardo, 150 do mercado.
+  assert.equal(reais(R.divida(c).total), 300);
   const e = R.linhaDoTempo(c, 'Eduardo').meses, g = R.linhaDoTempo(c, 'Geovana').meses;
   // Dezembro inteiro: o mercado que a Geovana já pagou e a metade da luz de cada um.
   assert.deepEqual([reais(e[0].sai), reais(g[0].sai)], [100, 400]);
@@ -1094,4 +1098,84 @@ test('mês a mês: rápido com 5 anos pela frente e centenas de lançamentos', (
   assert.equal(lt.meses.length, 50);
   console.log('mês a mês de 50 meses, duas visões: ' + ms.toFixed(0) + ' ms');
   assert.ok(ms < 3000, ms + ' ms');
+});
+
+/* ------------------- a compra parcelada conta inteira em quem deve a quem */
+
+test('parcelada inteira: editar, apagar parcela e estornar mudam a dívida na hora', () => {
+  const abas = abasBase('2026-12-01');
+  const ps = parcelada(abas, { data: '2026-12-08', nome: 'Cadeira', valor: 900, n: 3, conta: 'Nubank Eduardo' });
+  const total = () => reais(R.divida(ctx(abas, '2026-12-10')).total);
+  assert.equal(total(), 450);
+  // Uma parcela que ainda vai chegar, com a divisão corrigida só nela.
+  Object.assign(ps[2], { parteE: 200, parteG: 100 });
+  assert.equal(total(), 400);
+  Object.assign(ps[2], { parteE: 150, parteG: 150 });
+  // Sem a primeira parcela, a compra continua no dia em que foi feita.
+  abas.lancamentos.splice(abas.lancamentos.indexOf(ps[0]), 1);
+  assert.equal(total(), 300);
+  assert.equal(R.divida(ctx(abas, '2026-12-10')).itens[0].item.data, '2026-12-08');
+  assert.equal(reais(R.divida(ctx(abas, '2026-12-07')).total), 0);
+  // O estorno da compra inteira zera, mesmo com parcelas por vir.
+  lanc(abas, { data: '2026-12-09', nome: 'Cadeira', valor: -600, conta: 'Nubank Eduardo', obs: 'estorno' });
+  assert.equal(total(), 0);
+  // No cartão da Geovana, quem passa a dever é o Eduardo; a que é só de um não conta.
+  parcelada(abas, { data: '2026-12-10', nome: 'Mesa', valor: 1200, n: 12, conta: 'C6 Geovana' });
+  parcelada(abas, { data: '2026-12-10', nome: 'Tênis', valor: 600, n: 6, conta: 'Nubank Eduardo', deQuem: 'Eduardo' });
+  assert.equal(total(), -600);
+});
+
+test('parcelada inteira: a previsão não devolve o que já foi compensado com outra compra', () => {
+  const abas = abasBase('2026-12-01');
+  parcelada(abas, { data: '2026-12-08', nome: 'Cadeira', valor: 900, n: 3, conta: 'Nubank Eduardo' });
+  const meses = q => R.linhaDoTempo(ctx(abas, '2026-12-10'), q).meses.slice(0, 4).map(x => reais(x.saldo));
+  assert.deepEqual(meses('Geovana'), [2850, 2700, 2550, 2550]);
+  // A Geovana paga 900 de mercado para os dois: ninguém deve nada, e nada fica por acertar.
+  lanc(abas, { data: '2026-12-09', nome: 'Mercado', categoria: 'Alimentação', valor: 900, conta: 'Nubank Geovana' });
+  assert.equal(R.divida(ctx(abas, '2026-12-10')).total, 0);
+  assert.deepEqual(meses('Geovana'), [2100, 2100, 2100, 2100]);
+  assert.deepEqual(meses('Eduardo'), [5000, 4700, 4400, 4100]);
+  // Compensou só uma parte: o que resta entra com as últimas parcelas.
+  abas.lancamentos[abas.lancamentos.length - 1] = lanc(abasBase('2026-12-01'), { data: '2026-12-09', nome: 'Mercado', valor: 500, conta: 'Nubank Geovana' });
+  assert.equal(reais(R.divida(ctx(abas, '2026-12-10')).total), 200);
+  assert.deepEqual(meses('Geovana'), [2500, 2450, 2300, 2300]);
+  // Quem deve é o dono do cartão: ele acerta agora, e não volta nada com as parcelas.
+  lanc(abas, { data: '2026-12-10', nome: 'Hotel', valor: 1000, conta: 'Nubank Geovana' });
+  assert.equal(reais(R.divida(ctx(abas, '2026-12-10')).total), -300);
+  assert.deepEqual(meses('Geovana'), [1800, 1800, 1800, 1800]);
+  [null, 'Eduardo', 'Geovana'].forEach(() => confereCascata(ctx(abas, '2026-12-10')));
+});
+
+test('parcelada inteira: com data futura só conta no dia da compra', () => {
+  const abas = abasBase('2026-12-01');
+  parcelada(abas, { data: '2026-12-20', nome: 'Cadeira', valor: 900, n: 3, conta: 'Nubank Eduardo' });
+  const c = ctx(abas, '2026-12-10');
+  assert.equal(R.divida(c).total, 0);
+  assert.deepEqual(R.linhaDoTempo(c, 'Geovana').meses.slice(0, 4).map(x => reais(x.saldo)), [2850, 2700, 2550, 2550]);
+  assert.equal(reais(R.divida(ctx(abas, '2026-12-20')).total), 450);
+});
+
+test('parcelada inteira: em casos sorteados, as duas visões somam a do casal e a cascata fecha', () => {
+  let semente = 7;
+  const sorte = n => { semente = (semente * 1103515245 + 12345) % 2147483648; return semente % n; };
+  for (let k = 0; k < 120; k++) {
+    const abas = abasBase('2026-12-01', sorte(3) ? sorte(800) - 400 : 0);
+    const dia = () => '20' + (sorte(4) ? '26-12-' : '26-11-') + String(1 + sorte(28)).padStart(2, '0');
+    for (let j = 0; j < 1 + sorte(5); j++) parcelada(abas, { data: dia(), valor: 50 + sorte(300000) / 100, n: 2 + sorte(11), conta: sorte(2) ? 'Nubank Eduardo' : 'C6 Geovana', deQuem: ['Casal', 'Casal', 'Casal', 'Eduardo', 'Geovana'][sorte(5)] });
+    for (let j = 0; j < sorte(6); j++) lanc(abas, { data: dia(), valor: 10 + sorte(90000) / 100, conta: sorte(2) ? 'Inter Eduardo' : 'Nubank Geovana' });
+    if (sorte(2)) lanc(abas, { data: '2026-12-09', tipo: 'acerto', valor: 5 + sorte(60000) / 100, conta: 'Nubank Geovana', destino: 'Inter Eduardo', nome: 'Acerto (Pix)' });
+    const c = ctx(abas, '2026-12-15'), d = R.divida(c);
+    assert.equal(d.itens.reduce((s, i) => s + i.delta, d.inicial), d.total);
+    assert.equal(R.dividaAcertadaAte(c, '2030-12-31'), d.total);
+    // O acertado anda de zero até o que se deve hoje, sem passar nem voltar.
+    let antes = 0;
+    ['2026-12-31', '2027-02-28', '2027-06-30', '2028-12-31'].forEach(ate => {
+      const v = Math.sign(d.total) * R.dividaAcertadaAte(c, ate);
+      assert.ok(v >= antes && v <= Math.abs(d.total), ate);
+      antes = v;
+    });
+    confereCascata(c);
+    const e = R.linhaDoTempo(c, 'Eduardo').meses, g = R.linhaDoTempo(c, 'Geovana').meses;
+    R.linhaDoTempo(c, null).meses.forEach((x, i) => { if (e[i] && g[i]) assert.equal(e[i].saldo + g[i].saldo, x.saldo, x.mes); });
+  }
 });

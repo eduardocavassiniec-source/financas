@@ -2,8 +2,7 @@
 // limites e as faturas.
 
 import { R, esc, moeda, ICONE, mesCurto, dataCurta } from '../formato.js';
-import { seletorVisao, blocoVR, bolaDaPessoa, complementoDaConta } from './comum.js';
-import { ceu } from '../paisagem.js';
+import { seletorVisao, blocoVR, complementoDaConta } from './comum.js';
 import * as Acoes from '../acoes.js';
 import * as Lancar from './lancar.js';
 
@@ -15,7 +14,7 @@ function correntesDaTela(app) {
 
 function linhaConta(c, hoje, fim) {
   const comp = complementoDaConta(c);
-  return `<button class="conta" data-acao="ver-conta" data-nome="${esc(c.nome)}">${bolaDaPessoa(c.dono)}
+  return `<button class="conta" data-acao="ver-conta" data-nome="${esc(c.nome)}">
     <span class="nome">${esc(c.nome)}${comp ? `<br><span class="lbl">${esc(comp)}</span>` : ''}</span>
     <span class="fim"><span class="num hoje${hoje < 0 ? ' negativo' : ''}">${moeda(hoje)}</span><br><span class="num lbl${fim < 0 ? ' negativo' : ''}">${moeda(fim)} no fim do mês</span></span></button>`;
 }
@@ -70,11 +69,10 @@ function cartao(app, c) {
   const aberta = R.faturaDaData(c, app.hoje), comp = complementoDaConta(c);
   const dados = m => `data-cartao="${esc(c.nome)}" data-mes="${m}"`;
   return `<section class="cartao" aria-label="${esc(c.nome)}">
-    <div class="cartao-visual${c.dono === 'Geovana' ? ' geo' : ''}"><svg viewBox="0 0 358 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 34C50 10 96 20 150 30C214 42 268 4 358 18V60H0Z"/></svg>
-      <h2>${esc(c.nome)}</h2><p>${esc(comp ? comp + ', ' : '')}fecha dia ${c.fechamento}, vence dia ${c.vencimento}</p>
-      <p class="livre">Limite livre <strong class="num">${moeda(lim.disponivel)}</strong> de <span class="num">${moeda(c.limite)}</span></p>
+    <div><h2>${esc(c.nome)}</h2><p class="lbl">${esc(comp ? comp + ', ' : '')}fecha dia ${c.fechamento}, vence dia ${c.vencimento}</p></div>
+    <div><p class="linha limite-livre"><span>Limite livre</span><span><strong class="num">${moeda(lim.disponivel)}</strong> de <span class="num">${moeda(c.limite)}</span></span></p>
       <div class="limite"><div style="width:${livre.toFixed(1)}%"></div></div></div>
-    <div class="fatura-nav">
+    <div class="fatura"><div class="fatura-nav">
       <button class="icone-botao" data-acao="fatura-mes" ${dados(R.somaMesesAoMes(mes, -1))} aria-label="Fatura anterior">${ICONE.voltar}</button>
       <div><p class="forte">Fatura de ${esc(mesDaFatura(app, mes))}</p><span class="tag${est.classe}">${esc(est.t)}</span></div>
       <button class="icone-botao" data-acao="fatura-mes" ${dados(R.somaMesesAoMes(mes, 1))} aria-label="Próxima fatura">${ICONE.avancar}</button>
@@ -83,7 +81,7 @@ function cartao(app, c) {
     ${f.pago && f.estado !== 'paga' ? `<p class="lbl centro">${moeda(f.pago)} já pago, falta ${moeda(f.restante)}</p>` : ''}
     ${f.estado === 'fechada' && f.restante > 0 ? `<div class="pagar"><button class="botao medio" data-acao="pagar" ${dados(mes)}>Pagar fatura</button>
       <p class="lbl centro">sai da ${esc(c.contaPaga || 'conta de costume')}</p></div>` : ''}
-    <div class="dois-textos"><button class="botao-texto" data-acao="ver-fatura" ${dados(mes)}>Ver lançamentos</button><button class="botao-texto" data-acao="ajustar-fatura" ${dados(mes)}>Ajustar ao banco</button></div>
+    <div class="dois-textos"><button class="botao-texto" data-acao="ver-fatura" ${dados(mes)}>Ver lançamentos</button><button class="botao-texto" data-acao="ajustar-fatura" ${dados(mes)}>Ajustar ao banco</button></div></div>
     <div class="faturas-seguintes" role="group" aria-label="Próximas faturas, com tudo o que está previsto">${[1, 2, 3].map(k => R.somaMesesAoMes(mes, k)).map(m =>
       `<button data-acao="ver-fatura" ${dados(m)}><span class="lbl">${mesCurto(m)}${m === aberta ? ', aberta' : ''}</span><strong>${moeda(R.faturaDoCartao(ctx, c.nome, m).total)}</strong></button>`).join('')}</div>
   </section>`;
@@ -94,9 +92,9 @@ export function render(app) {
   const vrs = ctx.listaContas.filter(c => c.ativa && c.ehVR && (!eu || c.dono === app.quemVe));
   const cartoes = ctx.listaCartoes.filter(c => c.ativo && (!eu || c.dono === app.quemVe));
   const hoje = correntes.reduce((s, c) => s + R.saldoDaConta(ctx, c.nome, app.hoje), 0), valor = moeda(hoje);
-  return `<div class="tela com-ceu">${ceu(`<div class="titulo-ceu"><h1>Contas<span class="oculto"> e cartões</span></h1>${seletorVisao(app, true)}</div>
-      <div class="no-ceu">${correntes.length ? `<p class="rotulo">Hoje ${eu ? 'você tem' : 'vocês têm'} ${correntes.length > 1 ? 'nas contas' : 'na conta'}</p><p class="numero medio${valor.length > 12 ? ' longo' : ''}${hoje < 0 ? ' negativo' : ''}">${valor}</p>`
-      : '<p class="rotulo">Sem conta corrente cadastrada</p>'}</div>`, { classe: 'ceu-contas', rotulo: 'Hoje', casa: true })}
+  return `<div class="tela com-topo"><section class="topo" aria-label="Hoje"><div class="linha"><h1>Contas<span class="oculto"> e cartões</span></h1>${seletorVisao(app, true)}</div>
+      <div class="resumo">${correntes.length ? `<p class="rotulo">Hoje ${eu ? 'você tem' : 'vocês têm'} ${correntes.length > 1 ? 'nas contas' : 'na conta'}</p><p class="numero medio${valor.length > 12 ? ' longo' : ''}${hoje < 0 ? ' negativo' : ''}">${valor}</p>`
+      : '<p class="rotulo">Sem conta corrente cadastrada</p>'}</div></section>
     <div class="papel">
       ${app.linhaSituacao()}
       ${contas(app, correntes, vrs)}

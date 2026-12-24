@@ -1158,24 +1158,72 @@ var Regras = (function () {
     return 0;
   }
 
+  // As parcelas de cada compra no cartão e o dia em que ela foi feita: a data da
+  // primeira parcela ou, se ela foi apagada, a da que ficou menos os meses dela.
+  function comprasParceladas(ctx) {
+    if (ctx._parceladas) return ctx._parceladas;
+    var res = {};
+    ctx.linhas.forEach(function (l) {
+      if (!l.compra || !l._ehCartao) return;
+      var c = res[l.compra] = res[l.compra] || { linhas: [], data: '' };
+      c.linhas.push(l);
+    });
+    Object.keys(res).forEach(function (k) {
+      var c = res[k];
+      c.linhas.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+      var n = parseInt(c.linhas[0].parcela, 10) || 1;
+      c.data = n > 1 ? somaMeses(c.linhas[0].data, 1 - n) : c.linhas[0].data;
+    });
+    ctx._parceladas = res;
+    return res;
+  }
+
+  function parceladaDe(ctx, l) { return (l.compra && l._ehCartao && comprasParceladas(ctx)[l.compra]) || null; }
+
+  // Quanto um deve ao outro hoje. A compra parcelada conta inteira no dia em que
+  // foi feita, porque o número serve para escolher quem paga a próxima; a de antes
+  // do ponto de partida já está na dívida de partida. "Futuras" são as parcelas
+  // dessas compras que ainda vão chegar: a previsão espera o mês de cada uma.
   function divida(ctx) {
     var hoje = ctx.hoje, ponto = ctx.config.ponto, inicial = cent(ctx.config.dividaInicial);
-    var total = inicial, itens = [];
+    var total = inicial, itens = [], futuras = [], compras = comprasParceladas(ctx);
     function considerar(it) {
       var d = deltaDivida(it);
       if (d) { total += d; itens.push({ item: it, delta: d }); }
     }
     ctx.linhas.forEach(function (l) {
+      if (parceladaDe(ctx, l)) return;
       if ((ponto && l.data < ponto) || l.data > hoje) return;
       if (!l._ehCartao && !linhaEfetivada(l)) return;
       considerar(l);
+    });
+    Object.keys(compras).forEach(function (k) {
+      var c = compras[k], delta = 0, soma = { _c: 0, _e: 0, _g: 0 };
+      if (c.data > hoje) return;
+      c.linhas.forEach(function (l) {
+        var d = deltaDivida(l);
+        delta += d; soma._c += l._c; soma._e += l._e; soma._g += l._g;
+        if (d && l.data > hoje) futuras.push({ data: l.data, delta: d });
+      });
+      if (!delta || (ponto && c.data < ponto)) return;
+      total += delta;
+      itens.push({ item: Object.assign({}, c.linhas[0], soma, { data: c.data }), delta: delta, parcelas: c.linhas.length });
     });
     ocorrenciasVirtuais(ctx, ponto || '0000-01-01', hoje, function (rec) { return rec._ehCartao || rec._auto; }).forEach(considerar);
     itens.sort(function (a, b) {
       if (a.item.data !== b.item.data) return a.item.data < b.item.data ? 1 : -1;
       return String(a.item.criadoEm || '') < String(b.item.criadoEm || '') ? 1 : -1;
     });
-    return { total: total, inicial: inicial, ponto: ponto, itens: itens };
+    return { total: total, inicial: inicial, ponto: ponto, itens: itens, futuras: futuras };
+  }
+
+  // Quanto da dívida de hoje a previsão já trata como acertado até um dia. A parte
+  // do outro em parcela que ainda não chegou espera o mês dela, sem passar do que
+  // se deve: quem já compensou pagando outra compra não acerta de novo.
+  function dividaAcertadaAte(ctx, ate) {
+    var d = ctx._dividaHoje = ctx._dividaHoje || divida(ctx), falta = 0;
+    d.futuras.forEach(function (p) { if (p.data > ate) falta += p.delta; });
+    return d.total - (d.total > 0 ? Math.min(d.total, Math.max(0, falta)) : Math.max(d.total, Math.min(0, falta)));
   }
 
   /* ------------------------------------------------------ linha do tempo */
@@ -1266,11 +1314,14 @@ var Regras = (function () {
 
   // Itens que ainda vão mexer em quem deve a quem até "ate": os com data depois
   // de hoje, os previstos na conta que esperam confirmação e os planejados
-  // ligados. Os que já contam na dívida de hoje ficam de fora.
+  // ligados. Os que já contam na dívida de hoje ficam de fora, e com eles as
+  // parcelas que faltam de uma compra já feita.
   function itensQueVaoMexerNaDivida(ctx, ate) {
     var hoje = ctx.hoje, ponto = ctx.config.ponto || '0000-01-01';
     var res = ctx.linhas.filter(function (l) {
       if (l.data > ate || l.data < ponto) return false;
+      var compra = parceladaDe(ctx, l);
+      if (compra && compra.data <= hoje) return false;
       return l.data > hoje || (!l._ehCartao && !linhaEfetivada(l));
     });
     return res.concat(
@@ -1284,8 +1335,8 @@ var Regras = (function () {
   // o que ainda deve sair por causa dos orçamentos e do que cada um guarda,
   // deste mês até aquele. Na
   // visão de uma pessoa, só as contas dela, com o que um deve ao outro tratado
-  // como acertado: a dívida de hoje e a dos itens que vão acontecer até o fim
-  // do mês. Nos meses passados, o que as contas tinham. Sem conta: null.
+  // como acertado: a dívida de hoje, com cada parcela no mês dela, e a dos itens
+  // que vão acontecer até o fim do mês. Nos meses passados, o que as contas tinham. Sem conta: null.
   function saldoPrevisto(ctx, mes, pessoa) {
     ctx._previsto = ctx._previsto || {};
     var chave = (pessoa || CASAL) + '|' + mes;
@@ -1306,8 +1357,7 @@ var Regras = (function () {
       for (var m = mesHoje; m <= mes; m = somaMesesAoMes(m, 1)) s -= saidaDosOrcamentos(ctx, m, pessoa) + faltaGuardar(ctx, m, pessoa);
       if (pessoa) {
         var sinal = pessoa === 'Eduardo' ? 1 : -1;
-        if (ctx._dividaHoje === undefined) ctx._dividaHoje = divida(ctx).total;
-        s += sinal * ctx._dividaHoje;
+        s += sinal * dividaAcertadaAte(ctx, fim);
         itensQueVaoMexerNaDivida(ctx, fim).forEach(function (it) { s += sinal * deltaDivida(it); });
       }
     }
@@ -1353,8 +1403,7 @@ var Regras = (function () {
     function somarLado(v) { if (v > 0) entra += v; else if (v < 0) sai -= v; }
     if (pessoa && !passado) {
       var sinal = pessoa === 'Eduardo' ? 1 : -1;
-      if (ctx._dividaHoje === undefined) ctx._dividaHoje = divida(ctx).total;
-      if (atual) somarLado(sinal * ctx._dividaHoje);
+      somarLado(sinal * (dividaAcertadaAte(ctx, fim) - (atual ? 0 : dividaAcertadaAte(ctx, somaDias(ini, -1)))));
       itensQueVaoMexerNaDivida(ctx, fim).forEach(function (it) {
         if (!atual && it.data < ini) return;
         var d = deltaDivida(it);
@@ -1598,7 +1647,7 @@ var Regras = (function () {
     quantoConta: quantoConta, resumoDoMes: resumoDoMes, faturaDoCartao: faturaDoCartao, faturaEmDestaque: faturaEmDestaque,
     limiteDisponivel: limiteDisponivel, efeito: efeito, saldoDaConta: saldoDaConta, saldoVR: saldoVR, usoVR: usoVR,
     proximoCreditoVR: proximoCreditoVR, pendentes: pendentes, saldoFimDoMes: saldoFimDoMes, saldoNoFimDoMes: saldoNoFimDoMes,
-    deltaDivida: deltaDivida, divida: divida, avisos: avisos, quando: quando, faltaPagarReceber: faltaPagarReceber, faturasAPagar: faturasAPagar,
+    deltaDivida: deltaDivida, divida: divida, dividaAcertadaAte: dividaAcertadaAte, avisos: avisos, quando: quando, faltaPagarReceber: faltaPagarReceber, faturasAPagar: faturasAPagar,
     lancamentosDoMes: lancamentosDoMes, nomesSugeridos: nomesSugeridos, ultimoUso: ultimoUso,
     DONOS_ORCAMENTO: DONOS_ORCAMENTO, AVISO_ORCAMENTO: AVISO_ORCAMENTO, problemasDoOrcamento: problemasDoOrcamento,
     rotuloDoDono: rotuloDoDono, orcamentoNoMes: orcamentoNoMes, gastosPorDono: gastosPorDono, situacaoDoOrcamento: situacaoDoOrcamento,

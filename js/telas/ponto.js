@@ -93,7 +93,7 @@ function etapaParceladas(app, p) {
   const cartao = ctx.cartoes[p.c.cartao], calculada = cartao && R.ehData(p.c.dataCompra) ? R.faturaDaData(cartao, p.c.dataCompra) : '';
   const fat1 = primeiraFatura(calculada, p);
   const faturas = calculada ? [-1, 0, 1, 2].map(k => R.somaMesesAoMes(calculada, k)).map(m => ({ valor: m, texto: mesCurto(m) + (m === calculada ? ' (pela data)' : '') })) : [];
-  return `<p class="explica">Compras parceladas que ainda têm parcelas por vir, com a data original da compra e o valor total. As parcelas de antes da troca ficam registradas sem mexer em saldo, fatura nem dívida.</p>
+  return `<p class="explica">Compras parceladas que ainda têm parcelas por vir, com a data original da compra e o valor total. As parcelas de antes da troca ficam registradas sem mexer em saldo nem fatura. Em quem deve a quem, nenhuma entra: a compra é de antes da troca, e a parte do outro já conta no que se devia nesse dia.</p>
     <div class="lista">${lista || '<p class="vazio">Nenhuma parcelada ainda.</p>'}</div>
     <div class="cartao"><h2>Adicionar parcelada</h2>
       ${entrada(p, 'nome', 'Nome, por exemplo Magazine Luiza', 'autocomplete="off"')}

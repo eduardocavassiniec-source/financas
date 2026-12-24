@@ -3,7 +3,7 @@
 // Ligar, mudar e desligar valem a partir do mês na tela, se ele é o atual ou
 // um futuro. Num mês passado a tela só mostra: o passado fica como estava.
 
-import { R, esc, moeda, mesCurto, lerNumero, iconeDaCategoria } from '../formato.js';
+import { R, esc, moeda, mesCurto, lerNumero } from '../formato.js';
 import { campoValor, textoDeCentavos } from '../valor.js';
 import { topoVolta, linhaMesVisao, textoDaMedia, nomeDoOrcamento, barraOrcamento, barraDupla } from './comum.js';
 import * as Dados from '../dados.js';
@@ -16,16 +16,15 @@ function podeMexer(app) {
   return app.mes >= app.hoje.slice(0, 7) && Dados.scriptConhece('orcamentos');
 }
 
-// O total do mês, no céu, com o desenho da categoria.
-function totalNoCeu(app, nome, c, tipo) {
+// O total do mês, no alto.
+function totalDoMes(app, nome, c) {
   const medias = R.mediasDoMes(app.ctx, app.mes, app.visaoRegras), primeira = R.mesDaPrimeiraMedia(app.ctx);
   const sub = [];
   if (c.efetivado && c.previsto) sub.push(moeda(c.efetivado) + ' efetivado e ' + moeda(c.previsto) + ' previsto');
   if (medias) sub.push(textoDaMedia(c.total, medias[nome] || 0));
   else if (app.mes <= app.hoje.slice(0, 7) && primeira && app.mes < primeira) sub.push('A média aparece a partir de ' + mesCurto(primeira) + ', com três meses completos.');
   return `${linhaMesVisao(app)}
-    <section class="total-ceu" aria-label="Total da categoria"><span class="bola ${tipo}" aria-hidden="true">${iconeDaCategoria(nome, tipo)}</span>
-      <div class="meio"><p class="rotulo">Total no mês${app.quemVe ? ', a sua parte' : ''}</p><p class="num valor">${moeda(c.total)}</p>${sub.map(t => `<p class="nota">${esc(t)}</p>`).join('')}</div></section>`;
+    <section class="resumo" aria-label="Total da categoria"><p class="rotulo">Total no mês${app.quemVe ? ', a sua parte' : ''}</p><p class="numero medio">${moeda(c.total)}</p>${sub.map(t => `<p class="sub">${esc(t)}</p>`).join('')}</section>`;
 }
 
 // O que ficou fora de um orçamento: os gastos da categoria que são de outro dono.
@@ -99,7 +98,7 @@ export function render(app) {
   const r = R.resumoDoMes(ctx, app.mes, app.visaoRegras);
   const c = r.categorias.find(x => x.nome === nome) || { nome, efetivado: 0, previsto: 0, total: 0, nomes: [] };
   return `<div class="tela sem-barra">
-    ${topoVolta(nome, 'inicio', '', totalNoCeu(app, nome, c, cat.tipo))}
+    ${topoVolta(nome, 'inicio', '', totalDoMes(app, nome, c))}
     ${app.linhaSituacao()}
     ${cat.tipo === 'despesa' ? cartaoOrcamentos(app, nome) : ''}
     ${cartaoPorNome(app, c)}

@@ -67,7 +67,7 @@ def T(p, sel):
     return re.sub(r'\n\s*\n+', '\n', p.inner_text(sel))
 
 def fim_do_mes(p):
-    return T(p, '.no-ceu .numero')
+    return T(p, '.resumo .numero')
 
 def grupo(p, titulo):
     g = p.query_selector(f'.grupo:has(> p.lbl:text-is("{titulo}"))')
@@ -94,24 +94,24 @@ def lista_meses(p):
     return {b.get_attribute('data-mes'): cent(b.inner_text()) for b in p.query_selector_all('[data-acao="abrir-mes"]')}
 
 def fim_do_mes_inicio(p):
-    return cent(p.inner_text('.no-ceu .numero'))
+    return cent(p.inner_text('.resumo .numero'))
 
-# Os meses do morro, com o saldo que cada botão diz.
-def morro(p):
+# As barras dos meses, com o saldo que cada botão diz.
+def barras(p):
     return {b.get_attribute('data-mes'): cent(b.get_attribute('aria-label')) for b in p.query_selector_all('.mes-col')}
 
 with sync_playwright() as pw:
     nav = pw.chromium.launch(executable_path='/usr/bin/google-chrome')
     c, edu = celular(nav)
 
-    # Início: o morro com um botão por mês, o aviso e o saldo do fim do mês.
-    meses = morro(edu)
-    ok(len(meses) == 11 and [m for m, v in meses.items() if v < 0] == ['2027-07'] and meses['2027-07'] == -1014124, f'morro: 11 meses, até a última parcela, só julho negativo ({meses})')
-    ok(edu.query_selector('.mes-col.neg[data-mes="2027-07"]') is not None and edu.query_selector('.morro .agua') is not None, 'morro: julho marcado, com a água até o zero')
+    # Início: uma barra por mês, o aviso e o saldo do fim do mês.
+    meses = barras(edu)
+    ok(len(meses) == 11 and [m for m, v in meses.items() if v < 0] == ['2027-07'] and meses['2027-07'] == -1014124, f'barras: 11 meses, até a última parcela, só julho negativo ({meses})')
+    ok(edu.query_selector('.mes-col.neg[data-mes="2027-07"]') is not None and edu.evaluate("(() => { const f = document.querySelector('.faixa'), i = f.querySelector('.neg i'); return Math.abs(parseFloat(i.style.top) - parseFloat(getComputedStyle(f).getPropertyValue('--zero'))) < .2; })()"), 'barras: julho marcado, para baixo da linha do zero')
     avisos = T(edu, '[aria-label="Avisos"]')
     ok('Julho deve terminar negativo: -R$ 10.141,24' in avisos, f'aviso do mês negativo ({avisos[-120:]!r})')
     fim_dez = fim_do_mes_inicio(edu)
-    ok(meses['2026-12'] == fim_dez, 'morro: dezembro com o mesmo valor do número grande')
+    ok(meses['2026-12'] == fim_dez, 'barras: dezembro com o mesmo valor do número grande')
     # Contas mostra o saldo das contas, sem o que falta gastar dos orçamentos, e diz por quê.
     ir(edu, 'contas')
     nota = T(edu, '[aria-label="Contas"]')
@@ -119,18 +119,18 @@ with sync_playwright() as pw:
     ir(edu, 'inicio')
     edu.screenshot(path=f'{SAIDA}/01-inicio.png', full_page=True)
 
-    # O aviso leva a casinha até o mês, e o número grande abre a tela Mês a mês.
+    # O aviso abre o mês, e "Mês a mês", em cima das barras, abre a tela.
     edu.click('[aria-label="Avisos"] [data-acao="ver-mes"]'); edu.wait_for_timeout(700)
     ok('Julho' in T(edu, '.mes-nav') and fim_do_mes_inicio(edu) == -1014124 and edu.get_attribute('.mes-col[data-mes="2027-07"]', 'aria-pressed') == 'true', 'o aviso abre julho no Início')
     mes(edu, -7)
-    edu.click('.no-ceu[data-rota="linha-do-tempo"]'); edu.wait_for_timeout(500)
-    ok('Mês a mês' in T(edu, '.topo-volta'), 'o número do céu abre a tela Mês a mês')
+    edu.click('.saldos .abre'); edu.wait_for_timeout(500)
+    ok('Mês a mês' in T(edu, '.topo-volta'), '"Mês a mês", em cima das barras, abre a tela')
     casal = lista_meses(edu)
     ok(len(casal) == 11 and list(casal)[0] == '2026-12' and list(casal)[-1] == '2027-10', 'tela: de dezembro até a fatura da última parcela, em outubro')
     ok(casal['2026-12'] == fim_dez, 'o fim de dezembro na tela é o mesmo do Saldo do Início')
     ok(casal['2027-07'] == -1014124 and 'jul/2027mais apertado' in T(edu, '[aria-label="Saldo de cada mês"]'), 'julho negativo e marcado como o mais apertado')
     cab = T(edu, '.lt-cab')
-    ok('Saldo de hoje, sem o VR' in T(edu, '[aria-label="Saldo de hoje"]') and 'fim de out/2027' in cab and cent(cab.split('fim de out/2027')[1]) == casal['2027-10'], 'em cima: hoje, no céu, e o fim do último mês')
+    ok('Saldo de hoje, sem o VR' in T(edu, '[aria-label="Saldo de hoje"]') and 'fim de out/2027' in cab and cent(cab.split('fim de out/2027')[1]) == casal['2027-10'], 'em cima: hoje e o fim do último mês')
     plan = T(edu, '[aria-label="Gastos planejados"]')
     ok('Viagem de julho' in plan and 'Sofá' in plan and 'Presente' not in plan, 'planejados: os que pesam nestes meses, sem o desligado que passou da data')
     edu.screenshot(path=f'{SAIDA}/02-linha.png', full_page=True)
@@ -155,9 +155,9 @@ with sync_playwright() as pw:
 
     # Mês a mês: tocar abre o mês no Início, com o mesmo saldo.
     edu.click('[data-acao="abrir-mes"][data-mes="2027-07"]'); edu.wait_for_timeout(600)
-    saldo = T(edu, '.no-ceu')
+    saldo = T(edu, '.resumo')
     ok('Julho' in T(edu, '.mes-nav') and '2027' in T(edu, '.mes-nav') and 'Vocês devem fechar julho com' in saldo and cent(saldo) == casal['2027-07'], f'julho no Início com o mesmo saldo ({saldo!r})')
-    ok(morro(edu) == casal and edu.get_attribute('.mes-col[data-mes="2027-07"]', 'aria-pressed') == 'true', 'em julho, o morro continua igual, com julho marcado')
+    ok(barras(edu) == casal and edu.get_attribute('.mes-col[data-mes="2027-07"]', 'aria-pressed') == 'true', 'em julho, as barras continuam iguais, com julho marcado')
     edu.screenshot(path=f'{SAIDA}/04-inicio-julho.png', full_page=True)
     mes(edu, -7)
 

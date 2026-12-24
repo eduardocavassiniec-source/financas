@@ -17,9 +17,8 @@ import * as Entrada from './telas/entrada.js';
 import * as Categoria from './telas/categoria.js';
 import * as Planejados from './telas/planejados.js';
 import * as LinhaDoTempo from './telas/linha-do-tempo.js';
-import * as Fechou from './telas/fechou.js';
 import * as Acoes from './acoes.js';
-import { semMovimento } from './paisagem.js';
+import { semMovimento } from './meses.js';
 
 const TELAS = {
   inicio: Inicio, lancamentos: Lancamentos, contas: Contas, mais: Mais, divida: Divida,
@@ -101,7 +100,6 @@ export const app = {
     this.fecharFolha();
     this.render(true);
     if (!manterRolagem) window.scrollTo(0, 0);
-    talvezFechou(this);
   },
 
   // Saiu do formulário sem salvar: o que foi digitado vai embora. Na volta, ele abre
@@ -134,20 +132,16 @@ export const app = {
       html = `<div class="tela"><div class="faixa-erro">Algo deu errado ao montar esta tela: ${esc(e.message)}</div><button class="botao" data-acao="ir" data-rota="inicio">Voltar ao Início</button></div>`;
     }
     const barra = !precisaEntrar && ABAS_DE_BAIXO.includes(rota) ? barraDeBaixo(rota) : '';
-    pintarTopo(tela.ceuDaTela ? tela.ceuDaTela(this) : null);
     const y = window.scrollY;
     raiz.innerHTML = html + barra;
     if (!trocouDeTela) window.scrollTo(0, y);
     // Só anima quando a tela muda de verdade, nunca num redesenho. Na troca de mês
-    // a paisagem fica no lugar e só o papel desliza.
+    // o alto fica no lugar e só o que está embaixo desliza.
     const nova = trocouDeTela ? raiz.firstElementChild : raiz.querySelector('.papel');
     if (this._entrada && nova) { nova.classList.add(this._entrada); nova.addEventListener('animationend', () => nova.classList.remove('entra-direita', 'entra-esquerda', 'entra-suave'), { once: true }); }
     this._entrada = '';
     if (tela.aoMontar) tela.aoMontar(this, raiz);
   },
-
-  // A cor da barra do celular acompanha o céu da tela.
-  pintarTopo,
 
   // Redesenha a tela atual depois de um toque, sem pular para o topo.
   redesenhar() {
@@ -180,10 +174,13 @@ export const app = {
   },
   grupo() { return R.novoCodigo('G'); },
 
+  // O Salvar fica onde a tela seguinte tem a barra de baixo: por um instante, um segundo
+  // toque no mesmo lugar não vale.
+  _surdo: 0,
+  ignorarToques(ms = 350) { clearTimeout(this._surdo); this._surdo = setTimeout(() => { this._surdo = 0; }, ms); },
+
   // Recado rápido embaixo da tela. Com "acao", ganha um botão (como Desfazer).
-  recados: 0,
   recado(texto, ms = 2600, acao = null) {
-    this.recados++;
     let el = document.querySelector('.recado');
     if (!el) { el = document.createElement('div'); el.className = 'recado'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
     el.textContent = '';
@@ -288,16 +285,6 @@ export const app = {
   }
 };
 
-// A cor da barra de cima do celular acompanha o céu da tela: a do claro e a do
-// escuro. Sem nada, vale o céu de sempre.
-const CEU = ['#BFE2F1', '#0A1530'];
-function pintarTopo(cores) {
-  document.querySelectorAll('meta[name="theme-color"]').forEach((m, i) => {
-    const cor = (cores || CEU)[i];
-    if (cor && m.content !== cor) m.content = cor;
-  });
-}
-
 function espera(ms) { return new Promise(ok => setTimeout(ok, ms)); }
 
 function textoSituacao() {
@@ -398,13 +385,6 @@ export function talvezBoasVindas(app) {
   setTimeout(() => { if (!app.folhaAberta && app.rota === 'inicio' && !Dados.preferencia('boasVindas:Geovana')) boasVindas(app); }, 400);
 }
 
-// Só depois de ler a planilha, para não festejar com conta velha, e no Início, sem
-// nada aberto por cima.
-export function talvezFechou(app) {
-  const pode = () => app.pessoa && app.rota === 'inicio' && !app.folhaAberta && Dados.situacao.tipo === 'ok' && Fechou.mesQueFechou(app);
-  if (pode()) setTimeout(() => { const m = pode(); if (m) Fechou.abrir(app, m); }, 500);
-}
-
 // A última palavra da frase não fica sozinha na linha de baixo (nem o emoji do fim).
 function semPalavraSozinha(texto) {
   return texto.replace(/ (\S+)$/, '\u00A0$1');
@@ -412,15 +392,15 @@ function semPalavraSozinha(texto) {
 
 export function boasVindas(app) {
   const frase = String(app.ctx.config.boasVindasGeovana || '').trim();
-  const ela = app.pessoa === 'Geovana', dica = (desenho, texto) => `<div class="dica"><span class="bola calma" aria-hidden="true">${ICONE[desenho]}</span><p>${texto}</p></div>`;
+  const ela = app.pessoa === 'Geovana';
   app.abrirFolha({
     html: `<div class="boas-vindas">
       <h2>${ela ? 'Bem-vinda, Geovana' : 'Bem-vindo, Eduardo'}</h2>
       ${ela && frase ? `<div class="frase"><p>${esc(semPalavraSozinha(frase))}</p><p class="lbl">do Eduardo</p></div>` : ''}
-      ${dica('grafico', 'No Início, a altura do morro é o saldo de cada mês. Toque num mês e a casinha anda até ele.')}
-      ${dica('acerto', 'Logo embaixo fica quem deve a quem. Quando chega um acerto para você, aparece um aviso para tocar em Recebi.')}
-      ${dica('mais', 'O botão + lança um gasto em poucos toques, e pelo nome o app lembra a categoria e a conta.')}
-      ${dica('atualizar', 'O que um lança aparece no celular do outro, e puxar a tela para baixo atualiza na hora.')}
+      <p>No Início, cada barra é o saldo de um mês. Toque numa para abrir aquele mês.</p>
+      <p>Logo embaixo fica quem deve a quem. Quando chega um acerto para você, aparece um aviso para tocar em Recebi.</p>
+      <p>O botão + lança um gasto em poucos toques, e pelo nome o app lembra a categoria e a conta.</p>
+      <p>O que um lança aparece no celular do outro, e puxar a tela para baixo atualiza na hora.</p>
       <button class="botao" data-acao="comecar">Começar</button>
     </div>`,
     acoes: { comecar: () => app.fecharFolha() }
@@ -453,7 +433,7 @@ const ACOES_GERAIS = {
     app.mes = R.somaMesesAoMes(app.mes, +alvo.dataset.delta);
     app.render(false);
   },
-  // Tocar num mês do morro, ou no aviso de um mês, vai direto para ele.
+  // Tocar na barra de um mês, ou no aviso de um mês, vai direto para ele.
   'ver-mes'(app, alvo) {
     app.mes = alvo.dataset.mes;
     app.render(false);
@@ -468,7 +448,7 @@ const ACOES_GERAIS = {
 
 function cliqueGeral(ev) {
   const alvo = ev.target.closest('[data-acao]');
-  if (!alvo || alvo.closest('.fundo-folha')) return;
+  if (!alvo || alvo.closest('.fundo-folha') || app._surdo) return;
   const nome = alvo.dataset.acao;
   const tela = app.tela;
   if (tela && tela.acoes && tela.acoes[nome]) { tela.acoes[nome](app, alvo, ev); return; }
@@ -650,7 +630,7 @@ async function comecar() {
       if (Dados.situacao.tipo === 'sincronizando') mostrarMiniCirculo(); else esconderMiniCirculo();
       const el = document.querySelector('.situacao-lugar');
       if (el) el.innerHTML = textoSituacao();
-      if (Dados.situacao.tipo === 'ok') { talvezBoasVindas(app); talvezFechou(app); }
+      if (Dados.situacao.tipo === 'ok') talvezBoasVindas(app);
     }
     if (ev.tipo === 'conflitos') {
       app.recado(textoDoConflito(ev.conflitos), 7000);

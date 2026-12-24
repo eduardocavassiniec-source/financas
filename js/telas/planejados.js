@@ -3,7 +3,7 @@
 // ligados, os desligados e os que já viraram lançamento; o formulário cria e
 // edita. Sem a aba no script da planilha, a tela só mostra.
 
-import { R, esc, moeda, dataBR, dataCurta, mesCurto, lerNumero, ICONE, iconeDaCategoria } from '../formato.js';
+import { R, esc, moeda, dataBR, dataCurta, mesCurto, lerNumero } from '../formato.js';
 import { campoValor, paraCampo } from '../valor.js';
 import { topoVolta, tresDeQuem, nadaAqui, opcoesSelect, listaDeContas } from './comum.js';
 import * as Dados from '../dados.js';
@@ -35,9 +35,6 @@ function lancadas(app, p) {
 
 /* ------------------------------------------------------------------ lista */
 
-// O desenho da categoria, pontilhado no que está fora das contas.
-const bola = (p, vai) => `<span class="bola despesa${vai ? ' vai' : ''}" aria-hidden="true">${iconeDaCategoria(p.categoria)}</span>`;
-
 function linha(app, p, mexe) {
   const passou = p.data < app.hoje;
   let tags = '';
@@ -46,7 +43,7 @@ function linha(app, p, mexe) {
   // Desligado com a data passada: mudar a data ou apagar, no lugar de ligar.
   const comChave = mexe && !(!p._ligado && passou);
   // O valor fica em cima e a chave embaixo dele, para o nome e a data terem espaço.
-  const corpo = `<button class="item" data-acao="abrir" data-codigo="${esc(p.codigo)}"${mexe ? '' : ' disabled'}>${bola(p, !p._ligado)}<span class="meio">
+  const corpo = `<button class="item" data-acao="abrir" data-codigo="${esc(p.codigo)}"${mexe ? '' : ' disabled'}><span class="meio">
       <span class="nome">${esc(p.nome)}${tags}</span>${descricao(p)}</span>
       <span class="fim"><span class="num valor">${moeda(p._c)}</span>${comChave ? '<span class="lugar-chave"></span>' : ''}</span></button>`;
   if (!p._ligado && passou) {
@@ -62,7 +59,7 @@ function linhaLancado(app, p) {
   const ls = lancadas(app, p);
   const real = ls.reduce((s, l) => s + R.cent(l.valor), 0);
   const quando = ls.length ? 'lançado em ' + dataBR(ls[0].data) : 'lançado';
-  return `<div class="plan-linha"><button class="item" data-acao="abrir-lancado" data-codigo="${esc(p.codigo)}">${bola(p)}<span class="meio">
+  return `<div class="plan-linha"><button class="item" data-acao="abrir-lancado" data-codigo="${esc(p.codigo)}"><span class="meio">
       <span class="nome">${esc(p.nome)}</span><span class="lbl">${esc(quando)}</span><span class="lbl">planejado ${moeda(p._c)}</span></span>
       <span class="fim"><span class="num valor">${moeda(real)}</span></span></button></div>`;
 }
@@ -79,10 +76,10 @@ function lista(app) {
   if (desligados.length) h += `<div class="grupo"><p class="lbl">Desligados, fora das contas</p><div class="lista">${desligados.map(p => linha(app, p, mexe)).join('')}</div></div>`;
   if (comProblema.length) {
     h += `<div class="grupo"><p class="lbl">Com problema na planilha</p><div class="lista">${comProblema.map(p => `<button class="item" data-acao="abrir" data-codigo="${esc(p.codigo)}"${mexe && p.codigo ? '' : ' disabled'}>
-      <span class="bola problema" aria-hidden="true">${ICONE.alerta}</span><span class="meio"><span class="nome">${esc(p.nome || '(sem nome)')}<span class="tag erro">problema</span></span><span class="lbl">${esc(p.motivos.join('; '))}</span></span></button>`).join('')}</div></div>`;
+      <span class="meio"><span class="nome">${esc(p.nome || '(sem nome)')}<span class="tag erro">problema</span></span><span class="lbl">${esc(p.motivos.join('; '))}</span></span></button>`).join('')}</div></div>`;
   }
   if (feitos.length) h += `<div class="grupo"><p class="lbl">Já viraram lançamento</p><div class="lista">${feitos.map(p => linhaLancado(app, p)).join('')}</div></div>`;
-  return h || nadaAqui(ICONE.mala, 'Nenhum planejado ainda.', mexe ? '<button class="botao medio" data-acao="novo">Criar o primeiro</button>' : '');
+  return h || nadaAqui('Nenhum planejado ainda.', mexe ? '<button class="botao medio" data-acao="novo">Criar o primeiro</button>' : '');
 }
 
 /* ------------------------------------------------------------ formulário */
