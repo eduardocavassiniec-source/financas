@@ -22,7 +22,7 @@ function ponto(app) { return app.ctx.config.ponto; }
 function cabeca(app, p) {
   return `${topoVolta('Ponto de partida', 'mais')}
     <div class="etapas" aria-hidden="true">${ETAPAS.map((_, i) => `<span class="${i <= p.etapa ? 'feita' : ''}"></span>`).join('')}</div>
-    <p class="lbl">Passo ${p.etapa + 1} de ${ETAPAS.length}</p><h1 style="font-size:20px">${ETAPAS[p.etapa]}</h1>
+    <p class="lbl">Passo ${p.etapa + 1} de ${ETAPAS.length}</p><h2>${ETAPAS[p.etapa]}</h2>
     ${p.erro ? `<p class="erro-texto">${esc(p.erro)}</p>` : ''}`;
 }
 
@@ -43,7 +43,7 @@ function pilulas(p, campo, opcoes) {
 function etapaData(app, p) {
   if (!p.c.data) p.c.data = ponto(app) || app.hoje;
   return `<p class="explica">Escolham um dia para trocar o Balance pelo app. Os saldos que vocês vão digitar são os do começo desse dia, e o que aconteceu antes da troca não se lança: já está nos saldos, nas faturas e na dívida de partida.</p>
-    <div class="form branco"><label class="campo"><span class="rot">Dia da troca</span><span class="val"><span>${dataBR(p.c.data)}</span></span><input class="sobre" type="date" data-campo="data" value="${esc(p.c.data)}"></label></div>
+    <div class="form"><label class="campo"><span class="rot">Dia da troca</span><span class="val"><span>${dataBR(p.c.data)}</span></span><input class="sobre" type="date" data-campo="data" value="${esc(p.c.data)}"></label></div>
     ${ponto(app) ? `<p class="lbl">Ponto de partida gravado: ${dataBR(ponto(app))}.</p>` : ''}`;
 }
 
@@ -52,7 +52,7 @@ function etapaContas(app, p) {
   if (!p.c.tipo) p.c.tipo = 'conta corrente';
   if (!p.c.dono) p.c.dono = app.pessoa;
   return `<p class="explica">Cada conta de vocês, com o saldo do começo do dia da troca. Dinheiro em espécie vira uma conta chamada Carteira. O VR de cada um também entra aqui, com o que sobra nele. A reserva de emergência e os investimentos são contas do tipo Reserva.</p>
-    <div class="lista">${contas.map(c => `<div class="item"><span class="meio"><span class="nome">${esc(c.nome)}</span><span class="lbl">${esc(c.tipo)} · ${esc(c.dono)} · desde ${dataBR(c.dataSaldo)}</span></span><span class="num forte">${moeda(c.saldoInicial)}</span></div>`).join('') || '<p class="vazio" style="padding:12px 14px">Nenhuma conta ainda.</p>'}</div>
+    <div class="lista">${contas.map(c => `<div class="item"><span class="meio"><span class="nome">${esc(c.nome)}</span><span class="lbl">${esc(c.tipo)} · ${esc(c.dono)} · desde ${dataBR(c.dataSaldo)}</span></span><span class="num forte">${moeda(c.saldoInicial)}</span></div>`).join('') || '<p class="vazio">Nenhuma conta ainda.</p>'}</div>
     <div class="cartao"><h2>Adicionar conta</h2>
       ${entrada(p, 'nome', 'Nome, por exemplo Inter Eduardo', 'autocomplete="off"')}
       ${pilulas(p, 'tipo', [['conta corrente', 'Conta corrente'], ['VR', 'VR'], ['Reserva', 'Reserva']])}
@@ -66,7 +66,7 @@ function etapaCartoes(app, p) {
   if (!p.c.dono) p.c.dono = app.pessoa;
   const contas = app.ctx.listaContas.filter(c => c.dono === p.c.dono && !c.ehVR && !c.ehReserva).map(c => c.nome);
   return `<p class="explica">Os dias de fechamento e vencimento estão no app de cada banco. Eles decidem em que fatura cai cada compra.</p>
-    <div class="lista">${cartoes.map(c => `<div class="item"><span class="meio"><span class="nome">${esc(c.nome)}</span><span class="lbl">${esc(c.dono)} · fecha ${c.fechamento}, vence ${c.vencimento} · paga pela ${esc(c.contaPaga || '?')}</span></span><span class="num">${moeda(c.limite)}</span></div>`).join('') || '<p class="vazio" style="padding:12px 14px">Nenhum cartão ainda.</p>'}</div>
+    <div class="lista">${cartoes.map(c => `<div class="item"><span class="meio"><span class="nome">${esc(c.nome)}</span><span class="lbl">${esc(c.dono)} · fecha ${c.fechamento}, vence ${c.vencimento} · paga pela ${esc(c.contaPaga || '?')}</span></span><span class="num">${moeda(c.limite)}</span></div>`).join('') || '<p class="vazio">Nenhum cartão ainda.</p>'}</div>
     <div class="cartao"><h2>Adicionar cartão</h2>
       ${entrada(p, 'nome', 'Nome, por exemplo Nubank Eduardo', 'autocomplete="off"')}
       ${pilulas(p, 'dono', R.PESSOAS.map(x => [x, x]))}
@@ -94,7 +94,7 @@ function etapaParceladas(app, p) {
   const fat1 = primeiraFatura(calculada, p);
   const faturas = calculada ? [-1, 0, 1, 2].map(k => R.somaMesesAoMes(calculada, k)).map(m => ({ valor: m, texto: mesCurto(m) + (m === calculada ? ' (pela data)' : '') })) : [];
   return `<p class="explica">Compras parceladas que ainda têm parcelas por vir, com a data original da compra e o valor total. As parcelas de antes da troca ficam registradas sem mexer em saldo, fatura nem dívida.</p>
-    <div class="lista">${lista || '<p class="vazio" style="padding:12px 14px">Nenhuma parcelada ainda.</p>'}</div>
+    <div class="lista">${lista || '<p class="vazio">Nenhuma parcelada ainda.</p>'}</div>
     <div class="cartao"><h2>Adicionar parcelada</h2>
       ${entrada(p, 'nome', 'Nome, por exemplo Magazine Luiza', 'autocomplete="off"')}
       <label class="campo-coluna"><span class="lbl">Categoria</span><select class="entrada" data-campo="categoria">${opcoesSelect(cats, p.c.categoria, 'Escolha')}</select></label>
@@ -116,7 +116,7 @@ function primeiraFatura(calculada, p) {
 function etapaRecorrencias(app) {
   const recs = app.ctx.recs;
   return `<p class="explica">Aluguel, contas da casa, assinaturas, salários e o crédito do VR. Na conta, cada mês fica previsto até alguém confirmar; no cartão, entra sozinho na data.</p>
-    <div class="lista">${recs.map(r => `<div class="item"><span class="meio"><span class="nome">${esc(r.nome)}</span><span class="lbl">${esc(r.conta)} · dia ${+r.inicio.slice(8, 10)}${r.frequencia === 'anual' ? ', anual' : ''}</span></span><span class="num">${moeda(R.cent(r.valor))}</span></div>`).join('') || '<p class="vazio" style="padding:12px 14px">Nenhuma recorrência ainda.</p>'}</div>
+    <div class="lista">${recs.map(r => `<div class="item"><span class="meio"><span class="nome">${esc(r.nome)}</span><span class="lbl">${esc(r.conta)} · dia ${+r.inicio.slice(8, 10)}${r.frequencia === 'anual' ? ', anual' : ''}</span></span><span class="num">${moeda(R.cent(r.valor))}</span></div>`).join('') || '<p class="vazio">Nenhuma recorrência ainda.</p>'}</div>
     <button class="botao-borda" data-acao="nova-rec">Adicionar recorrência</button>`;
 }
 

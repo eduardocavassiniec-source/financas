@@ -81,8 +81,13 @@ def foto(p, nome, inteira=False):
     p.wait_for_timeout(250)
     p.screenshot(path=f'{SAIDA}/{nome}.png', full_page=inteira)
 
+# "Dezembro 2026": quando é o ano de hoje, ele está ali só para o leitor de tela.
 def nome_do_mes(p):
-    return p.inner_text('.mes-nav p')
+    return ' '.join(p.inner_text('.mes-nav p').replace(' de ', ' ').replace('\nde ', ' ').split())
+
+# As contas de falta pagar, uma por linha: "dia 10 Fatura Inter Eduardo R$ 300,00 · venceu 10/12 Pagar".
+def faltas(p):
+    return [' '.join(e.inner_text().split()) for e in p.query_selector_all('.falta')]
 
 # Dedo de verdade: passa pelo navegador, e não por eventos inventados na página.
 def deslizar(p, x0, y0, x1, y1, passos=8, soltar=True):
@@ -116,17 +121,16 @@ with sync_playwright() as pw:
 
     # ------------------------------------------------ fatura no mês que passou
     ir(edu, 'inicio')
-    dez = T(edu, '[aria-label="Falta pagar e receber"]')
-    ok(f'Fatura {CARTAO}\nvenceu 10/11não paga\nsai da {INTER}\nR$ 900,00\nPagar' in dez and 'venceu 10/12não paga' in dez, 'dezembro: as duas faturas vencidas estão em falta pagar, com o Pagar')
-    ok(dez.index('10/11') < dez.index('10/12'), 'dezembro: a mais velha vem primeiro')
+    dez = faltas(edu)
+    ok(dez[0] == f'nov 10 Fatura {CARTAO} R$ 900,00 · venceu 10/11 · {INTER} Pagar' and dez[1] == f'dia 10 Fatura {CARTAO} R$ 500,00 · venceu 10/12 · {INTER} Pagar', f'dezembro: as duas faturas vencidas estão em falta pagar, a mais velha primeiro, com o Pagar ({dez[:2]})')
     foto(edu, '02-inicio-dezembro', True)
     edu.click('[data-acao="mes"][data-delta="-1"]'); edu.wait_for_timeout(300)
     ok(nome_do_mes(edu) == 'Novembro 2026', 'setas continuam trocando o mês')
-    ok(f'Fatura {CARTAO} venceu em 10/11 e não foi paga: R$ 900,00' in T(edu, '.avisos'), 'novembro: o aviso da fatura vencida aparece no mês dela')
-    nov = T(edu, '[aria-label="Falta pagar e receber"]')
-    ok('venceu 10/11' in nov and '10/12' not in nov, 'novembro: só a fatura que vence em novembro')
-    gastos = T(edu, '[aria-label="Resumo do mês"]') if edu.query_selector('[aria-label="Resumo do mês"]') else T(edu, '.tela')
-    ok('R$ 540,00' in gastos and 'R$ 1.440,00' not in gastos, 'novembro: a fatura não entra nos gastos do mês')
+    nov = faltas(edu)
+    ok(nov == [f'dia 10 Fatura {CARTAO} R$ 900,00 · venceu 10/11 · {INTER} Pagar'], f'novembro: só a fatura que vence em novembro ({nov})')
+    ok(edu.query_selector('.avisos') is None, 'novembro: a fatura está na lista e não se repete num aviso')
+    gastos = T(edu, '[aria-label="Entrou e saiu"]') + T(edu, '[aria-label="Gastos por categoria"]')
+    ok(gastos.count('R$ 540,00') >= 2 and 'R$ 1.440,00' not in gastos, 'novembro: a fatura não entra nos gastos do mês')
     foto(edu, '03-inicio-novembro', True)
     edu.click('.falta [data-acao="ver-fatura"]'); edu.wait_for_timeout(400)
     ok('Padaria' in T(edu, '.folha'), 'tocar na fatura mostra os lançamentos dela')
@@ -147,18 +151,18 @@ with sync_playwright() as pw:
     edu.click('.folha [data-acao="sim"]'); esperar_salvar(edu)
     pg = lancs('Pagamento da fatura')
     ok([(l['data'], l['valor'], l['fatura'], l['conta'], l['destino']) for l in pg] == [('2026-11-09', 900, '2026-11', INTER, CARTAO)], 'pagar: grava na data escolhida')
-    ok(edu.query_selector('.avisos') is None and 'Nada esperando' in T(edu, '[aria-label="Falta pagar e receber"]'), 'novembro: paga, a fatura sai do aviso e da lista')
+    ok(edu.query_selector('.avisos') is None and not faltas(edu), 'novembro: paga, a fatura sai da lista')
     ir(edu, 'contas')
     ok('R$ 300,00' in T(edu, '.tela'), 'contas: o saldo de hoje da conta já desconta o pagamento')
     # Pagamento em parte: fica o que falta.
     ir(edu, 'inicio'); edu.click('[data-acao="mes"][data-delta="1"]'); edu.wait_for_timeout(300)
     edu.click('.falta [data-acao="pagar-fatura"]'); edu.wait_for_timeout(300)
     edu.fill('.folha [data-folha="valor"]', '200,00'); edu.click('.folha [data-acao="sim"]'); esperar_salvar(edu)
-    t = T(edu, '[aria-label="Falta pagar e receber"]')
-    ok('R$ 200,00 já pago' in t and 'R$ 300,00\nPagar' in t, 'fatura paga em parte: mostra o que falta e quanto já foi')
+    t = faltas(edu)
+    ok(t[0] == f'dia 10 Fatura {CARTAO} R$ 300,00 · venceu 10/12 · R$ 200,00 já pago · {INTER} Pagar', f'fatura paga em parte: mostra o que falta e quanto já foi ({t[0]})')
     edu.click('[data-acao="mes"][data-delta="1"]'); edu.wait_for_timeout(300)
-    t = T(edu, '[aria-label="Falta pagar e receber"]')
-    ok('aberta, fecha 03/01' in t and 'R$ 900,00' in t and 'Pagar' not in t.replace('Falta pagar', ''), 'janeiro: a fatura aberta aparece com quando fecha, sem o Pagar')
+    t = faltas(edu)
+    ok(t == [f'dia 10 Fatura {CARTAO} R$ 900,00 · fecha 03/01 · {INTER}'], f'janeiro: a fatura aberta aparece com quando fecha, sem o Pagar ({t})')
     foto(edu, '05-inicio-janeiro', True)
 
     # ---------------------------------------------------- deslizar de mês
@@ -168,7 +172,7 @@ with sync_playwright() as pw:
     ok(nome_do_mes(edu) == 'Janeiro 2027', 'deslizar para a esquerda: mês seguinte')
     deslizar(edu, 100, 500, 280, 495); deslizar(edu, 100, 500, 280, 495)
     ok(nome_do_mes(edu) == 'Novembro 2026', 'deslizar para a direita: mês anterior')
-    ok(edu.evaluate("(() => { const t = document.querySelector('#app > .tela'); return !t.style.transform && !t.className.includes('entra-'); })()"), 'deslizar: a tela termina no lugar')
+    ok(edu.evaluate("(() => { const t = document.querySelector('#app .papel'); return !t.style.transform && !t.className.includes('entra-'); })()"), 'deslizar: a tela termina no lugar')
     # Na borda, o navegador usa o gesto para voltar. Aqui vai só o evento, para conferir que o app não reage.
     edu.evaluate("""() => {
       const el = document.querySelector('#app > .tela'), toque = x => new Touch({ identifier: 1, target: el, clientX: x, clientY: 500 });
@@ -180,7 +184,7 @@ with sync_playwright() as pw:
     deslizar(edu, 200, 500, 165, 500, passos=20)
     ok(nome_do_mes(edu) == 'Novembro 2026', 'arrasto curto e devagar volta ao lugar')
     # Lista comprida o bastante para rolar.
-    edu.evaluate("document.querySelector('#app > .tela').style.minHeight = '1600px'")
+    edu.evaluate("document.querySelector('#app .papel').style.minHeight = '1600px'")
     deslizar(edu, 200, 700, 130, 400)
     ok(nome_do_mes(edu) == 'Novembro 2026', 'rolar para cima meio torto não troca o mês')
     ok(edu.evaluate('window.scrollY') > 50, 'e a tela rola normalmente')
@@ -198,13 +202,11 @@ with sync_playwright() as pw:
     deslizar(edu, 300, 500, 120, 500)
     ok(nome_do_mes(edu) == 'Janeiro 2027', 'Lançamentos: deslizar troca o mês')
     deslizar(edu, 100, 500, 290, 500)
-    y = edu.evaluate("document.querySelector('.chips').getBoundingClientRect().top + 15")
-    estreito, q = celular(nav, 'Geovana', 320)
-    ir(q, 'lancamentos'); q.evaluate("document.querySelector('.chips').innerHTML += document.querySelector('.chips').innerHTML")
-    y = q.evaluate("document.querySelector('.chips').getBoundingClientRect().top + 15")
-    deslizar(q, 260, y, 90, y)
-    ok(nome_do_mes(q) == 'Dezembro 2026' and q.evaluate("document.querySelector('.chips').scrollLeft") > 20, 'fileira de filtros que rola: rola, e o mês fica')
-    estreito.close()
+    # Uma fileira que rola para os lados fica com o gesto.
+    q = edu.evaluate("""() => { const f = document.querySelector('.quais'); f.style.cssText = 'display:flex;overflow-x:auto'; [...f.children].forEach(e => { e.style.flex = '0 0 150px'; });
+        return f.getBoundingClientRect().top + 15; }""")
+    deslizar(edu, 260, q, 90, q)
+    ok(nome_do_mes(edu) == 'Dezembro 2026' and edu.evaluate("document.querySelector('.quais').scrollLeft") > 20, 'fileira que rola: rola, e o mês fica')
     ir(edu, 'contas'); antes = T(edu, '.tela'); deslizar(edu, 300, 500, 120, 500)
     ok(T(edu, '.tela') == antes, 'Contas: deslizar não faz nada')
     # Com folha aberta, o gesto é da folha.
@@ -232,7 +234,7 @@ with sync_playwright() as pw:
     # ------------------------------------------ compra nova com a fatura do banco
     ir(edu, 'inicio'); edu.click('.barra .mais'); edu.wait_for_selector('[data-campo="valor"]')
     edu.fill('[data-campo="valor"]', '120000'); edu.fill('[data-campo="nome"]', 'Colchão')
-    edu.select_option('[data-campo="categoria"]', 'Compras'); edu.wait_for_timeout(150)
+    edu.click('.cat-op[data-nome="Compras"]'); edu.wait_for_timeout(150)
     edu.select_option('[data-campo="conta"]', CARTAO); edu.wait_for_timeout(150)
     edu.fill('[data-campo="data"]', '2026-04-01'); edu.wait_for_timeout(200)
     ok('na fatura de abr/2026' in T(edu, '.tela') and not edu.query_selector('[data-campo="fat1"]'), 'à vista: a fatura continua embaixo do cartão, sem campo novo')
@@ -285,7 +287,7 @@ with sync_playwright() as pw:
     grupos = edu.eval_on_selector('select[data-campo="conta"]', "s => [...s.querySelectorAll('optgroup')].map(g => g.label + ': ' + [...g.children].map(o => o.textContent).join(' | '))")
     ok(grupos == ['Eduardo (você): Inter conta | VR Eduardo | Inter cartão', 'Geovana: Nubank conta | VR Geovana'], f'com os nomes novos, a lista não repete o tipo ({grupos})')
     edu.click('[data-acao="fechar"]'); edu.wait_for_timeout(300)
-    ir(edu, 'lancamentos'); edu.click('[data-acao="filtro"][data-chave="conta"]'); edu.wait_for_timeout(350); foto(edu, '11-filtro-conta')
+    ir(edu, 'lancamentos'); edu.click('[data-acao="filtrar"]'); edu.wait_for_timeout(350); foto(edu, '11-filtro-conta')
     edu.evaluate("document.querySelector('.fundo-folha').click()"); edu.wait_for_timeout(300)
 
     # ------------------------------------------------- aviso de conflito

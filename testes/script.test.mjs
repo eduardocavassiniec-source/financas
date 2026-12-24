@@ -822,7 +822,7 @@ function telas(edu, hoje) {
   const app = {
     rota: '', partes: [], pessoa: 'Eduardo', outra: 'Geovana', hoje, ops: null, form: null,
     get ctx() { return edu.ctx(hoje); },
-    grupo: () => R.novoCodigo('G'), salvar(ops) { this.ops = ops; }, voltar() {}, ir() {}, redesenhar() {}
+    grupo: () => R.novoCodigo('G'), salvar(ops) { this.ops = ops; }, voltar() {}, ir() {}, redesenhar() {}, recado() {}
   };
   return app;
 }
@@ -1174,6 +1174,7 @@ test('Recebi de volta: grava como estorno do gasto, divide a devolução e não 
   assert.match(tela, /Categoria do gasto/);
   assert.ok(!tela.includes('data-negativo') && !tela.includes('data-acao="parcelas"') && !tela.includes('data-acao="repete"'));
   Object.assign(app.form, { valorCent: 12050, nome: 'Pizzaria', categoria: 'Alimentação', conta: 'Inter Eduardo' });
+  Lancar.acoes.mandou(app, { dataset: { valor: 'nao' } });
   Lancar.acoes.salvar(app);
   assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
   geo.ler();
@@ -1204,4 +1205,97 @@ test('reserva escolhida em Transferir não sobra na conta quando o tipo muda', (
   Lancar.acoes.tipo(app, { dataset: { valor: 'despesa' } });
   assert.equal(app.form.conta, 'Inter Eduardo');
   assert.ok(!Lancar.render(app).includes('Reserva E'));
+});
+
+/* ------------------------------------------------- pacote 5 (23/12/2026) */
+
+const Mudar = await import('../js/mudar-recorrencia.js');
+
+function recorrencia(o) {
+  return Object.assign({ codigo: R.novoCodigo('R'), nome: 'Assinatura', tipo: 'despesa', categoria: 'Moradia', conta: 'C6 Geovana', deQuem: 'Casal', pctE: 50, frequencia: 'mensal',
+    inicio: '2026-12-02', fim: '', valor: 200, valorE: 'fixo', anterior: '', lancadaAte: '', automatica: 'não', obs: 'plano antigo' }, o);
+}
+
+test('juntar mudanças: cada lado mexeu numa coisa, ficam as duas; na mesma coisa, é conflito', () => {
+  const base = despesa({ codigo: 'L1' });
+  const minha = Object.assign({}, base, { categoria: 'Lazer' }), dela = Object.assign({}, base, { obs: 'festa' });
+  const j = S.juntarMudancas('lancamentos', base, minha, dela);
+  assert.deepEqual([j.categoria, j.obs], ['Lazer', 'festa']);
+  assert.equal(S.juntarMudancas('lancamentos', base, Object.assign({}, base, { valor: 10 }), Object.assign({}, base, { valor: 20 })), null);
+  // Valor e divisão andam juntos: misturar os dois quebraria a soma das partes.
+  assert.equal(S.juntarMudancas('lancamentos', base, Object.assign({}, base, { valor: 10, parteE: 5, parteG: 5 }), Object.assign({}, base, { deQuem: 'Eduardo', parteE: 400, parteG: 0 })), null);
+});
+
+test('a linha mudou na planilha com a tela aberta: a gravação vai de novo por cima, sem perder nada', () => {
+  const { edu, geo } = montar();
+  edu.fazer([S.opInserir('lancamentos', despesa({ codigo: 'L1' }), 'g1')]); edu.enviar(); geo.ler();
+  const vista = edu.linha('lancamentos', 'L1'), dela = geo.linha('lancamentos', 'L1');
+  geo.fazer([S.opAlterar(geo.estado, 'lancamentos', 'L1', Object.assign({}, dela, { obs: 'festa' }), 'g2', dela)]);
+  assert.deepEqual(geo.enviar().conflitos, []);
+  edu.fazer([S.opAlterar(edu.estado, 'lancamentos', 'L1', Object.assign({}, vista, { categoria: 'Lazer' }), 'g3', vista)]);
+  assert.deepEqual(edu.enviar().conflitosRecebidos, [], 'nada a avisar: ela vai de novo');
+  assert.equal(edu.estado.pendentes.length, 1);
+  assert.deepEqual(edu.enviar().conflitosRecebidos, []);
+  geo.ler();
+  assert.deepEqual([geo.linha('lancamentos', 'L1').categoria, geo.linha('lancamentos', 'L1').obs], ['Lazer', 'festa']);
+  // Os dois mudaram o valor: avisa, e fica o que está na planilha.
+  const v2 = edu.linha('lancamentos', 'L1'), d2 = geo.linha('lancamentos', 'L1');
+  geo.fazer([S.opAlterar(geo.estado, 'lancamentos', 'L1', Object.assign({}, d2, { valor: 300, parteE: 150, parteG: 150 }), 'g4', d2)]); geo.enviar();
+  edu.fazer([S.opAlterar(edu.estado, 'lancamentos', 'L1', Object.assign({}, v2, { valor: 100, parteE: 50, parteG: 50 }), 'g5', v2)]);
+  assert.equal(edu.enviar().conflitosRecebidos.length, 1);
+  assert.deepEqual([edu.estado.pendentes.length, edu.linha('lancamentos', 'L1').valor], [0, 300]);
+});
+
+test('duas mudanças seguidas na mesma linha, a segunda com a primeira a caminho: entram as duas', () => {
+  const { edu } = montar();
+  edu.fazer([S.opInserir('lancamentos', despesa({ codigo: 'L1' }), 'g1')]); edu.enviar();
+  const v1 = edu.linha('lancamentos', 'L1');
+  edu.fazer([S.opAlterar(edu.estado, 'lancamentos', 'L1', Object.assign({}, v1, { valor: 100, parteE: 50, parteG: 50 }), 'g2', v1)]);
+  const v2 = edu.linha('lancamentos', 'L1');
+  assert.deepEqual(edu.enviar().conflitosRecebidos, []);
+  const op = S.opAlterar(edu.estado, 'lancamentos', 'L1', Object.assign({}, v2, { obs: 'amigos' }), 'g3', v2);
+  S.atualizarBase(edu.estado, [op]);
+  edu.fazer([op]);
+  assert.deepEqual(edu.enviar().conflitosRecebidos, []);
+  assert.deepEqual([edu.linha('lancamentos', 'L1').valor, edu.linha('lancamentos', 'L1').obs], [100, 'amigos']);
+});
+
+test('recorrência do cartão para a conta: os meses já lançados saem do cartão junto com a regra', () => {
+  const { edu } = montar();
+  const hoje = '2026-12-04', r = recorrencia({ codigo: 'R1' });
+  edu.fazer([S.opInserir('recorrencias', r, 'g1')]); edu.enviar(); edu.ler();
+  let ctx = edu.ctx(hoje), rec = ctx.recsPorCodigo.R1;
+  assert.deepEqual(ctx.porRecTodas.R1.map(l => [l.data, l.conta, l.fatura]), [['2026-12-02', 'C6 Geovana', '2026-12']]);
+  const nova = Object.assign({}, rec._bruta, { conta: 'Inter Eduardo' });
+  const inicios = Mudar.opcoesDeInicio(ctx, rec, rec._bruta, nova);
+  assert.deepEqual([inicios.proxima, inicios.lancadas], ['2027-01-02', ['2026-12-02']]);
+  edu.fazer(Mudar.opsDeMudanca(ctx, { rec, velha: rec._bruta, nova, grupo: 'g2' }).ops);
+  assert.deepEqual(edu.enviar().conflitosRecebidos, []);
+  edu.ler(); ctx = edu.ctx(hoje);
+  assert.deepEqual(ctx.porRecTodas.R1.map(l => [l.data, l.conta, l.fatura, l.situacao]), [['2026-12-02', 'Inter Eduardo', '', 'efetivado']]);
+  assert.deepEqual([ctx.recs.length, ctx.problemas.length], [1, 0]);
+  // Só os próximos: dezembro fica, e a regra antiga some das ativas.
+  rec = ctx.recsPorCodigo.R1;
+  edu.fazer(Mudar.opsDeMudanca(ctx, { rec, velha: rec._bruta, nova: Object.assign({}, rec._bruta, { valor: 250 }), desde: '2027-01-02', grupo: 'g3' }).ops);
+  edu.enviar(); edu.ler(); ctx = edu.ctx(hoje);
+  assert.deepEqual(ctx.recs.filter(x => Mudar.aindaAcontece(ctx, x)).map(x => [x.valor, x.inicio, x.anterior]), [[250, '2027-01-02', 'R1']]);
+  assert.equal(ctx.porRecTodas.R1[0].valor, 200);
+});
+
+test('Recebi de volta do casal com a parte já mandada: o acerto da parte do outro vai junto', () => {
+  const { edu, geo } = montar();
+  const app = telas(edu, '2026-12-04');
+  Lancar.novo(app, {});
+  Lancar.acoes.tipo(app, { dataset: { valor: 'receita' } });
+  Lancar.acoes.volta(app, { dataset: { valor: '1' } });
+  Object.assign(app.form, { valorCent: 6480, nome: 'Rateio da festa', categoria: 'Alimentação', data: '2026-12-02' });
+  Lancar.acoes.salvar(app);
+  assert.equal(app.form.erroCampo, 'mandou', 'sem resposta, o Salvar pergunta');
+  Lancar.acoes.mandou(app, { dataset: { valor: 'sim' } });
+  Lancar.acoes.salvar(app);
+  assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  geo.ler();
+  const a = geo.vista().lancamentos.find(l => l.tipo === 'acerto');
+  assert.deepEqual([a.data, a.valor, a.conta, a.destino], ['2026-12-02', 32.4, 'Inter Eduardo', 'Nubank Geovana']);
+  assert.deepEqual([R.divida(geo.ctx('2026-12-04')).total, geo.ctx('2026-12-04').problemas.length], [0, 0]);
 });

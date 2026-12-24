@@ -67,7 +67,14 @@ def T(p, sel):
     return re.sub(r'\n\s*\n+', '\n', p.inner_text(sel))
 
 def fim_do_mes(p):
-    return T(p, '[aria-label="Saldo"] .lin .fim')
+    return T(p, '.no-ceu .numero')
+
+# Uma conta de falta pagar, numa linha só: "dia 6 Geladeira planejado R$ 3.000,00 ...".
+# Passando de cinco, as mais distantes abrem em "Ver as outras".
+def falta_de(p, nome):
+    if p.query_selector('[data-acao="falta-tudo"]'): p.click('[data-acao="falta-tudo"]'); p.wait_for_timeout(250)
+    f = p.query_selector(f'.falta:has(.nome:has-text("{nome}"))')
+    return ' '.join(f.inner_text().split()) if f else ''
 
 def grupo(p, titulo):
     g = p.query_selector(f'.grupo:has(> p.lbl:text-is("{titulo}"))')
@@ -106,33 +113,32 @@ with sync_playwright() as pw:
 
     # Início: aviso, falta pagar, categorias e saldo do fim do mês.
     ir(edu, 'inicio')
-    avisos = T(edu, '[aria-label="Avisos"]')
-    ok('Geladeira planejado para daqui a 2 dias: R$ 3.000,00' in avisos, f'Início: aviso do planejado perto da data ({avisos!r})')
-    falta = T(edu, '[aria-label="Falta pagar e receber"]')
-    ok('Geladeira\nplanejado para 06/12\nInter Eduardo' in falta, 'falta pagar: a geladeira, na conta')
-    ok('Sofá\nplanejado para 20/12\nNubank Eduardo, em 6x\nR$ 4.500,00' in falta, 'falta pagar: o sofá inteiro, com as parcelas')
+    gel, sofa = falta_de(edu, 'Geladeira'), falta_de(edu, 'Sofá')
+    ok(gel.startswith('dia 6 Geladeira') and 'R$ 3.000,00 · planejado para daqui a 2 dias · Inter Eduardo' in gel, f'falta pagar: a geladeira, perto da data, na conta ({gel!r})')
+    ok('Geladeira' not in (T(edu, '[aria-label="Avisos"]') if edu.query_selector('[aria-label="Avisos"]') else ''), 'Início: o que está em falta pagar não se repete nos avisos')
+    ok(sofa.startswith('dia 20 Sofá') and 'planejado' in sofa and 'R$ 4.500,00 · Nubank Eduardo, em 6x' in sofa, f'falta pagar: o sofá inteiro, com as parcelas ({sofa!r})')
     ok('R$ 4.050,00' in T(edu, '.cat-bloco[data-nome="Compras"]'), 'categorias: Compras soma a geladeira e a primeira parcela do sofá')
     fim_com = fim_do_mes(edu)
     edu.screenshot(path=f'{SAIDA}/02-inicio.png', full_page=True)
 
     # Lançamentos: a marca planejado.
     ir(edu, 'lancamentos')
-    prev = grupo(edu, 'Previstos no mês')
-    ok('Geladeiraplanejado\n06/12 · Inter Eduardo' in prev, f'Lançamentos: a geladeira com a marca planejado ({prev[-260:]!r})')
-    ok('Sofá1/6planejado\nno cartão, 20/12 · Nubank Eduardo\nR$ 750,00' in prev, 'Lançamentos: a primeira parcela do sofá, no cartão')
+    prev = ' '.join(grupo(edu, 'Ainda vai acontecer').split())
+    ok(re.search(r'Geladeira ?planejado 06/12 · Inter Eduardo \u2212 R\$ 3\.000,00', prev), f'Lançamentos: a geladeira com a marca planejado ({prev[-260:]!r})')
+    ok(re.search(r'Sofá ?1/6 ?planejado no cartão, 20/12 · Nubank Eduardo \u2212 R\$ 750,00', prev), 'Lançamentos: a primeira parcela do sofá, no cartão')
 
     # Contas: o sofá nas faturas, sem mexer no limite.
     ir(edu, 'contas')
     nub = T(edu, '[aria-label="Nubank Eduardo"]')
-    ok('Próximas faturas, com tudo o que está previsto' in nub and 'jan/2027, aberta\nR$ 2.053,20' in nub and 'fev/2027\nR$ 1.094,90' in nub, f'Contas: as parcelas do sofá nas próximas faturas ({nub!r})')
-    limite = re.search(r'Limite disponível\n(R\$ [\d.,]+)', nub).group(1)
+    ok(edu.query_selector('[aria-label="Nubank Eduardo"] [aria-label="Próximas faturas, com tudo o que está previsto"]') is not None and 'jan/2027, aberta\nR$ 2.053,20' in nub and 'fev/2027\nR$ 1.094,90' in nub, f'Contas: as parcelas do sofá nas próximas faturas ({nub!r})')
+    limite = re.search(r'Limite livre\s+(R\$ [\d.,]+)', nub).group(1)
 
     # Desligar o sofá pela lista: sai das faturas e o limite não muda.
     ir(edu, 'planejados'); edu.click('[data-acao="ligar"][data-codigo="PSOFA2345"]'); esperar_salvar(edu)
     ok(plano_na_planilha('PSOFA2345')['ligado'] == 'não', 'desligar pela chave grava "não" na planilha')
     ir(edu, 'contas')
     nub2 = T(edu, '[aria-label="Nubank Eduardo"]')
-    ok('jan/2027, aberta\nR$ 1.303,20' in nub2 and re.search(r'Limite disponível\n(R\$ [\d.,]+)', nub2).group(1) == limite, 'sofá desligado: fatura de janeiro sem ele, limite igual')
+    ok('jan/2027, aberta\nR$ 1.303,20' in nub2 and re.search(r'Limite livre\s+(R\$ [\d.,]+)', nub2).group(1) == limite, 'sofá desligado: fatura de janeiro sem ele, limite igual')
     ir(edu, 'planejados'); edu.click('[data-acao="ligar"][data-codigo="PSOFA2345"]'); esperar_salvar(edu)
     ok(plano_na_planilha('PSOFA2345')['ligado'] == 'sim', 'ligar de novo grava "sim"')
 
@@ -140,7 +146,7 @@ with sync_playwright() as pw:
     edu.click('[data-acao="ligar"][data-codigo="PVIAGEM23"]'); esperar_salvar(edu)
     ok(plano_na_planilha('PVIAGEM23')['ligado'] == 'sim' and plano_na_planilha('PVIAGEM23')['alterado por'] == 'Eduardo', 'ligar a viagem grava "sim" com carimbo')
     ir(edu, 'inicio'); mes(edu, 7)
-    ok('R$ 16.000,00' in T(edu, '.cat-bloco[data-nome="Lazer"]') and 'Viagem de julho\nplanejado para 10/07' in T(edu, '[aria-label="Falta pagar e receber"]'),
+    ok('R$ 16.000,00' in T(edu, '.cat-bloco[data-nome="Lazer"]') and falta_de(edu, 'Viagem de julho').startswith('dia 10 Viagem de julho'),
        'julho: a viagem em Lazer e em falta pagar')
     edu.screenshot(path=f'{SAIDA}/03-julho-com-viagem.png', full_page=True)
     mes(edu, -7)
@@ -243,7 +249,7 @@ with sync_playwright() as pw:
     edu.click('.folha [data-acao="apagar-linha"]'); edu.wait_for_timeout(300)
     edu.click('.folha [data-acao="sim"]'); esperar_salvar(edu)
     ir(edu, 'inicio')
-    ok('Geladeira\nplanejado para 06/12' in T(edu, '[aria-label="Falta pagar e receber"]'), 'lançamento apagado: a geladeira volta para falta pagar')
+    ok(falta_de(edu, 'Geladeira').startswith('dia 6 Geladeira'), 'lançamento apagado: a geladeira volta para falta pagar')
 
     # Linha com problema na planilha: vai para a lista de problemas e abre no formulário.
     r = pedir({'acao': 'gravar', 'ops': [plano('PRUIM0001', 'Bicicleta', 'Lazer', 1200, '2027-02-10', 'Itaú', 1, 'Eduardo', 'não')]})
@@ -261,7 +267,7 @@ with sync_playwright() as pw:
 
     # A Geovana vê o que o Eduardo planejou; na visão Eu, só o que é das contas dela.
     c, geo = celular(nav, 'Geovana')
-    ok('Geladeira\nplanejado para 06/12' in T(geo, '[aria-label="Falta pagar e receber"]'), 'Geovana, visão Casal: a geladeira em falta pagar')
+    ok(falta_de(geo, 'Geladeira').startswith('dia 6 Geladeira'), 'Geovana, visão Casal: a geladeira em falta pagar')
     geo.click('[data-acao="visao"][data-valor="eu"]'); geo.wait_for_timeout(400)
     ok('Geladeira' not in T(geo, '[aria-label="Falta pagar e receber"]'), 'Geovana, visão Eu: a geladeira é da conta do Eduardo')
     geo.click('[data-acao="visao"][data-valor="casal"]'); geo.wait_for_timeout(300)
@@ -297,7 +303,7 @@ with sync_playwright() as pw:
        'script da parte 1: a tela avisa e não deixa criar nem ligar')
     p.screenshot(path=f'{SAIDA}/13-script-antigo.png', full_page=True)
     ir(p, 'inicio')
-    ok(p.query_selector('[aria-label="Resumo do mês"]') is not None, 'script da parte 1: o Início abre normalmente')
+    ok(p.query_selector('[aria-label="Entrou e saiu"]') is not None, 'script da parte 1: o Início abre normalmente')
     c.close()
     teste('script-antigo', {'ligado': False})
 

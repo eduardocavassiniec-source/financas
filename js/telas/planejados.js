@@ -3,17 +3,15 @@
 // ligados, os desligados e os que já viraram lançamento; o formulário cria e
 // edita. Sem a aba no script da planilha, a tela só mostra.
 
-import { R, esc, moeda, dataBR, dataCurta, mesCurto, lerNumero } from '../formato.js';
+import { R, esc, moeda, dataBR, dataCurta, mesCurto, lerNumero, ICONE, iconeDaCategoria } from '../formato.js';
 import { campoValor, paraCampo } from '../valor.js';
-import { topoVolta, opcoesSelect, listaDeContas } from './comum.js';
+import { topoVolta, tresDeQuem, nadaAqui, opcoesSelect, listaDeContas } from './comum.js';
 import * as Dados from '../dados.js';
 import * as Acoes from '../acoes.js';
 
 export function ehFormulario(app) { return app.rota === 'planejado'; }
 
 function podeMexer() { return Dados.scriptConhece('planejados'); }
-
-function dadosDaLinha(p) { return Dados.linhaDoServidor('planejados', p.codigo) || p._bruta; }
 
 function rotuloQuem(p) {
   if (p.deQuem !== 'Casal') return p.deQuem;
@@ -37,6 +35,9 @@ function lancadas(app, p) {
 
 /* ------------------------------------------------------------------ lista */
 
+// O desenho da categoria, pontilhado no que está fora das contas.
+const bola = (p, vai) => `<span class="bola despesa${vai ? ' vai' : ''}" aria-hidden="true">${iconeDaCategoria(p.categoria)}</span>`;
+
 function linha(app, p, mexe) {
   const passou = p.data < app.hoje;
   let tags = '';
@@ -45,9 +46,9 @@ function linha(app, p, mexe) {
   // Desligado com a data passada: mudar a data ou apagar, no lugar de ligar.
   const comChave = mexe && !(!p._ligado && passou);
   // O valor fica em cima e a chave embaixo dele, para o nome e a data terem espaço.
-  const corpo = `<button class="item" data-acao="abrir" data-codigo="${esc(p.codigo)}"${mexe ? '' : ' disabled'}><span class="meio">
+  const corpo = `<button class="item" data-acao="abrir" data-codigo="${esc(p.codigo)}"${mexe ? '' : ' disabled'}>${bola(p, !p._ligado)}<span class="meio">
       <span class="nome">${esc(p.nome)}${tags}</span>${descricao(p)}</span>
-      <span class="fim"><span class="num forte">${moeda(p._c)}</span>${comChave ? '<span class="lugar-chave"></span>' : ''}</span></button>`;
+      <span class="fim"><span class="num valor">${moeda(p._c)}</span>${comChave ? '<span class="lugar-chave"></span>' : ''}</span></button>`;
   if (!p._ligado && passou) {
     return `<div class="plan-linha passou">${corpo}${mexe ? `<div class="plan-botoes">
       <button class="botao-texto" data-acao="mudar-data" data-codigo="${esc(p.codigo)}">Mudar a data</button>
@@ -61,9 +62,9 @@ function linhaLancado(app, p) {
   const ls = lancadas(app, p);
   const real = ls.reduce((s, l) => s + R.cent(l.valor), 0);
   const quando = ls.length ? 'lançado em ' + dataBR(ls[0].data) : 'lançado';
-  return `<div class="plan-linha"><button class="item" data-acao="abrir-lancado" data-codigo="${esc(p.codigo)}"><span class="meio">
+  return `<div class="plan-linha"><button class="item" data-acao="abrir-lancado" data-codigo="${esc(p.codigo)}">${bola(p)}<span class="meio">
       <span class="nome">${esc(p.nome)}</span><span class="lbl">${esc(quando)}</span><span class="lbl">planejado ${moeda(p._c)}</span></span>
-      <span class="fim"><span class="num forte">${moeda(real)}</span></span></button></div>`;
+      <span class="fim"><span class="num valor">${moeda(real)}</span></span></button></div>`;
 }
 
 function lista(app) {
@@ -78,11 +79,10 @@ function lista(app) {
   if (desligados.length) h += `<div class="grupo"><p class="lbl">Desligados, fora das contas</p><div class="lista">${desligados.map(p => linha(app, p, mexe)).join('')}</div></div>`;
   if (comProblema.length) {
     h += `<div class="grupo"><p class="lbl">Com problema na planilha</p><div class="lista">${comProblema.map(p => `<button class="item" data-acao="abrir" data-codigo="${esc(p.codigo)}"${mexe && p.codigo ? '' : ' disabled'}>
-      <span class="meio"><span class="nome">${esc(p.nome || '(sem nome)')}<span class="tag erro">problema</span></span><span class="lbl">${esc(p.motivos.join('; '))}</span></span></button>`).join('')}</div></div>`;
+      <span class="bola problema" aria-hidden="true">${ICONE.alerta}</span><span class="meio"><span class="nome">${esc(p.nome || '(sem nome)')}<span class="tag erro">problema</span></span><span class="lbl">${esc(p.motivos.join('; '))}</span></span></button>`).join('')}</div></div>`;
   }
   if (feitos.length) h += `<div class="grupo"><p class="lbl">Já viraram lançamento</p><div class="lista">${feitos.map(p => linhaLancado(app, p)).join('')}</div></div>`;
-  if (!h) h = `<p class="vazio">Nenhum planejado ainda.${mexe ? ' Toque em Novo para criar o primeiro.' : ''}</p>`;
-  return h;
+  return h || nadaAqui(ICONE.mala, 'Nenhum planejado ainda.', mexe ? '<button class="botao medio" data-acao="novo">Criar o primeiro</button>' : '');
 }
 
 /* ------------------------------------------------------------ formulário */
@@ -90,7 +90,7 @@ function lista(app) {
 function abrirForm(app, codigo) {
   const ctx = app.ctx;
   const p = codigo === 'novo' ? null : ctx.todosPlanejados.find(x => x.codigo === codigo) || null;
-  const b = p ? dadosDaLinha(p) || {} : {};
+  const b = p ? p._bruta || {} : {};
   app.formPlan = {
     codigo: p ? p.codigo : '', original: p, nome: b.nome || '', categoria: b.categoria || '',
     valor: paraCampo(b.valor),
@@ -127,7 +127,7 @@ function formulario(app) {
   if (f.original && f.original.motivos) h += `<div class="faixa-erro"><span>Na planilha: ${esc(f.original.motivos.join('; '))}.</span></div>`;
   if (f.original && f.original._lancado) h += `<p class="explica">Este planejado já virou lançamento, e mudar aqui não mexe no que foi lançado.</p>`;
   if (f.erro) h += `<p class="erro-texto">${esc(f.erro)}</p>`;
-  h += `<div class="form branco">
+  h += `<div class="form">
       <div class="campo"><span class="rot">Nome</span><input class="texto" data-campo="nome" value="${esc(f.nome)}" placeholder="Viagem de julho, geladeira"></div>
       <div class="campo"><span class="rot">Valor estimado</span>${campoValor({ classe: 'texto num', atributos: 'data-campo="valor"', valor: f.valor })}</div>
       <label class="campo"><span class="rot">Categoria</span><span class="val"><span>${esc(f.categoria || 'Escolha')}</span></span><select class="sobre" data-campo="categoria">${opcoesSelect(cats, f.categoria, 'Escolha')}</select></label>
@@ -135,12 +135,12 @@ function formulario(app) {
       <label class="campo"><span class="rot">Conta ou cartão</span><span class="val"><span>${esc(f.conta || 'Escolha')}</span>${f.conta ? '' : '<span class="ajuda">no cartão, dá para parcelar</span>'}</span><select class="sobre" data-campo="conta">${opcoesSelect(contas, f.conta, 'Escolha')}</select></label>
       ${cartao ? `<div class="campo"><span class="rot">Parcelas<br><span class="lbl" data-dica="parcelas">${dicaParcelas(app, f)}</span></span><input class="texto num" inputmode="numeric" data-campo="parcelas" value="${esc(f.parcelas)}" style="flex:0 0 64px;width:64px"></div>` : ''}
     </div>
-    <div class="form branco">
-      <div class="campo"><span class="rot">De quem</span><div class="pilulas">${['Eduardo', 'Casal', 'Geovana'].map(p => `<button class="pilula" data-acao="dequem" data-valor="${p}" aria-pressed="${f.deQuem === p}">${p}</button>`).join('')}</div></div>
+    <div class="form">
+      <div class="campo-cheio"><p class="rot">De quem</p>${tresDeQuem(app, f.deQuem)}</div>
       ${f.deQuem === 'Casal' ? `<div class="campo"><span class="rot">% do Eduardo</span><input class="texto num" inputmode="decimal" data-campo="pct" value="${esc(f.pct)}"></div>` : ''}
       <div class="campo"><span class="rot">Observação</span><input class="texto" data-campo="obs" value="${esc(f.obs)}" placeholder="opcional"></div>
     </div>
-    ${f.original && f.original._lancado ? '' : `<div class="form branco">
+    ${f.original && f.original._lancado ? '' : `<div class="form">
       <div class="campo"><span class="rot">Ligado<br><span class="lbl">${f.ligado ? 'entra nas contas como previsto' : 'fora das contas até alguém ligar'}</span></span><button class="chave-liga" role="switch" data-acao="ligado" aria-checked="${f.ligado}" aria-label="Ligado"><span></span></button></div>
     </div>`}`;
   if (!novo) h += `<button class="botao-borda perigo" data-acao="apagar" data-codigo="${esc(f.codigo)}">Apagar o planejado</button>`;
@@ -156,7 +156,7 @@ export function render(app) {
   }
   const mexe = podeMexer();
   const nota = mexe
-    ? 'Um gasto que ainda vai acontecer, como a viagem de julho. Desligado, ele fica fora das contas. Ligado, entra como previsto no mês dele, com cada parcela na sua fatura quando é no cartão, e aparece em Falta pagar para confirmar o valor de verdade.'
+    ? 'Gasto que ainda vai acontecer, como a viagem de julho. Ligado, entra como previsto no mês dele. Desligado, fica fora das contas.'
     : 'Os planejados chegam com a versão nova do script da planilha. Enquanto ela não for publicada, não dá para criar nem ligar.';
   return `<div class="tela sem-barra">${topoVolta('Planejados', 'mais', mexe ? '<button class="botao-texto" data-acao="novo">Novo</button>' : '')}
     <p class="explica">${esc(nota)}</p>
@@ -202,7 +202,7 @@ function opsDoForm(app, f) {
   };
   const g = app.grupo();
   if (!f.original) return [Dados.op.inserir('planejados', Object.assign({ codigo: R.novoCodigo('P'), lancamento: '' }, dados), g)];
-  return [Dados.op.alterar('planejados', f.codigo, Object.assign({}, dadosDaLinha(f.original), dados), g)];
+  return [Dados.op.alterar('planejados', f.codigo, Object.assign({}, f.original._bruta, dados), g, f.original._bruta)];
 }
 
 /* ------------------------------------------------------------------ ações */
@@ -238,7 +238,7 @@ function mudarData(app, p) {
       sim: (alvo, ev, el) => {
         if (!R.ehData(data) || data < app.hoje) { el.querySelector('[data-folha="erro"]').textContent = 'Escolha uma data de hoje em diante.'; return; }
         app.fecharFolha();
-        app.salvar([Dados.op.alterar('planejados', p.codigo, Object.assign({}, dadosDaLinha(p), { data }), app.grupo())], 'Data mudada para ' + dataCurta(data));
+        app.salvar([Dados.op.alterar('planejados', p.codigo, Object.assign({}, p._bruta, { data }), app.grupo(), p._bruta)], 'Data mudada para ' + dataCurta(data));
       }
     }
   });
@@ -251,8 +251,8 @@ function apagar(app, p) {
     acoes: {
       sim: () => {
         app.fecharFolha();
-        const copia = Object.assign({}, dadosDaLinha(p));
-        app.salvar([Dados.op.apagar('planejados', p.codigo, app.grupo())]);
+        const copia = Object.assign({}, p._bruta);
+        app.salvar([Dados.op.apagar('planejados', p.codigo, app.grupo(), p._bruta)]);
         if (app.rota === 'planejado') { app.formPlan = null; app.voltar('planejados'); }
         app.recado('Planejado apagado', 6000, {
           rotulo: 'Desfazer',
@@ -270,9 +270,9 @@ function folhaDoLancado(app, p) {
   const quando = ls.length ? 'Lançado em ' + dataBR(ls[0].data) + ' por ' + moeda(real) + (ls.length > 1 ? ', em ' + ls.length + ' parcelas' : '') : 'Lançado';
   app.abrirFolha({
     html: `<div><h2>${esc(p.nome)}</h2><p class="lbl">${esc(quando)}. O planejado era ${moeda(p._c)} para ${esc(dataBR(p.data))}.</p></div>
-      <div style="display:flex;flex-direction:column;gap:10px">
-        ${ls.length ? '<button class="botao-borda" data-acao="ver" style="width:100%">Ver o lançamento</button>' : ''}
-        ${podeMexer() ? '<button class="botao-borda perigo" data-acao="tirar" style="width:100%">Tirar da lista</button>' : ''}
+      <div class="pilha">
+        ${ls.length ? '<button class="botao-borda" data-acao="ver">Ver o lançamento</button>' : ''}
+        ${podeMexer() ? '<button class="botao-borda perigo" data-acao="tirar">Tirar da lista</button>' : ''}
       </div>`,
     acoes: {
       ver: () => { app.fecharFolha(); Acoes.folhaDoItem(app, ls[0].codigo); },
@@ -289,7 +289,7 @@ export const acoes = {
     const p = planejado(app, alvo.dataset.codigo);
     if (!p || !podeMexer()) return;
     const liga = !p._ligado;
-    app.salvar([Dados.op.alterar('planejados', p.codigo, Object.assign({}, dadosDaLinha(p), { ligado: liga ? 'sim' : 'não' }), app.grupo())],
+    app.salvar([Dados.op.alterar('planejados', p.codigo, Object.assign({}, p._bruta, { ligado: liga ? 'sim' : 'não' }), app.grupo(), p._bruta)],
       liga ? 'Planejado ligado, entra nas contas' : 'Planejado desligado');
   },
   'mudar-data'(app, alvo) { const p = planejado(app, alvo.dataset.codigo); if (p) mudarData(app, p); },

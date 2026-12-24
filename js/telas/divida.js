@@ -1,7 +1,7 @@
 // Quem deve a quem: o que formou o saldo, lançamento a lançamento, e o acerto.
 
-import { R, esc, moeda, moedaComSinal, dataCurta, dataBR } from '../formato.js';
-import { topoVolta } from './comum.js';
+import { R, esc, moeda, dataCurta, dataBR, ICONE } from '../formato.js';
+import { topoVolta, bolaDoItem, comSinal, parDePessoas } from './comum.js';
 import { textoDivida } from './inicio.js';
 import * as Lancar from './lancar.js';
 
@@ -22,23 +22,21 @@ export function render(app) {
   const sinal = app.pessoa === 'Eduardo' ? 1 : -1;
   const devedor = d.total > 0 ? 'Geovana' : 'Eduardo';
   const itens = d.itens.slice(0, app._divMostrar || 60);
-  const linhas = itens.map(x => `<button class="item" data-acao="abrir-item" data-codigo="${esc(x.item.codigo)}" style="display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;padding:10px 0;border-left:0;border-right:0">
-      <span class="lbl num">${dataCurta(x.item.data)}</span>
-      <span class="meio"><span class="nome">${esc(x.item.nome)}${x.item.parcela ? ' ' + esc(x.item.parcela) : ''}</span><span class="lbl">${esc(explicacao(app, x.item))}</span></span>
-      <span class="num forte" style="color:${x.delta * sinal > 0 ? 'var(--verde-texto)' : 'var(--texto)'}">${moedaComSinal(x.delta * sinal)}</span></button>`).join('');
+  const valor = (v, data) => `<span class="fim"><span class="num valor${v > 0 ? ' entrou' : ''}">${comSinal(v)}</span>${data ? `<span class="lbl num">${dataCurta(data)}</span>` : ''}</span>`;
+  const linhas = itens.map(x => `<button class="item" data-acao="abrir-item" data-codigo="${esc(x.item.codigo)}">${bolaDoItem(x.item)}
+      <span class="meio"><span class="nome">${esc(x.item.nome)}${x.item.parcela ? `<span class="tag">${esc(x.item.parcela)}</span>` : ''}</span><span class="lbl">${esc(explicacao(app, x.item))}</span></span>
+      ${valor(x.delta * sinal, x.item.data)}</button>`).join('');
   const outroQueDeve = app.pessoa === 'Eduardo' ? 'ela deve a você' : 'ele deve a você';
+  const noCeu = `<section class="divida" aria-label="Quem deve a quem">${parDePessoas(devedor)}<div class="meio"><p class="rotulo">${esc(t.rotulo)}</p><p class="valor num">${moeda(t.valor)}</p>
+      <p class="nota">${d.ponto ? 'soma desde ' + dataBR(d.ponto) : 'soma desde o ponto de partida'}</p></div></section>`;
   return `<div class="tela sem-barra">
-    ${topoVolta('Quem deve a quem')}
-    <section class="divida" aria-label="Quem deve a quem"><div><p class="rotulo">${esc(t.rotulo)}</p><p class="valor num">${moeda(t.valor)}</p>
-      <p class="nota">somando tudo desde o ponto de partida${d.ponto ? ', em ' + dataBR(d.ponto) : ''}</p></div></section>
-    ${d.total ? `<button class="botao" data-acao="acertar">${devedor === app.pessoa ? 'Registrar o seu Pix' : 'Registrar o Pix ' + (devedor === 'Geovana' ? 'da Geovana' : 'do Eduardo')}, ${moeda(Math.abs(d.total))}</button>` : ''}
+    ${topoVolta('Quem deve a quem', 'inicio', '', noCeu)}
+    ${d.total ? `<button class="botao" data-acao="acertar">${devedor === app.pessoa ? 'Registrar o seu Pix' : 'Registrar o Pix ' + (devedor === 'Geovana' ? 'da Geovana' : 'do Eduardo')}</button>` : ''}
     <section class="cartao justo" aria-label="O que formou o saldo"><h2>O que formou o saldo</h2>
       <p class="lbl">o sinal de mais aumenta o que ${outroQueDeve}</p>
-      <div class="lista" style="border-radius:0">${linhas}</div>
+      <div class="lista">${linhas}</div>
       ${d.itens.length > itens.length ? `<button class="botao-texto" data-acao="mais-itens">Mostrar mais</button>` : ''}
-      <div style="display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0">
-        <p class="lbl num">${d.ponto ? dataCurta(d.ponto) : ''}</p><div><p style="font-weight:500">Ponto de partida</p><p class="lbl">o que já se devia na troca</p></div>
-        <p class="num forte">${moedaComSinal(d.inicial * sinal)}</p></div>
+      <div class="item"><span class="bola" aria-hidden="true">${ICONE.bandeira}</span><span class="meio"><span class="nome">Ponto de partida</span><span class="lbl">o que já se devia na troca</span></span>${valor(d.inicial * sinal, d.ponto)}</div>
     </section>
   </div>`;
 }

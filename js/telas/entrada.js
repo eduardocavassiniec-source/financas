@@ -1,6 +1,8 @@
 // Primeira abertura em cada celular: quem é e a chave do casal.
 
-import { esc } from '../formato.js';
+import { esc, ICONE } from '../formato.js';
+import { ceu } from '../paisagem.js';
+import { bolaDaPessoa } from './comum.js';
 import * as Dados from '../dados.js';
 
 export const formulario = true;
@@ -9,16 +11,17 @@ export function render(app) {
   const f = app.formEntrada = app.formEntrada || { pessoa: app.pessoa || '', chave: '', erro: '', enviando: false };
   const semEndereco = !Dados.endereco();
   if (Dados.situacao.tipo === 'chave' && !f.erro) f.erro = 'A chave do casal não confere mais. Digite de novo.';
-  return `<div class="entrada-tela">
-    <img class="marca" src="icones/icone-192.png" alt="">
-    <div><h1>Finanças do casal</h1><p class="explica" style="margin-top:6px">Na primeira vez em cada celular: diga quem você é e digite a chave do casal.</p></div>
+  return `<div class="tela com-ceu entrada-tela">${ceu('<span class="astro" aria-hidden="true"></span><h1>Finanças do casal</h1>', { classe: 'ceu-entrada', casa: true })}
+    <div class="papel">
+    <p class="explica">Na primeira vez em cada celular: diga quem você é e digite a chave do casal.</p>
     ${semEndereco ? '<div class="faixa-erro">O endereço do script ainda não foi colocado no app. Fale com o Eduardo.</div>' : ''}
-    <div><p class="lbl" style="margin-bottom:8px">Quem é você?</p>
-      <div class="pessoas">${['Eduardo', 'Geovana'].map(p => `<button data-acao="pessoa" data-valor="${p}" aria-pressed="${f.pessoa === p}">${p}</button>`).join('')}</div></div>
-    <label class="campo-coluna" style="padding:0"><span class="lbl">Chave do casal</span>
+    <div class="parte"><p class="lbl">Quem é você?</p>
+      <div class="pessoas">${['Eduardo', 'Geovana'].map(p => `<button data-acao="pessoa" data-valor="${p}" aria-pressed="${f.pessoa === p}">${bolaDaPessoa(p)}<span>${p}</span>${f.pessoa === p ? ICONE.conferido : ''}</button>`).join('')}</div></div>
+    <label class="campo-coluna"><span class="lbl">Chave do casal</span>
       <input class="entrada chave-entrada" data-campo="chave" value="${esc(f.chave)}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="as palavras combinadas"></label>
     ${f.erro ? `<p class="erro-texto">${esc(f.erro)}</p>` : ''}
     <button class="botao" data-acao="entrar" ${f.enviando || semEndereco ? 'disabled' : ''} ${f.enviando ? 'aria-busy="true"' : ''}>${f.enviando ? '<span class="girador" aria-hidden="true"></span><span class="oculto">Conferindo a chave</span>' : 'Entrar'}</button>
+    </div>
   </div>`;
 }
 
@@ -39,7 +42,7 @@ export const acoes = {
       app.formEntrada = null;
       app._sujo = true;
       app.ir('inicio', { trocar: true });
-      import('../app.js').then(m => m.talvezBoasVindas(app));
+      import('../app.js').then(m => { m.talvezBoasVindas(app); m.talvezFechou(app); });
     } catch (e) {
       f.enviando = false;
       f.erro = e.tipo === 'chave' ? 'Chave do casal não confere. Confira com o Eduardo.' : e.message;

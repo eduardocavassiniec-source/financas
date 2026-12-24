@@ -97,8 +97,8 @@ with sync_playwright() as pw:
     contas = p.inner_text('section[aria-label="Contas"]')
     ok('R$ 7.020,10' in contas and 'R$ 4.212,40' in contas, 'contas: saldos de partida')
     p.evaluate('location.hash = "#/inicio"'); p.wait_for_timeout(300)
-    resumo = p.inner_text('section[aria-label="Resumo do mês"]')
-    ok('Gastos R$ 300,00' in ' '.join(resumo.split()), 'resumo de dezembro: só a parcela de 20/12 conta como gasto, os ajustes não')
+    gastos, saiu = (' '.join(p.inner_text(f'section[aria-label="{s}"]').split()) for s in ('Gastos por categoria', 'Entrou e saiu'))
+    ok('Gastos do mês R$ 300,00' in gastos and 'Saiu R$ 300,00' in saiu, f'gastos de dezembro: só a parcela de 20/12 conta, os ajustes não ({saiu!r})')
     nav.close()
 
 print('\n'.join(resultados))

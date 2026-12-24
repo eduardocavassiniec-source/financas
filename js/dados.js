@@ -88,6 +88,7 @@ export function estadoAtual() { return estado; }
 
 // Mostra na hora e salva por trás.
 export function gravar(ops) {
+  S.atualizarBase(estado, ops);
   S.adicionar(estado, ops);
   cacheVista = null;
   salvar();
@@ -97,8 +98,8 @@ export function gravar(ops) {
 
 export const op = {
   inserir: (aba, dados, grupo) => S.opInserir(aba, dados, grupo),
-  alterar: (aba, chave, dados, grupo) => S.opAlterar(estado, aba, chave, dados, grupo),
-  apagar: (aba, chave, grupo) => S.opApagar(estado, aba, chave, grupo),
+  alterar: (aba, chave, dados, grupo, base) => S.opAlterar(estado, aba, chave, dados, grupo, base),
+  apagar: (aba, chave, grupo, base) => S.opApagar(estado, aba, chave, grupo, base),
   renomear: (aba, de, para, grupo) => S.opRenomear(estado, aba, de, para, grupo)
 };
 

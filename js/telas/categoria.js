@@ -3,7 +3,7 @@
 // Ligar, mudar e desligar valem a partir do mês na tela, se ele é o atual ou
 // um futuro. Num mês passado a tela só mostra: o passado fica como estava.
 
-import { R, esc, moeda, mesCurto, lerNumero } from '../formato.js';
+import { R, esc, moeda, mesCurto, lerNumero, iconeDaCategoria } from '../formato.js';
 import { campoValor, textoDeCentavos } from '../valor.js';
 import { topoVolta, linhaMesVisao, textoDaMedia, nomeDoOrcamento, barraOrcamento, barraDupla } from './comum.js';
 import * as Dados from '../dados.js';
@@ -16,23 +16,16 @@ function podeMexer(app) {
   return app.mes >= app.hoje.slice(0, 7) && Dados.scriptConhece('orcamentos');
 }
 
-function cartaoTotal(app, nome, c) {
-  const ctx = app.ctx;
-  const medias = R.mediasDoMes(ctx, app.mes, app.visaoRegras);
-  let media = '';
-  if (medias) media = `<p class="lbl">${esc(textoDaMedia(c.total, medias[nome] || 0))}</p>`;
-  else if (app.mes <= app.hoje.slice(0, 7) && R.mesDaPrimeiraMedia(ctx) && app.mes < R.mesDaPrimeiraMedia(ctx)) {
-    media = `<p class="lbl">A comparação com a média aparece a partir de ${esc(mesCurto(R.mesDaPrimeiraMedia(ctx)))}, com três meses completos de lançamentos.</p>`;
-  }
-  const partes = [];
-  if (c.efetivado) partes.push(moeda(c.efetivado) + ' efetivado');
-  if (c.previsto) partes.push(moeda(c.previsto) + ' previsto');
-  return `<section class="cartao justo" aria-label="Total da categoria">
-    <p class="lbl">Total no mês${app.quemVe ? ', a sua parte' : ''}</p>
-    <p class="num total-grande">${moeda(c.total)}</p>
-    ${partes.length === 2 ? `<p class="lbl">${esc(partes.join(' e '))}</p>` : ''}
-    ${media}
-  </section>`;
+// O total do mês, no céu, com o desenho da categoria.
+function totalNoCeu(app, nome, c, tipo) {
+  const medias = R.mediasDoMes(app.ctx, app.mes, app.visaoRegras), primeira = R.mesDaPrimeiraMedia(app.ctx);
+  const sub = [];
+  if (c.efetivado && c.previsto) sub.push(moeda(c.efetivado) + ' efetivado e ' + moeda(c.previsto) + ' previsto');
+  if (medias) sub.push(textoDaMedia(c.total, medias[nome] || 0));
+  else if (app.mes <= app.hoje.slice(0, 7) && primeira && app.mes < primeira) sub.push('A média aparece a partir de ' + mesCurto(primeira) + ', com três meses completos.');
+  return `${linhaMesVisao(app)}
+    <section class="total-ceu" aria-label="Total da categoria"><span class="bola ${tipo}" aria-hidden="true">${iconeDaCategoria(nome, tipo)}</span>
+      <div class="meio"><p class="rotulo">Total no mês${app.quemVe ? ', a sua parte' : ''}</p><p class="num valor">${moeda(c.total)}</p>${sub.map(t => `<p class="nota">${esc(t)}</p>`).join('')}</div></section>`;
 }
 
 // O que ficou fora de um orçamento: os gastos da categoria que são de outro dono.
@@ -74,17 +67,17 @@ function cartaoOrcamentos(app, nome) {
   const passado = app.mes < app.hoje.slice(0, 7);
   if (passado) {
     if (!ligados.length) h += `<section class="cartao" aria-label="Orçamentos"><h2>Orçamentos</h2><p class="vazio">Nenhum orçamento valia em ${esc(mesCurto(app.mes))}.</p></section>`;
-    return h + '<p class="lbl" style="padding:0 4px">Mês passado: os orçamentos ficam como estavam. Para mudar, use o mês atual ou um dos próximos.</p>';
+    return h + '<p class="lbl">Mês passado: os orçamentos ficam como estavam. Para mudar, use o mês atual ou um dos próximos.</p>';
   }
   if (desligados.length) {
     const semScript = !Dados.scriptConhece('orcamentos');
     const linhas = desligados.map(d => `<div class="linha orc-desligado">
-        <div><p style="font-weight:500">${esc(nomeDoOrcamento(app, d, true))}</p><p class="lbl">desligado</p></div>
+        <div><p class="forte">${esc(nomeDoOrcamento(app, d, true))}</p><p class="lbl">desligado</p></div>
         ${mexe ? `<button class="botao-borda pilula" data-acao="ligar" data-dono="${esc(d)}">Ligar</button>` : ''}</div>`).join('');
     let nota = '';
     if (semScript) nota = '<p class="explica">Os orçamentos chegam com a versão nova do script da planilha. Enquanto ela não for publicada, não dá para ligar.</p>';
     else if (!ligados.length) nota = `<p class="explica">Cada gasto entra no orçamento de quem ele é, pelo valor inteiro, não importa quem pagou. O aviso vem em ${R.AVISO_ORCAMENTO}% e quando passa.</p>`;
-    h += `<section class="cartao" aria-label="${ligados.length ? 'Outros orçamentos' : 'Orçamentos'}" style="gap:8px">
+    h += `<section class="cartao" aria-label="${ligados.length ? 'Outros orçamentos' : 'Orçamentos'}">
       <h2>${ligados.length ? 'Outros orçamentos' : 'Orçamentos'}</h2>${nota}${linhas}</section>`;
   }
   return h;
@@ -94,8 +87,8 @@ function cartaoPorNome(app, c) {
   const nomes = (c.nomes || []).filter(n => n.total);
   if (!nomes.length) return `<section class="cartao"><h2>Por nome</h2><p class="vazio">Nenhum gasto nesta categoria no mês.</p></section>`;
   const maximo = Math.max(1, ...nomes.map(n => n.total));
-  return `<section class="cartao" aria-label="Por nome" style="gap:4px"><h2 style="padding-bottom:4px">Por nome</h2>
-    ${nomes.map(n => `<button class="cat" data-acao="nome" data-nome="${esc(n.nome)}"><span>${esc(n.nome)}</span>${barraDupla(n.efetivado, n.previsto, maximo)}<span class="num" style="text-align:right">${moeda(n.total)}</span></button>`).join('')}
+  return `<section class="cartao justo" aria-label="Por nome"><h2>Por nome</h2>
+    ${nomes.map(n => `<button class="cat" data-acao="nome" data-nome="${esc(n.nome)}"><span>${esc(n.nome)}</span>${barraDupla(n.efetivado, n.previsto, maximo)}<span class="num">${moeda(n.total)}</span></button>`).join('')}
   </section>`;
 }
 
@@ -106,10 +99,8 @@ export function render(app) {
   const r = R.resumoDoMes(ctx, app.mes, app.visaoRegras);
   const c = r.categorias.find(x => x.nome === nome) || { nome, efetivado: 0, previsto: 0, total: 0, nomes: [] };
   return `<div class="tela sem-barra">
-    ${topoVolta(nome)}
-    ${linhaMesVisao(app)}
+    ${topoVolta(nome, 'inicio', '', totalNoCeu(app, nome, c, cat.tipo))}
     ${app.linhaSituacao()}
-    ${cartaoTotal(app, nome, c)}
     ${cat.tipo === 'despesa' ? cartaoOrcamentos(app, nome) : ''}
     ${cartaoPorNome(app, c)}
   </div>`;
@@ -122,8 +113,6 @@ function linhasDoDono(app, nome, dono) {
   return app.ctx.orcamentos.filter(o => o.categoria === nome && o.dono === dono).sort((a, b) => (a.desde < b.desde ? -1 : 1));
 }
 
-function dadosDaLinha(o) { return Dados.linhaDoServidor('orcamentos', o.codigo) || o._bruta; }
-
 // Folha para digitar o limite, ao ligar ou ao mudar.
 function folhaLimite(app, nome, dono, atual) {
   const inicio = app.mes;
@@ -133,7 +122,7 @@ function folhaLimite(app, nome, dono, atual) {
     manter: true,
     html: `<div><h2>${atual ? 'Mudar o limite do ' + esc(nomeDoOrcamento(app, dono)) : 'Ligar o ' + esc(nomeDoOrcamento(app, dono))}</h2>
         <p class="lbl">${esc(nome)} · vale a partir de ${esc(mesCurto(inicio))}</p></div>
-      <label class="campo-coluna" style="padding:0"><span class="lbl">Limite por mês</span>
+      <label class="campo-coluna"><span class="lbl">Limite por mês</span>
         ${campoValor({ atributos: 'data-folha="limite"', valor: atual ? textoDeCentavos(atual._limite) : '' })}</label>
       ${referencia !== null ? `<p class="lbl">Nos 3 meses anteriores, a média desses gastos foi ${esc(moeda(referencia))} por mês.</p>` : ''}
       <p class="explica">${atual ? `Antes de ${esc(mesCurto(inicio))} fica o limite de ${esc(moeda(atual._limite))}, como estava.` : `Entram os gastos de ${esc(nome)} ${esc(quem)}, pelo valor inteiro, não importa quem pagou. O aviso vem em ${R.AVISO_ORCAMENTO}% e quando passa.`}</p>
@@ -168,10 +157,10 @@ function opsLigar(app, nome, dono, limite) {
 function opsMudar(app, nome, dono, atual, limite) {
   const g = app.grupo(), inicio = app.mes;
   if (R.cent(limite) === atual._limite) return [];
-  const base = dadosDaLinha(atual);
-  if (atual.desde === inicio) return [Dados.op.alterar('orcamentos', atual.codigo, Object.assign({}, base, { limite }), g)];
+  const base = atual._bruta;
+  if (atual.desde === inicio) return [Dados.op.alterar('orcamentos', atual.codigo, Object.assign({}, base, { limite }), g, base)];
   return [
-    Dados.op.alterar('orcamentos', atual.codigo, Object.assign({}, base, { ate: R.somaMesesAoMes(inicio, -1) }), g),
+    Dados.op.alterar('orcamentos', atual.codigo, Object.assign({}, base, { ate: R.somaMesesAoMes(inicio, -1) }), g, base),
     Dados.op.inserir('orcamentos', { codigo: R.novoCodigo('O'), categoria: nome, dono, limite, desde: inicio, ate: atual.ate }, g)
   ];
 }
@@ -181,8 +170,8 @@ function opsMudar(app, nome, dono, atual, limite) {
 function opsDesligar(app, nome, dono) {
   const g = app.grupo(), inicio = app.mes, ops = [];
   linhasDoDono(app, nome, dono).forEach(o => {
-    if (o.desde >= inicio) ops.push(Dados.op.apagar('orcamentos', o.codigo, g));
-    else if (o._ate >= inicio) ops.push(Dados.op.alterar('orcamentos', o.codigo, Object.assign({}, dadosDaLinha(o), { ate: R.somaMesesAoMes(inicio, -1) }), g));
+    if (o.desde >= inicio) ops.push(Dados.op.apagar('orcamentos', o.codigo, g, o._bruta));
+    else if (o._ate >= inicio) ops.push(Dados.op.alterar('orcamentos', o.codigo, Object.assign({}, o._bruta, { ate: R.somaMesesAoMes(inicio, -1) }), g, o._bruta));
   });
   return ops;
 }

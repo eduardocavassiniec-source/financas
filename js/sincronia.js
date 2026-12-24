@@ -85,19 +85,103 @@ export function opInserir(aba, dados, grupo) {
   return { aba, tipo: 'inserir', chave: d[CHAVE[aba]], dados: d, grupo };
 }
 
-export function opAlterar(estado, aba, chave, dados, grupo) {
+// "base" é a linha como a tela a mostrou. Com ela dá para saber o que a pessoa
+// mudou de verdade, mesmo que a linha tenha mudado enquanto a tela estava aberta.
+export function opAlterar(estado, aba, chave, dados, grupo, base) {
   const atual = estado.servidor[aba][chave];
-  return { aba, tipo: 'alterar', chave, dados: linhaCompleta(aba, dados), fp: atual ? atual._fp : '', grupo };
+  const op = { aba, tipo: 'alterar', chave, dados: linhaCompleta(aba, dados), fp: atual ? atual._fp : '', grupo };
+  if (base) { op.base = base; op.fp = base._fp || ''; }
+  return op;
 }
 
-export function opApagar(estado, aba, chave, grupo) {
+export function opApagar(estado, aba, chave, grupo, base) {
   const atual = estado.servidor[aba][chave];
-  return { aba, tipo: 'apagar', chave, fp: atual ? atual._fp : '', grupo };
+  const op = { aba, tipo: 'apagar', chave, fp: atual ? atual._fp : '', grupo };
+  if (base) { op.base = base; op.fp = base._fp || ''; }
+  return op;
 }
 
 export function opRenomear(estado, aba, de, para, grupo) {
   const atual = estado.servidor[aba][de];
   return { aba, tipo: 'renomear', chave: de, para, fp: atual ? atual._fp : '', grupo };
+}
+
+/* ------------------------- a linha mudou enquanto a tela estava aberta */
+
+// Campos que só fazem sentido juntos: se os dois lados mexeram no mesmo grupo, é
+// conflito de verdade, e o app avisa em vez de misturar.
+const JUNTOS = {
+  lancamentos: [['valor', 'parteE', 'parteG', 'deQuem'], ['conta', 'destino', 'data', 'fatura', 'situacao'], ['tipo', 'categoria']],
+  recorrencias: [['valor', 'valorE'], ['deQuem', 'pctE'], ['frequencia', 'inicio'], ['tipo', 'categoria']],
+  planejados: [['deQuem', 'pctE'], ['conta', 'parcelas']],
+  contas: [['saldoInicial', 'dataSaldo']],
+  cartoes: [['dono', 'contaPaga'], ['fechamento', 'vencimento']]
+};
+// Marca que o script põe sozinho: não impede de apagar.
+const DO_SCRIPT = ['lancadaAte'];
+const TENTATIVAS = 3;
+
+function mesmoValor(a, b) {
+  const vazio = v => v === undefined || v === null || v === '';
+  if (vazio(a) || vazio(b)) return vazio(a) && vazio(b);
+  if (typeof a === 'number' || typeof b === 'number') return Math.abs(Number(a) - Number(b)) < 0.0001;
+  return String(a).trim() === String(b).trim();
+}
+
+// O que a pessoa mudou (de "base" para "dados") em cima da linha de agora.
+// Devolve null quando os dois lados mudaram a mesma coisa para valores diferentes.
+export function juntarMudancas(aba, base, dados, atual) {
+  const res = linhaCompleta(aba, atual);
+  const soltos = CAMPOS[aba].filter(c => !(JUNTOS[aba] || []).some(g => g.includes(c))).map(c => [c]);
+  for (const grupo of (JUNTOS[aba] || []).concat(soltos)) {
+    if (grupo.every(c => mesmoValor(base[c], dados[c]))) continue;
+    const mudouLa = grupo.some(c => !mesmoValor(base[c], atual[c]));
+    if (mudouLa && !grupo.every(c => mesmoValor(atual[c], dados[c]))) return null;
+    grupo.forEach(c => { res[c] = dados[c]; });
+  }
+  return res;
+}
+
+// Leva a gravação para cima da linha de agora. Diz se deu.
+function levarPara(op, atual, fp) {
+  if (!op.base) return false;
+  if (op.tipo === 'apagar') {
+    if (CAMPOS[op.aba].some(c => !DO_SCRIPT.includes(c) && !mesmoValor(op.base[c], atual[c]))) return false;
+  } else {
+    const dados = juntarMudancas(op.aba, op.base, op.dados, atual);
+    if (!dados) return false;
+    op.dados = dados;
+  }
+  op.base = linhaCompleta(op.aba, atual);
+  op.fp = fp || '';
+  return true;
+}
+
+// Gravação que acabou de sair da tela: vale sobre o que o celular mostra agora,
+// contando as que ainda estão a caminho da planilha.
+export function atualizarBase(estado, ops) {
+  if (!ops.some(op => op.base)) return;
+  const v = vista(estado);
+  ops.forEach(op => {
+    if (!op.base) return;
+    const atual = v[op.aba].find(l => l[CHAVE[op.aba]] === op.chave);
+    if (atual) levarPara(op, atual, (estado.servidor[op.aba][op.chave] || {})._fp);
+  });
+}
+
+// A cópia da planilha mudou: as gravações na fila passam a valer sobre ela, na
+// ordem em que foram feitas.
+function atualizarFila(estado) {
+  const agora = {};
+  estado.pendentes.forEach(op => {
+    const id = op.aba + '|' + op.chave, doServidor = estado.servidor[op.aba] && estado.servidor[op.aba][op.chave];
+    if (op.tipo === 'inserir') { agora[id] = op.dados; return; }
+    const atual = agora[id] || doServidor;
+    if (!atual) return;
+    if (op.tipo === 'renomear') { agora[op.aba + '|' + op.para] = Object.assign({}, atual, { nome: op.para }); return; }
+    levarPara(op, atual, doServidor && doServidor._fp);
+    if (op.tipo === 'alterar') agora[id] = op.dados;
+  });
 }
 
 // Junta mudanças seguidas na mesma linha enquanto ela não foi enviada.
@@ -125,7 +209,7 @@ export function adicionar(estado, ops) {
       const ins = fila.find(o => mesma(o) && o.tipo === 'inserir');
       if (ins) { estado.pendentes = fila.filter(o => !mesma(o)); return; }
       const alt = fila.find(o => mesma(o) && o.tipo === 'alterar');
-      if (alt) { op.fp = alt.fp; estado.pendentes = fila.filter(o => o !== alt); }
+      if (alt) { op.fp = alt.fp; if (alt.base) op.base = alt.base; estado.pendentes = fila.filter(o => o !== alt); }
     }
     estado.pendentes.push(Object.assign({}, op));
   });
@@ -137,6 +221,8 @@ export function loteParaEnviar(estado) {
   return lote.map(o => {
     const c = Object.assign({}, o);
     delete c.enviando;
+    delete c.base;
+    delete c.tentativas;
     return c;
   });
 }
@@ -145,11 +231,32 @@ export function devolverLote(estado) {
   estado.pendentes.forEach(o => { delete o.enviando; });
 }
 
+// A linha mudou na planilha antes de a gravação chegar lá. Se as mudanças são em
+// coisas diferentes, a gravação vai de novo por cima da linha nova.
+function podeRepetir(estado, grupo, problemas) {
+  const ops = estado.pendentes.filter(o => o.enviando && o.grupo === grupo);
+  if (!problemas.every(p => p.motivo === 'mudou') || ops.some(o => (o.tentativas || 0) >= TENTATIVAS)) return false;
+  const novas = ops.map(o => Object.assign({}, o));
+  const deram = problemas.every(p => {
+    const op = novas.find(o => o.aba === p.aba && o.chave === p.chave), atual = estado.servidor[p.aba][p.chave];
+    if (!op || !atual) return false;
+    // A rotina lançou mais um mês da recorrência que estava sendo trocada: a pessoa
+    // precisa ver esse mês antes, senão ele sairia duas vezes.
+    const troca = novas.find(o => o.aba === 'recorrencias' && o.tipo === 'inserir' && o.dados.anterior === p.chave);
+    if (troca && op.base && !mesmoValor(op.base.lancadaAte, atual.lancadaAte) && atual.lancadaAte >= troca.dados.inicio) return false;
+    return levarPara(op, atual, atual._fp);
+  });
+  if (deram) ops.forEach((o, i) => Object.assign(o, novas[i], { tentativas: (o.tentativas || 0) + 1 }));
+  return deram;
+}
+
 // Depois da resposta: tira da fila o que foi gravado ou deu conflito e atualiza a cópia.
 export function concluirEnvio(estado, resp) {
   aplicarDiferenca(estado, resp.abas);
   const aplicados = new Set(resp.aplicados || []);
-  const conflitantes = new Set((resp.conflitos || []).map(c => c.grupo));
+  const porGrupo = {};
+  (resp.conflitos || []).forEach(c => { (porGrupo[c.grupo] = porGrupo[c.grupo] || []).push(c); });
+  const conflitantes = new Set(Object.keys(porGrupo).filter(g => !podeRepetir(estado, g, porGrupo[g])));
   const tocadas = new Set();
   estado.pendentes.forEach(o => { if (o.enviando && aplicados.has(o.grupo)) tocadas.add(o.aba + '|' + (o.tipo === 'renomear' ? o.para : o.chave)); });
   estado.pendentes = estado.pendentes.filter(o => !(o.enviando && (aplicados.has(o.grupo) || conflitantes.has(o.grupo))));
@@ -161,10 +268,11 @@ export function concluirEnvio(estado, resp) {
       if (atual) o.fp = atual._fp;
     }
   });
+  atualizarFila(estado);
   if (resp.hoje) estado.hoje = resp.hoje;
   if (resp.agora) estado.agora = resp.agora;
   if (resp.versaoDados) estado.versaoDados = resp.versaoDados;
-  return resp.conflitos || [];
+  return (resp.conflitos || []).filter(c => conflitantes.has(c.grupo));
 }
 
 /* ------------------------------------------- o que a tela enxerga */

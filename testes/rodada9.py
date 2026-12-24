@@ -67,7 +67,7 @@ def T(p, sel):
     return re.sub(r'\n\s*\n+', '\n', p.inner_text(sel))
 
 def fim_do_mes(p):
-    return T(p, '[aria-label="Saldo"] .lin .fim')
+    return T(p, '.no-ceu .numero')
 
 def grupo(p, titulo):
     g = p.query_selector(f'.grupo:has(> p.lbl:text-is("{titulo}"))')
@@ -92,11 +92,15 @@ def cent(txt):
 def todos_cent(txt):
     return [(-1 if a else 1) * (int(b.replace('.', '')) * 100 + int(c)) for a, b, c in re.findall(r'(-?)R\$\s*([\d.]+),(\d\d)', txt)]
 
+# Os valores da lista de meses, que aparecem sem o R$.
+def centavos_soltos(txt):
+    return [int(b.replace('.', '')) * 100 + int(c) for b, c in re.findall(r'([\d.]+),(\d\d)', txt)]
+
 def meses_da_lista(p):
     res = []
     for b in p.query_selector_all('[data-acao="abrir-mes"]'):
         saldo = cent(b.query_selector('.num').inner_text())
-        entra, sai = todos_cent(b.query_selector('.lin-mes-es').inner_text())
+        entra, sai = centavos_soltos(b.query_selector('.lin-mes-es').inner_text())
         res.append((b.get_attribute('data-mes'), saldo, entra, sai))
     return res
 
@@ -127,24 +131,26 @@ with sync_playwright() as pw:
     nav = pw.chromium.launch(executable_path='/usr/bin/google-chrome')
     c, edu = celular(nav)
 
-    # O quadro do Início continua com as barras simples.
-    ok(len(edu.query_selector_all('.quadro-ano .lt-barra')) == 11 and edu.query_selector('.quadro-ano .cas-barra') is None, 'Início: o quadro continua com as barras simples')
+    # O morro do Início tem os mesmos meses, sem as barras.
+    ok(len(edu.query_selector_all('.mes-col')) == 11 and edu.query_selector('.cas-barra') is None, 'Início: o morro tem os mesmos 11 meses')
 
     ir(edu, 'linha-do-tempo')
     ok(len(edu.query_selector_all('.lt-cascata .lt-col')) == 11 and len(edu.query_selector_all('.lt-cascata .cas-entra')) == 11
        and len(edu.query_selector_all('.lt-cascata .cas-sai')) == 11 and len(edu.query_selector_all('.lt-cascata .cas-ponto')) == 11, 'cascata: 11 meses, cada um com entra, sai e o ponto do saldo')
     ok(edu.query_selector('.lt-cascata .cas-linha polyline') is not None and T(edu, '.cas-legenda') == 'entra\nsai\nsaldo\nprevisto', 'cascata: a linha do saldo e a legenda')
-    nota = T(edu, '[aria-label="Saldo mês a mês"] > p.lbl:last-child')
-    ok('Cada mês começa no saldo do anterior' in nota and 'a compra no cartão conta no mês em que a fatura é paga' in nota.lower() and 'não batem com o Resumo do mês' in nota, 'a nota explica a cascata e a diferença com o Resumo do mês')
+    ok(not edu.is_visible('.como-ler p'), 'a explicação fica fechada até alguém tocar em "Como ler este gráfico"')
+    edu.click('.como-ler summary'); edu.wait_for_timeout(150)
+    nota = T(edu, '.como-ler p')
+    ok('Cada mês começa no saldo do anterior' in nota and 'a compra no cartão conta no mês em que a fatura é paga' in nota.lower() and 'não batem com os de Entrou e saiu, no Início' in nota, 'a nota explica a cascata e a diferença com o Entrou e saiu do Início')
     meses = fecha(edu, 'Casal', 1171250)
     geometria(edu, 'Casal')
     # Em cima, o último mês com o que entra e sai; tocar em julho mostra julho.
     ult = meses[-1]
-    cab = T(edu, '.lt-cab .direita')
+    cab = T(edu, '.lt-cab')
     ok('fim de out/2027' in cab and todos_cent(cab) == [ult[1], ult[2], ult[3]], f'em cima: saldo, entra e sai do último mês ({cab!r})')
     edu.click('[data-acao="lt-mes"][data-mes="2027-07"]'); edu.wait_for_timeout(300)
     jul = next(m for m in meses if m[0] == '2027-07')
-    cab = T(edu, '.lt-cab .direita')
+    cab = T(edu, '.lt-cab')
     ok('fim de jul/2027' in cab and todos_cent(cab) == [jul[1], jul[2], jul[3]] and jul[3] > jul[2], 'tocar em julho: o saldo e o que sai a mais por causa da viagem')
     ok('julho de 2027, previsto: entra' in (edu.get_attribute('[data-acao="lt-mes"][data-mes="2027-07"]', 'aria-label') or ''), 'cada mês do gráfico se descreve para o leitor de tela')
     edu.screenshot(path=f'{SAIDA}/01-cascata.png', full_page=True)
@@ -158,7 +164,8 @@ with sync_playwright() as pw:
 
     # Visão Eu das duas pessoas.
     edu.click('[data-acao="visao"][data-valor="eu"]'); edu.wait_for_timeout(400)
-    ok('o que um deve ao outro entra como acertado' in T(edu, '[aria-label="Saldo mês a mês"]'), 'Eu: a nota do acerto')
+    edu.click('.como-ler summary'); edu.wait_for_timeout(150)
+    ok('o que um deve ao outro entra como acertado' in T(edu, '.como-ler'), 'Eu: a nota do acerto')
     fecha(edu, 'Eduardo', 700010)
     geometria(edu, 'Eduardo')
     edu.screenshot(path=f'{SAIDA}/02-cascata-eu.png', full_page=True)

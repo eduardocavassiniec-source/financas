@@ -27,10 +27,10 @@ def linhas_da_planilha(aba):
     a = teste('planilha')['abas'][aba]
     return [dict(zip(a[0], r)) for r in a[1:]]
 
-def celular(nav, pessoa='Eduardo', largura=390, escuro=False):
+def celular(nav, pessoa='Eduardo', largura=390, escuro=False, hora='2026-12-04T12:00:00Z'):
     ctx = nav.new_context(viewport={'width': largura, 'height': 844}, device_scale_factor=2, is_mobile=True, has_touch=True,
                           locale='pt-BR', timezone_id='America/Sao_Paulo', color_scheme='dark' if escuro else 'light')
-    ctx.clock.set_fixed_time('2026-12-04T12:00:00Z')
+    ctx.clock.set_fixed_time(hora)
     p = ctx.new_page()
     p.on('pageerror', lambda e: erros.append(f'{pessoa} erro: {e}'))
     p.on('console', lambda m: erros.append(f'{pessoa} console: {m.text}') if m.type == 'error' and 'INTERNET_DISCONNECTED' not in m.text else None)
@@ -54,7 +54,7 @@ def ir(p, rota):
 
 def saldo_hoje(p, conta):
     ir(p, 'contas')
-    return centavos(p.inner_text(f'.lin[data-nome="{conta}"] .hoje'))
+    return centavos(p.inner_text(f'.conta[data-nome="{conta}"] .hoje'))
 
 teste('semear')
 
@@ -64,18 +64,17 @@ with sync_playwright() as pw:
     # 1. Legenda das categorias: só o que aparece nas barras do mês.
     c, edu = celular(nav)
     leg = edu.inner_text('[aria-label="Gastos por categoria"] .legenda-cat')
-    ok('efetivado' in leg and 'previsto' in leg, f'dezembro: a legenda tem efetivado e previsto ({leg!r})')
+    ok('já saiu' in leg and 'ainda vai sair' in leg, f'dezembro: a legenda diz o que já saiu e o que ainda vai sair ({leg!r})')
     edu.screenshot(path=f'{SAIDA}/01-inicio-dez.png', full_page=True)
     edu.click('[data-acao="mes"][data-delta="1"]'); edu.wait_for_timeout(300)
-    leg = edu.inner_text('[aria-label="Gastos por categoria"] .legenda-cat')
-    ok('previsto' in leg and 'efetivado' not in leg, f'janeiro: a legenda tem só previsto ({leg!r})')
+    ok(edu.query_selector('[aria-label="Gastos por categoria"] .pr') is not None and edu.query_selector('.legenda-cat') is None, 'janeiro: só tem previsto, então as barras ficam sem legenda')
     edu.click('[data-acao="mes"][data-delta="-1"]'); edu.wait_for_timeout(300)
 
     # 5. Falta pagar e receber: a conta embaixo de cada um.
     salarios = [edu.inner_text(f'.falta:has-text("Salário"):has-text("{conta}") .meio') for conta in ('Inter Eduardo', 'Nubank Geovana')]
-    ok(all('recebe 05/12' in s for s in salarios), 'falta pagar: os dois salários dizem a conta, embaixo da data')
-    luz = edu.inner_text('.falta:has-text("Luz") .meio')
-    ok('vence 15/12' in luz and 'Nubank Geovana, estimado' in luz, f'falta pagar: a Luz diz a conta e que é estimada ({luz!r})')
+    ok(all('recebe amanhã' in s for s in salarios), 'falta receber: os dois salários dizem a conta e quando entram')
+    luz = ' '.join(edu.inner_text('.falta:has-text("Luz") .meio').split())
+    ok('dia 15 Luz' in luz and 'Nubank Geovana' in luz and 'estimado' in luz, f'falta pagar: a Luz diz a conta e que é estimada ({luz!r})')
 
     # 10. Mês antes do ponto de partida: a nota explica o vazio.
     ok(edu.query_selector('.nota-ponto') is None, 'dezembro: sem a nota do ponto de partida')
@@ -130,25 +129,32 @@ with sync_playwright() as pw:
     net = [l for l in linhas_da_planilha('lançamentos') if l['nome'] == 'Internet']
     ok(len(net) == 1 and net[0]['data'][:10] == '2026-12-01', f'na planilha, a Internet fica em 01/12 ({net and net[0]["data"]})')
 
-    # 9. Aviso de fatura leva ao cartão, na fatura do aviso.
-    edu.click('.aviso:has-text("Fatura C6 Geovana")'); edu.wait_for_timeout(700)
-    # O C6 é o último cartão: a tela rola até o fim e ele fica inteiro acima da barra de baixo.
-    topo, base = edu.eval_on_selector('section[aria-label="C6 Geovana"]', 'e => [e.getBoundingClientRect().top, e.getBoundingClientRect().bottom]')
-    barra = edu.eval_on_selector('.barra', 'e => e.getBoundingClientRect().top')
-    ok('#/contas' in edu.url and edu.evaluate('window.scrollY') > 0 and topo >= 0 and base <= barra,
-       f'aviso da fatura do C6: abre Contas com o cartão do C6 inteiro à vista ({topo:.0f} a {base:.0f}, barra em {barra:.0f})')
-    ok('Fatura de dez/2026' in edu.inner_text('section[aria-label="C6 Geovana"]'), 'aviso da fatura do C6: mostra a fatura de dez/2026')
-    edu.screenshot(path=f'{SAIDA}/05-aviso-leva-ao-cartao.png')
+    # 9. As faturas do mês ficam em falta pagar: tocar abre a fatura, sem repetir nos avisos.
+    ir(edu, 'inicio')
+    ok(edu.query_selector('.aviso:has-text("Fatura")') is None, 'falta pagar: a fatura que está na lista não se repete nos avisos')
+    edu.click('.falta:has-text("Fatura C6 Geovana") .meio'); edu.wait_for_selector('.folha')
+    folha = edu.inner_text('.folha')
+    ok('C6 Geovana' in folha and 'R$ 860,40' in folha, f'falta pagar: tocar na fatura do C6 abre o que tem nela ({folha[:60]!r})')
+    fechar_folha(edu)
+    # A que fecha em poucos dias e só vence no mês que vem é aviso, e leva ao cartão, na fatura dela.
+    c2, dep = celular(nav, hora='2026-12-26T12:00:00Z')
+    dep.click('.aviso:has-text("Fatura Nubank Eduardo fecha em 2 dias")'); dep.wait_for_timeout(700)
+    sec = 'section[aria-label="Nubank Eduardo"]'
+    topo = dep.eval_on_selector(sec, 'e => e.getBoundingClientRect().top')
+    ok('#/contas' in dep.url and dep.evaluate('window.scrollY') > 0 and 0 <= topo <= 40, f'aviso da fatura do Nubank: abre Contas com o cartão no topo da tela ({topo:.0f})')
+    ok('Fatura de jan' in dep.inner_text(sec), 'aviso da fatura do Nubank: mostra a fatura que fecha, a de janeiro')
+    dep.screenshot(path=f'{SAIDA}/05-aviso-leva-ao-cartao.png')
+    c2.close()
 
     # 8. Pagamento na folha da fatura abre como lançamento.
-    ir(edu, 'inicio'); edu.click('.aviso:has-text("Fatura Nubank Eduardo")'); edu.wait_for_timeout(600)
-    sec = 'section[aria-label="Nubank Eduardo"]'
-    topo = edu.eval_on_selector(sec, 'e => e.getBoundingClientRect().top')
-    ok(0 <= topo <= 40, f'aviso da fatura do Nubank: o cartão fica no topo da tela ({topo:.0f})')
+    ir(edu, 'contas')
     edu.click(f'{sec} [data-acao="pagar"]'); edu.wait_for_selector('.folha [data-acao="sim"]')
     edu.click('.folha [data-acao="sim"]'); edu.wait_for_timeout(2000)
+    # Paga, a tela passa para a de janeiro: a de dezembro fica na seta.
+    ok('Fatura de janeiro' in edu.inner_text(sec), 'paga a de dezembro, o cartão passa para a de janeiro')
+    edu.click(f'{sec} [aria-label="Fatura anterior"]'); edu.wait_for_timeout(300)
     edu.click(f'{sec} [data-acao="ver-fatura"]'); edu.wait_for_selector('.folha')
-    pag = edu.query_selector('.folha button.opcao:has-text("Pagamento em")')
+    pag = edu.query_selector('.folha button.item:has-text("Pagamento")')
     ok(pag is not None, 'folha da fatura: o pagamento é um botão')
     edu.screenshot(path=f'{SAIDA}/06-fatura-com-pagamento.png')
     if pag:
@@ -179,7 +185,7 @@ with sync_playwright() as pw:
     c.set_offline(True)
     ir(edu, 'inicio'); edu.click('.barra .mais')
     edu.wait_for_selector('[data-campo="valor"]')
-    edu.keyboard.type('1500'); edu.fill('[data-campo="nome"]', 'Padaria'); edu.select_option('[data-campo="categoria"]', 'Alimentação')
+    edu.keyboard.type('1500'); edu.fill('[data-campo="nome"]', 'Padaria'); edu.click('.cat-op[data-nome="Alimentação"]')
     edu.click('[data-acao="salvar"]'); edu.wait_for_timeout(1200)
     ir(edu, 'configuracoes'); edu.click('[data-acao="sair"]'); edu.wait_for_timeout(400)
     aviso = edu.inner_text('.folha .faixa-erro') if edu.query_selector('.folha .faixa-erro') else ''
@@ -194,7 +200,7 @@ with sync_playwright() as pw:
     ok(edu.query_selector('.entrada-tela') is not None, 'sair, Sair: volta para a tela de entrada')
     c.close()
 
-    # 6 e 7. Tela de 360: os quatro filtros cabem e o mês não corta.
+    # 6 e 7. Tela de 360: as abas, a busca e o Filtrar cabem e o mês não corta.
     for larg in (360, 375):
         c, p = celular(nav, 'Geovana', larg, escuro=(larg == 360))
         cortados = []
@@ -205,11 +211,12 @@ with sync_playwright() as pw:
             p.click('[data-acao="mes"][data-delta="1"]'); p.wait_for_timeout(60)
         ok(not cortados, f'{larg}: nenhum mês cortado ao lado de Casal e Eu ({cortados or "nenhum"})')
         ir(p, 'lancamentos')
-        fim = p.eval_on_selector_all('.chip', 'cs => Math.max(...cs.map(c => c.getBoundingClientRect().right))')
-        ok(fim <= larg, f'{larg}: os quatro filtros cabem na tela (o último termina em {fim:.0f})')
-        ok(p.inner_text('.chip[data-chave="conta"]').strip() == 'Conta', '{}: o filtro se chama Conta'.format(larg))
-        p.click('.chip[data-chave="conta"]'); p.wait_for_timeout(300)
-        ok('Filtrar por conta ou cartão' in p.inner_text('.folha'), f'{larg}: a folha do filtro diz "conta ou cartão"')
+        fim = p.eval_on_selector_all('.quais button, .procura > *', 'cs => Math.max(...cs.map(c => c.getBoundingClientRect().right))')
+        ok(fim <= larg, f'{larg}: as abas, a busca e o Filtrar cabem na tela (o último termina em {fim:.0f})')
+        cortadas = p.eval_on_selector_all('.quais strong, .quais span', 'cs => cs.filter(c => c.scrollWidth > c.parentElement.clientWidth).length')
+        ok(cortadas == 0, f'{larg}: nenhuma aba corta o seu número')
+        p.click('[data-acao="filtrar"]'); p.wait_for_timeout(300)
+        ok('Conta ou cartão' in p.inner_text('.folha') and p.query_selector('.folha .chip[data-chave="conta"][data-valor="C6 Geovana"]') is not None, f'{larg}: a folha do filtro tem "Conta ou cartão"')
         fechar_folha(p)
         p.screenshot(path=f'{SAIDA}/09-lancamentos-{larg}.png')
         ir(p, 'inicio'); p.click('[data-acao="mes"][data-delta="-1"]'); p.wait_for_timeout(300)

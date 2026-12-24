@@ -67,7 +67,7 @@ def T(p, sel):
     return re.sub(r'\n\s*\n+', '\n', p.inner_text(sel))
 
 def fim_do_mes(p):
-    return T(p, '[aria-label="Saldo"] .lin .fim')
+    return T(p, '.no-ceu .numero')
 
 def grupo(p, titulo):
     g = p.query_selector(f'.grupo:has(> p.lbl:text-is("{titulo}"))')
@@ -94,34 +94,43 @@ def lista_meses(p):
     return {b.get_attribute('data-mes'): cent(b.inner_text()) for b in p.query_selector_all('[data-acao="abrir-mes"]')}
 
 def fim_do_mes_inicio(p):
-    return cent(p.inner_text('[aria-label="Saldo"] .lin .fim'))
+    return cent(p.inner_text('.no-ceu .numero'))
+
+# Os meses do morro, com o saldo que cada botão diz.
+def morro(p):
+    return {b.get_attribute('data-mes'): cent(b.get_attribute('aria-label')) for b in p.query_selector_all('.mes-col')}
 
 with sync_playwright() as pw:
     nav = pw.chromium.launch(executable_path='/usr/bin/google-chrome')
     c, edu = celular(nav)
 
-    # Início: o quadro logo depois do Resumo, o aviso e o saldo do fim do mês.
-    ordem = edu.evaluate("""() => ['Resumo do mês', 'Mês a mês, abrir a linha do tempo', 'Gastos por categoria']
-        .map(n => [...document.querySelectorAll('.tela > *')].findIndex(e => e.getAttribute('aria-label') === n))""")
-    ok(ordem[0] >= 0 and ordem[0] < ordem[1] < ordem[2], f'Início: o quadro Mês a mês vem logo depois do Resumo ({ordem})')
-    quadro = T(edu, '.quadro-ano')
-    ok('Mês a mês' in quadro and 'Mês mais apertado: julho de 2027, -R$ 10.141,24, contando 1 planejado ligado' in quadro, f'quadro: o mês mais apertado ({quadro!r})')
-    ok(len(edu.query_selector_all('.quadro-ano .lt-col')) == 11 and len(edu.query_selector_all('.quadro-ano .lt-barra.neg')) == 1, 'quadro: 11 barras, até a última parcela, uma negativa')
+    # Início: o morro com um botão por mês, o aviso e o saldo do fim do mês.
+    meses = morro(edu)
+    ok(len(meses) == 11 and [m for m, v in meses.items() if v < 0] == ['2027-07'] and meses['2027-07'] == -1014124, f'morro: 11 meses, até a última parcela, só julho negativo ({meses})')
+    ok(edu.query_selector('.mes-col.neg[data-mes="2027-07"]') is not None and edu.query_selector('.morro .agua') is not None, 'morro: julho marcado, com a água até o zero')
     avisos = T(edu, '[aria-label="Avisos"]')
-    ok('Julho de 2027 termina com saldo previsto negativo: -R$ 10.141,24' in avisos, f'aviso do mês negativo ({avisos[-120:]!r})')
-    ok('O fim do mês já tira o que falta gastar dos orçamentos.' in T(edu, '[aria-label="Saldo"]'), 'Saldo: a nota do orçamento')
+    ok('Julho deve terminar negativo: -R$ 10.141,24' in avisos, f'aviso do mês negativo ({avisos[-120:]!r})')
     fim_dez = fim_do_mes_inicio(edu)
+    ok(meses['2026-12'] == fim_dez, 'morro: dezembro com o mesmo valor do número grande')
+    # Contas mostra o saldo das contas, sem o que falta gastar dos orçamentos, e diz por quê.
+    ir(edu, 'contas')
+    nota = T(edu, '[aria-label="Contas"]')
+    ok('O Início mostra R$' in nota and 'orçamento' in nota, f'Contas: a nota do orçamento explica a diferença ({nota[-150:]!r})')
+    ir(edu, 'inicio')
     edu.screenshot(path=f'{SAIDA}/01-inicio.png', full_page=True)
 
-    # O aviso abre a linha do tempo.
-    edu.click('[aria-label="Avisos"] [data-rota="linha-do-tempo"]'); edu.wait_for_timeout(500)
-    ok('Mês a mês' in T(edu, '.topo-volta'), 'o aviso abre a tela Mês a mês')
+    # O aviso leva a casinha até o mês, e o número grande abre a tela Mês a mês.
+    edu.click('[aria-label="Avisos"] [data-acao="ver-mes"]'); edu.wait_for_timeout(700)
+    ok('Julho' in T(edu, '.mes-nav') and fim_do_mes_inicio(edu) == -1014124 and edu.get_attribute('.mes-col[data-mes="2027-07"]', 'aria-pressed') == 'true', 'o aviso abre julho no Início')
+    mes(edu, -7)
+    edu.click('.no-ceu[data-rota="linha-do-tempo"]'); edu.wait_for_timeout(500)
+    ok('Mês a mês' in T(edu, '.topo-volta'), 'o número do céu abre a tela Mês a mês')
     casal = lista_meses(edu)
     ok(len(casal) == 11 and list(casal)[0] == '2026-12' and list(casal)[-1] == '2027-10', 'tela: de dezembro até a fatura da última parcela, em outubro')
     ok(casal['2026-12'] == fim_dez, 'o fim de dezembro na tela é o mesmo do Saldo do Início')
     ok(casal['2027-07'] == -1014124 and 'jul/2027mais apertado' in T(edu, '[aria-label="Saldo de cada mês"]'), 'julho negativo e marcado como o mais apertado')
     cab = T(edu, '.lt-cab')
-    ok('Saldo de hoje, sem o VR' in cab and 'fim de out/2027' in cab and cent(cab.split('fim de out/2027')[1]) == casal['2027-10'], 'em cima: hoje e o fim do último mês')
+    ok('Saldo de hoje, sem o VR' in T(edu, '[aria-label="Saldo de hoje"]') and 'fim de out/2027' in cab and cent(cab.split('fim de out/2027')[1]) == casal['2027-10'], 'em cima: hoje, no céu, e o fim do último mês')
     plan = T(edu, '[aria-label="Gastos planejados"]')
     ok('Viagem de julho' in plan and 'Sofá' in plan and 'Presente' not in plan, 'planejados: os que pesam nestes meses, sem o desligado que passou da data')
     edu.screenshot(path=f'{SAIDA}/02-linha.png', full_page=True)
@@ -139,28 +148,29 @@ with sync_playwright() as pw:
     ok(sem['2027-07'] - casal['2027-07'] == 10000000 and sem['2027-06'] == casal['2027-06'], 'sem a viagem, julho em diante sobe R$ 100.000,00')
     edu.screenshot(path=f'{SAIDA}/03-sem-viagem.png', full_page=True)
     ir(edu, 'inicio')
-    ok('termina com saldo previsto negativo' not in (T(edu, '[aria-label="Avisos"]') if edu.query_selector('[aria-label="Avisos"]') else ''), 'sem a viagem, o aviso some')
+    ok('deve terminar negativo' not in (T(edu, '[aria-label="Avisos"]') if edu.query_selector('[aria-label="Avisos"]') else ''), 'sem a viagem, o aviso some')
     ir(edu, 'linha-do-tempo')
     edu.click('.lt-plan [data-acao="ligar"][data-codigo="PVIAGEM23"]'); esperar_salvar(edu)
     ok(plano_na_planilha('PVIAGEM23')['ligado'] == 'sim' and lista_meses(edu) == casal, 'ligar de novo volta ao que era')
 
     # Mês a mês: tocar abre o mês no Início, com o mesmo saldo.
     edu.click('[data-acao="abrir-mes"][data-mes="2027-07"]'); edu.wait_for_timeout(600)
-    saldo = T(edu, '[aria-label="Saldo"]')
-    ok('Julho 2027' in T(edu, '.mes-nav') and 'previsto para o fim de jul/2027' in saldo and cent(saldo) == casal['2027-07'], f'julho no Início com o mesmo saldo ({saldo!r})')
-    ok(edu.query_selector('.quadro-ano') is None, 'num mês que não é o atual, sem o quadro Mês a mês')
-    ok('O previsto já tira o que falta gastar dos orçamentos.' in saldo, 'julho: a nota do orçamento')
+    saldo = T(edu, '.no-ceu')
+    ok('Julho' in T(edu, '.mes-nav') and '2027' in T(edu, '.mes-nav') and 'Vocês devem fechar julho com' in saldo and cent(saldo) == casal['2027-07'], f'julho no Início com o mesmo saldo ({saldo!r})')
+    ok(morro(edu) == casal and edu.get_attribute('.mes-col[data-mes="2027-07"]', 'aria-pressed') == 'true', 'em julho, o morro continua igual, com julho marcado')
     edu.screenshot(path=f'{SAIDA}/04-inicio-julho.png', full_page=True)
     mes(edu, -7)
 
     # Visão Eu: o Saldo do Início e a linha do tempo batem, e os dois somam o casal.
     edu.click('[data-acao="visao"][data-valor="eu"]'); edu.wait_for_timeout(400)
     fim_eu = fim_do_mes_inicio(edu)
-    ok('conta o que um deve ao outro como acertado' in T(edu, '[aria-label="Saldo"]'), 'Eu: a nota do acerto')
+    ir(edu, 'contas')
+    ok('conta o que um deve ao outro como acertado' in T(edu, '[aria-label="Contas"]'), 'Eu: a nota do acerto, em Contas')
     ir(edu, 'linha-do-tempo')
     eu_edu = lista_meses(edu)
     ok(eu_edu['2026-12'] == fim_eu, 'Eu: o fim de dezembro é o mesmo do Saldo do Início')
-    ok('Na visão Eu, do mês atual em diante, o que um deve ao outro entra como acertado' in T(edu, '[aria-label="Saldo mês a mês"]'), 'Eu: a nota embaixo do gráfico')
+    edu.click('.como-ler summary'); edu.wait_for_timeout(150)
+    ok('Na visão Eu, do mês atual em diante, o que um deve ao outro entra como acertado' in T(edu, '.como-ler'), 'Eu: a nota embaixo do gráfico')
     edu.screenshot(path=f'{SAIDA}/05-linha-eu.png', full_page=True)
     edu.click('[data-acao="visao"][data-valor="casal"]'); edu.wait_for_timeout(300)
     c.close()

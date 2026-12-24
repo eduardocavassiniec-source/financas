@@ -1,7 +1,7 @@
 # Conferência da segunda rodada (06/12): VR em barra, receitas com o VR,
 # desfazer depois de apagar, recorrência que entra sozinha e o caminho rápido.
 # Precisa do servidor local: node testes/servidor-local.js
-import sys, os, json, urllib.request
+import sys, os, re, json, urllib.request
 from playwright.sync_api import sync_playwright
 
 BASE = 'http://localhost:8787/index.html?script=http://localhost:8787/exec'
@@ -47,16 +47,18 @@ with sync_playwright() as pw:
 
     # VR em barra no Início, com o 100% e o usado em reais.
     saldo = ' '.join(p.inner_text('[aria-label="Saldo"]').split())
-    ok('disponível' in saldo and 'usado R$' in saldo and '(100%)' in saldo, 'Início: VR em barra, com disponível, usado e total (100%)')
-    ok('fim do mês' in saldo and 'Conta corrente' in saldo, 'Início: conta corrente continua com hoje e fim do mês')
+    vr = ' '.join(p.inner_text('[aria-label="VR"]').split())
+    usados = p.eval_on_selector_all('[aria-label="VR"] .barra-vr', 'es => es.map(e => e.getAttribute("aria-label"))')
+    ok('VR Eduardo R$' in vr and 'de R$ 900,00' in vr and len(usados) == 2 and all(re.fullmatch(r'\d+% usado', u) for u in usados), f'Início: VR em barra, com o que sobra, o total e a parte usada ({usados})')
+    ok('devem fechar dezembro com R$' in saldo and 'Hoje há R$' in saldo, 'Início: o saldo do fim do mês em destaque, com o de hoje embaixo')
     p.screenshot(path=f'{SAIDA}/01-inicio.png', full_page=True)
-    receitas = ' '.join(p.inner_text('[aria-label="Resumo do mês"]').split())
+    receitas = ' '.join(p.inner_text('[aria-label="Entrou e saiu"]').split())
     ok('de VR' in receitas, 'Resumo: receitas dizem quanto é crédito do VR -> ' + receitas[:120])
 
     # Contas: o VR também em barra.
     p.evaluate('location.hash = "#/contas"'); p.wait_for_timeout(400)
-    contas = ' '.join(p.inner_text('[aria-label="Contas"]').split())
-    ok('disponível' in contas and '(100%)' in contas, 'Contas: VR em barra')
+    contas = ' '.join(p.inner_text('[aria-label="VR"]').split())
+    ok('VR Geovana R$' in contas and 'de R$ 900,00' in contas and len(p.query_selector_all('[aria-label="VR"] .barra-vr')) == 2, 'Contas: VR em barra')
     p.screenshot(path=f'{SAIDA}/02-contas.png', full_page=True)
 
     # Caminho rápido: atualizar sem nada novo não abre a planilha.

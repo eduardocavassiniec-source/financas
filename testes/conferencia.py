@@ -72,7 +72,7 @@ def lancar(p, valor_digitos, nome, categoria=None, conta=None, data=None, parcel
     p.fill('[data-campo="nome"]', nome)
     p.dispatch_event('[data-campo="nome"]', 'change')
     if conta: p.select_option('[data-campo="conta"]', conta)
-    if categoria: p.select_option('[data-campo="categoria"]', categoria)
+    if categoria: p.click(f'.cat-op[data-nome="{categoria}"]')
     if data:
         p.fill('[data-campo="data"]', data)
         p.dispatch_event('[data-campo="data"]', 'change')
@@ -193,13 +193,13 @@ with sync_playwright() as pw:
     esperar_salvar(edu)
     net = [l for l in linhas('lançamentos') if l['nome'] == 'Internet']
     ok(len(net) == 1 and abs(net[0]['valor'] - 119.9) < 0.001 and net[0]['situação'] == 'efetivado', 'confirmar previsto: Internet vira linha efetivada com o valor de verdade')
-    ok('Internet' not in edu.inner_text('.avisos'), 'confirmar previsto: o aviso de atraso some')
+    ok('Internet' not in edu.inner_text('[aria-label="Falta pagar e receber"]'), 'confirmar previsto: a conta atrasada sai de falta pagar')
     ir(edu, 'contas')
     edu.click('[data-acao="pagar"][data-cartao="Nubank Eduardo"]')
     edu.wait_for_selector('.folha [data-acao="sim"]')
     edu.click('.folha [data-acao="sim"]')
     esperar_salvar(edu)
-    ok('paga' in edu.inner_text('section[aria-label="Nubank Eduardo"]') or 'Fatura de jan/2027' in edu.inner_text('section[aria-label="Nubank Eduardo"]'), 'pagar fatura: a fatura de dez/2026 do Nubank fica paga')
+    ok('paga' in edu.inner_text('section[aria-label="Nubank Eduardo"]') or 'Fatura de janeiro' in edu.inner_text('section[aria-label="Nubank Eduardo"]'), 'pagar fatura: a fatura de dez/2026 do Nubank fica paga')
 
     # Caso 6: Luz só neste mês (250) e Aluguel daqui em diante (2.700 a partir de janeiro).
     ir(edu, 'lancamentos')
@@ -238,7 +238,7 @@ with sync_playwright() as pw:
     edu.wait_for_timeout(300)
     saldo_edu = edu.inner_text('[aria-label="Saldo"]')
     foto(edu, '08-eu-fevereiro', cheia=True)
-    ok('previsto para o fim de fev/2027' in saldo_edu, 'caso 10: em fevereiro, o Início mostra o saldo previsto para o fim do mês')
+    ok('Você deve fechar fevereiro com' in saldo_edu, 'caso 10: em fevereiro, o Início mostra o saldo previsto para o fim do mês')
     ok(divida_texto(edu) != 'R$ 0,00', 'caso 10: há dívida em aberto (o jantar de hoje)')
     resultados.append('info saldo do Eduardo em fevereiro, visão Eu: ' + ' '.join(saldo_edu.split()))
 

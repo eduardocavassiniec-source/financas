@@ -1,8 +1,8 @@
 // Categorias, contas e cartões, configurações e problemas da planilha.
 
-import { R, esc, moeda, dataBR, lerNumero, ICONE } from '../formato.js';
+import { R, esc, moeda, dataBR, lerNumero, ICONE, iconeDaCategoria } from '../formato.js';
 import { campoValor, paraCampo } from '../valor.js';
-import { topoVolta, opcoesSelect } from './comum.js';
+import { topoVolta, bolaDaConta, nadaAqui, opcoesSelect } from './comum.js';
 import * as Dados from '../dados.js';
 
 export function ehFormulario(app) { return app.rota === 'conta' || app.rota === 'cartao' || app.rota === 'configuracoes'; }
@@ -16,10 +16,10 @@ function categorias(app) {
   const bloco = tipo => {
     const cs = ctx.listaCategorias.filter(c => c.tipo === tipo).sort((a, b) => (b.ativa - a.ativa) || a.nome.localeCompare(b.nome, 'pt-BR'));
     return `<div class="grupo"><p class="lbl">${tipo === 'despesa' ? 'Despesas' : 'Receitas'}</p><div class="lista">${cs.map(c => `
-      <button class="item" data-acao="categoria" data-nome="${esc(c.nome)}"><span class="meio"><span class="nome">${esc(c.nome)}${c.ativa ? '' : '<span class="tag">arquivada</span>'}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('')}</div></div>`;
+      <button class="item" data-acao="categoria" data-nome="${esc(c.nome)}"><span class="bola ${tipo}${c.ativa ? '' : ' vai'}" aria-hidden="true">${iconeDaCategoria(c.nome, tipo)}</span><span class="meio"><span class="nome">${esc(c.nome)}${c.ativa ? '' : '<span class="tag">arquivada</span>'}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('')}</div></div>`;
   };
   return `<div class="tela sem-barra">${topoVolta('Categorias', 'mais', '<button class="botao-texto" data-acao="nova-categoria">Nova</button>')}
-    <p class="explica">Poucas categorias, e o nome do lançamento faz o segundo nível. As categorias valem para os dois.</p>
+    <p class="explica">Poucas categorias, e o nome do lançamento diz o detalhe. Elas valem para os dois.</p>
     ${bloco('despesa')}${bloco('receita')}</div>`;
 }
 
@@ -29,7 +29,7 @@ function folhaCategoria(app, nome) {
   app.abrirFolha({
     manter: true,
     html: `<div><h2>${esc(nome)}</h2><p class="lbl">${c.tipo} · ${usos === 1 ? '1 lançamento' : usos + ' lançamentos'}</p></div>
-      <label class="campo-coluna" style="padding:0"><span class="lbl">Novo nome, troca em todas as linhas</span><input class="entrada" data-folha="nome" value="${esc(nome)}" autocomplete="off"></label>
+      <label class="campo-coluna"><span class="lbl">Novo nome, troca em todas as linhas</span><input class="entrada" data-folha="nome" value="${esc(nome)}" autocomplete="off"></label>
       <p class="erro-texto" data-folha="erro"></p>
       <button class="botao medio" data-acao="renomear">Renomear</button>
       ${c.tipo === 'despesa' ? '<button class="botao-borda" data-acao="ver">Ver gastos e orçamento</button>' : ''}
@@ -50,8 +50,8 @@ function folhaCategoria(app, nome) {
       },
       arquivar: () => {
         app.fecharFolha();
-        const b = Dados.linhaDoServidor('categorias', nome) || { nome, tipo: c.tipo };
-        app.salvar([Dados.op.alterar('categorias', nome, Object.assign({}, b, { ativa: c.ativa ? 'não' : 'sim' }), app.grupo())], c.ativa ? 'Categoria arquivada' : 'Categoria de volta');
+        const b = Dados.vista().categorias.find(x => x.nome === nome) || { nome, tipo: c.tipo };
+        app.salvar([Dados.op.alterar('categorias', nome, Object.assign({}, b, { ativa: c.ativa ? 'não' : 'sim' }), app.grupo(), b)], c.ativa ? 'Categoria arquivada' : 'Categoria de volta');
       }
     }
   });
@@ -61,7 +61,7 @@ function folhaNovaCategoria(app) {
   app.abrirFolha({
     manter: true,
     html: `<h2>Nova categoria</h2>
-      <div class="seg pequeno" role="group"><button data-acao="t" data-valor="despesa" aria-pressed="true">Despesa</button><button data-acao="t" data-valor="receita" aria-pressed="false">Receita</button></div>
+      <div class="seg" role="group"><button data-acao="t" data-valor="despesa" aria-pressed="true">Despesa</button><button data-acao="t" data-valor="receita" aria-pressed="false">Receita</button></div>
       <input class="entrada" data-folha="nome" placeholder="Nome" autocomplete="off">
       <p class="erro-texto" data-folha="erro"></p>
       <button class="botao" data-acao="criar">Criar</button>`,
@@ -89,10 +89,10 @@ function cadastro(app) {
   const contas = ctx.listaContas.slice().sort((a, b) => (b.ativa - a.ativa) || a.nome.localeCompare(b.nome, 'pt-BR'));
   const cartoes = ctx.listaCartoes.slice().sort((a, b) => (b.ativo - a.ativo) || a.nome.localeCompare(b.nome, 'pt-BR'));
   return `<div class="tela sem-barra">${topoVolta('Contas e cartões', 'mais')}
-    <div class="grupo"><div class="linha"><p class="lbl forte" style="padding-left:4px">Contas</p><button class="botao-texto" data-acao="ir" data-rota="conta/nova">Nova conta</button></div>
-      <div class="lista">${contas.map(c => `<button class="item" data-acao="ir" data-rota="conta/${encodeURIComponent(c.nome)}"><span class="meio"><span class="nome">${esc(c.nome)}${c.ativa ? '' : '<span class="tag">arquivada</span>'}</span><span class="lbl">${esc(c.tipo)} · ${esc(c.dono)}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('') || '<p class="vazio" style="padding:12px 14px">Nenhuma conta ainda.</p>'}</div></div>
-    <div class="grupo"><div class="linha"><p class="lbl forte" style="padding-left:4px">Cartões</p><button class="botao-texto" data-acao="ir" data-rota="cartao/novo">Novo cartão</button></div>
-      <div class="lista">${cartoes.map(c => `<button class="item" data-acao="ir" data-rota="cartao/${encodeURIComponent(c.nome)}"><span class="meio"><span class="nome">${esc(c.nome)}${c.ativo ? '' : '<span class="tag">arquivado</span>'}</span><span class="lbl">${esc(c.dono)} · fecha ${c.fechamento}, vence ${c.vencimento}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('') || '<p class="vazio" style="padding:12px 14px">Nenhum cartão ainda.</p>'}</div></div>
+    <div class="grupo"><div class="linha"><p class="lbl forte">Contas</p><button class="botao-texto" data-acao="ir" data-rota="conta/nova">Nova conta</button></div>
+      <div class="lista">${contas.map(c => `<button class="item" data-acao="ir" data-rota="conta/${encodeURIComponent(c.nome)}">${bolaDaConta(c)}<span class="meio"><span class="nome">${esc(c.nome)}${c.ativa ? '' : '<span class="tag">arquivada</span>'}</span><span class="lbl">${esc(c.tipo)} · ${esc(c.dono)}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('') || '<p class="vazio">Nenhuma conta ainda.</p>'}</div></div>
+    <div class="grupo"><div class="linha"><p class="lbl forte">Cartões</p><button class="botao-texto" data-acao="ir" data-rota="cartao/novo">Novo cartão</button></div>
+      <div class="lista">${cartoes.map(c => `<button class="item" data-acao="ir" data-rota="cartao/${encodeURIComponent(c.nome)}">${bolaDaConta(c)}<span class="meio"><span class="nome">${esc(c.nome)}${c.ativo ? '' : '<span class="tag">arquivado</span>'}</span><span class="lbl">${esc(c.dono)} · fecha ${c.fechamento}, vence ${c.vencimento}</span></span><span class="chevron">${ICONE.chevron}</span></button>`).join('') || '<p class="vazio">Nenhum cartão ainda.</p>'}</div></div>
     <p class="explica">Toda conta e todo cartão têm um dono só. Arquivar tira das listas e guarda o histórico.</p></div>`;
 }
 
@@ -126,7 +126,7 @@ function formConta(app, ehCartao) {
     campos = `
       <div class="campo"><span class="rot">Nome</span><input class="texto" data-campo="nome" value="${esc(f.nome)}" placeholder="Inter Eduardo"></div>
       <div class="campo"><span class="rot">Tipo</span><div class="pilulas"><button class="pilula" data-acao="tipo" data-valor="conta corrente" aria-pressed="${f.tipo === 'conta corrente'}">Conta corrente</button><button class="pilula" data-acao="tipo" data-valor="VR" aria-pressed="${f.tipo === 'VR'}">VR</button><button class="pilula" data-acao="tipo" data-valor="Reserva" aria-pressed="${f.tipo === 'Reserva'}">Reserva</button></div></div>
-      ${f.tipo === 'Reserva' ? '<p class="lbl" style="padding:10px 14px;border-bottom:1px solid var(--linha)">Para a reserva de emergência e os investimentos. Recebe transferências e fica fora do Saldo, da tela Contas e do gráfico.</p>' : ''}
+      ${f.tipo === 'Reserva' ? '<p class="nota-campo">Para a reserva de emergência e os investimentos. Recebe transferências e fica fora do Saldo, da tela Contas e do gráfico.</p>' : ''}
       <div class="campo"><span class="rot">Dono</span><div class="pilulas">${R.PESSOAS.map(p => `<button class="pilula" data-acao="dono" data-valor="${p}" aria-pressed="${f.dono === p}">${p}</button>`).join('')}</div></div>
       <div class="campo"><span class="rot">Saldo inicial</span>${campoValor({ classe: 'texto num', atributos: 'data-campo="saldoInicial"', valor: f.saldoInicial, negativo: f.tipo !== 'Reserva' })}</div>
       <label class="campo"><span class="rot">Data do saldo inicial</span><span class="val"><span>${dataBR(f.dataSaldo)}</span><span class="ajuda">o saldo vale para o começo deste dia</span></span><input class="sobre" type="date" data-campo="dataSaldo" value="${esc(f.dataSaldo)}"></label>
@@ -134,8 +134,8 @@ function formConta(app, ehCartao) {
   }
   return `<div class="tela sem-barra">${topoVolta(nova ? (ehCartao ? 'Novo cartão' : 'Nova conta') : (ehCartao ? 'Cartão' : 'Conta'), 'cadastro')}
     ${f.erro ? `<p class="erro-texto">${esc(f.erro)}</p>` : ''}
-    <div class="form branco">${campos}</div>
-    ${nova ? '' : '<p class="explica">Mudar o nome troca em todos os lançamentos e recorrências.</p>'}
+    <div class="form">${campos}</div>
+    ${nova ? '' : `<p class="explica">Mudar o nome troca em todos os lançamentos e recorrências.${ehCartao ? ' Fechamento e vencimento novos valem para as próximas compras, e as que já foram lançadas continuam na fatura em que estão.' : ''}</p>`}
   </div><div class="rodape-fixo"><div><button class="botao" data-acao="salvar-cadastro" data-cartao="${ehCartao ? 1 : 0}">Salvar</button></div></div>`;
 }
 
@@ -168,7 +168,7 @@ function salvarCadastro(app, ehCartao) {
   else {
     // Primeiro os outros campos, com o nome que a planilha conhece, e só depois o
     // nome novo: o script confere as duas mudanças antes de gravar a primeira.
-    ops.push(Dados.op.alterar(aba, antigo, Object.assign({}, f.original, dados, { nome: antigo }), g));
+    ops.push(Dados.op.alterar(aba, antigo, Object.assign({}, f.original, dados, { nome: antigo }), g, f.original));
     if (nome !== antigo) ops.push(Dados.op.renomear(aba, antigo, nome, g));
   }
   app.salvar(ops, 'Salvo');
@@ -186,30 +186,36 @@ function configuracoes(app) {
       guardaE: String(cfg.guarda.Eduardo).replace('.', ','), guardaG: String(cfg.guarda.Geovana).replace('.', ','),
       divida: paraCampo(Math.abs(cfg.dividaInicial)), quemDeve: cfg.dividaInicial < 0 ? 'Eduardo' : 'Geovana', erro: ''
     };
+    app.formCfg.inicial = valoresDaConfig(app.formCfg);
   }
   const f = app.formCfg;
   return `<div class="tela sem-barra">${topoVolta('Configurações', 'mais')}
     ${f.erro ? `<p class="erro-texto">${esc(f.erro)}</p>` : ''}
-    <div class="form branco">
+    <div class="form">
       <div class="campo"><span class="rot">Divisão padrão<br><span class="lbl">% do Eduardo no que é dos dois</span></span><input class="texto num" inputmode="decimal" data-campo="divisao" value="${esc(f.divisao)}"></div>
     </div>
     <p class="explica">A divisão padrão vale para os lançamentos novos. O que já foi lançado guarda a própria divisão.</p>
-    <div class="form branco">
+    <div class="form">
       <div class="campo"><span class="rot">O Eduardo guarda<br><span class="lbl">% do que recebe, sem o VR</span></span><input class="texto num" inputmode="decimal" data-campo="guardaE" value="${esc(f.guardaE)}"></div>
       <div class="campo"><span class="rot">A Geovana guarda<br><span class="lbl">% do que recebe, sem o VR</span></span><input class="texto num" inputmode="decimal" data-campo="guardaG" value="${esc(f.guardaG)}"></div>
     </div>
     <p class="explica">A previsão do saldo já tira essa parte de cada mês, menos o que vocês já transferiram para uma conta do tipo Reserva. Com 0, nada é tirado.</p>
-    <div class="form branco">
+    <div class="form">
       <label class="campo"><span class="rot">Ponto de partida</span><span class="val"><span>${f.ponto ? dataBR(f.ponto) : 'ainda não feito'}</span></span><input class="sobre" type="date" data-campo="ponto" value="${esc(f.ponto)}"></label>
-      <div class="campo"><span class="rot">Quem devia na troca</span><div class="pilulas">${R.PESSOAS.map(p => `<button class="pilula" data-acao="quem-deve" data-valor="${p}" aria-pressed="${f.quemDeve === p}">${p}</button>`).join('')}</div></div>
+      <div class="campo"><span class="rot">Quem devia</span><div class="pilulas">${R.PESSOAS.map(p => `<button class="pilula" data-acao="quem-deve" data-valor="${p}" aria-pressed="${f.quemDeve === p}">${p}</button>`).join('')}</div></div>
       <div class="campo"><span class="rot">Quanto devia</span>${campoValor({ classe: 'texto num', atributos: 'data-campo="divida"', valor: f.divida })}</div>
     </div>
     <p class="explica">Mude o ponto de partida só se ele foi registrado errado: tudo antes dessa data fica fora dos saldos e da dívida.</p>
-    <div class="form branco">
+    <div class="form">
       <div class="campo"><span class="rot">Neste celular você é</span><span class="val"><span>${esc(app.pessoa)}</span></span></div>
     </div>
     <div class="botoes"><button class="botao-borda" data-acao="trocar-pessoa">Trocar de pessoa</button><button class="botao-borda perigo" data-acao="sair">Sair deste celular</button></div>
   </div><div class="rodape-fixo"><div><button class="botao" data-acao="salvar-config">Salvar</button></div></div>`;
+}
+
+function valoresDaConfig(f) {
+  const divida = lerNumero(f.divida || '0');
+  return { divisaoPadrao: lerNumero(f.divisao), guardaE: lerNumero(f.guardaE), guardaG: lerNumero(f.guardaG), ponto: f.ponto || '', dividaInicial: f.quemDeve === 'Geovana' ? divida : -divida };
 }
 
 function salvarConfig(app) {
@@ -219,7 +225,7 @@ function salvarConfig(app) {
   const guardaE = lerNumero(f.guardaE), guardaG = lerNumero(f.guardaG);
   if ([guardaE, guardaG].some(x => x === null || x < 0 || x > 100)) { f.erro = 'O quanto cada um guarda vai de 0 a 100.'; app.redesenhar(); return; }
   if (divida === null || divida < 0) { f.erro = 'Digite quanto se devia, por exemplo 626,25.'; app.redesenhar(); return; }
-  const valores = { divisaoPadrao: div, guardaE, guardaG, ponto: f.ponto || '', dividaInicial: f.quemDeve === 'Geovana' ? divida : -divida };
+  const valores = valoresDaConfig(f);
   const mudouPonto = !!f.ponto && f.ponto !== app.ctx.config.ponto;
   const g = app.grupo(), ops = [];
   // Só as configurações desta tela; a mensagem de boas-vindas mora só na planilha.
@@ -227,7 +233,8 @@ function salvarConfig(app) {
     const linha = cfgLinhas.find(l => R.mesmoRotulo(l.chave, c.rotulo));
     const dados = { chave: c.rotulo, valor: valores[c.campo], explicacao: linha ? linha.explicacao : c.explicacao };
     if (!linha) ops.push(Dados.op.inserir('configuracoes', dados, g));
-    else if (String(linha.valor) !== String(dados.valor)) ops.push(Dados.op.alterar('configuracoes', linha.chave, dados, g));
+    // Só o que a pessoa mudou aqui: o resto pode ter sido mudado no outro celular.
+    else if (valores[c.campo] !== f.inicial[c.campo] && String(linha.valor) !== String(dados.valor)) ops.push(Dados.op.alterar('configuracoes', linha.chave, dados, g));
   });
   app.salvar(ops, 'Configurações salvas');
   app.formCfg = null;
@@ -268,9 +275,8 @@ export function oferecerDataDasContas(app) {
 function problemas(app) {
   const ps = app.ctx.problemas;
   return `<div class="tela sem-barra">${topoVolta('Problemas da planilha', 'mais')}
-    <p class="explica">Estas linhas ficam fora das contas até serem corrigidas, na planilha ou aqui. As de lançamento, de recorrência e de planejado dá para abrir e corrigir no app.</p>
-    ${ps.length ? `<div class="lista">${ps.map(p => `<button class="item" ${p.aba === 'lancamentos' && p.chave ? `data-acao="abrir-item" data-codigo="${esc(p.chave)}"` : p.aba === 'recorrencias' && p.chave ? `data-acao="ir" data-rota="recorrencia/${esc(p.chave)}"` : p.aba === 'planejados' && p.chave ? `data-acao="ir" data-rota="planejado/${esc(p.chave)}"` : ''}>
-      <span class="meio"><span class="nome">${esc(p.nome || p.chave || '(sem nome)')}</span><span class="lbl">aba ${esc(NOMES_ABAS[p.aba])}, linha ${p.linha || '?'}: ${esc(p.motivos.join('; '))}</span></span></button>`).join('')}</div>` : '<p class="vazio">Nenhum problema. Tudo o que está na planilha entra nas contas.</p>'}
+    ${ps.length ? `<p class="explica">Estas linhas ficam fora das contas até serem corrigidas, na planilha ou aqui. As de lançamento, de recorrência e de planejado dá para abrir e corrigir no app.</p><div class="lista">${ps.map(p => `<button class="item" ${p.aba === 'lancamentos' && p.chave ? `data-acao="abrir-item" data-codigo="${esc(p.chave)}"` : p.aba === 'recorrencias' && p.chave ? `data-acao="ir" data-rota="recorrencia/${esc(p.chave)}"` : p.aba === 'planejados' && p.chave ? `data-acao="ir" data-rota="planejado/${esc(p.chave)}"` : ''}>
+      <span class="bola problema" aria-hidden="true">${ICONE.alerta}</span><span class="meio"><span class="nome">${esc(p.nome || p.chave || '(sem nome)')}</span><span class="lbl">aba ${esc(NOMES_ABAS[p.aba])}, linha ${p.linha || '?'}: ${esc(p.motivos.join('; '))}</span></span></button>`).join('')}</div>` : nadaAqui(ICONE.conferido, 'Nenhum problema. Tudo o que está na planilha entra nas contas.')}
   </div>`;
 }
 
@@ -301,7 +307,7 @@ export function aoDigitar(app, alvo, ev) {
 export const acoes = {
   categoria(app, alvo) { folhaCategoria(app, alvo.dataset.nome); },
   'nova-categoria'(app) { folhaNovaCategoria(app); },
-  dono(app, alvo) { app.formCad.dono = alvo.dataset.valor; app.formCad.contaPaga = ''; app.redesenhar(); },
+  dono(app, alvo) { if (app.formCad.dono === alvo.dataset.valor) return; app.formCad.dono = alvo.dataset.valor; app.formCad.contaPaga = ''; app.redesenhar(); },
   tipo(app, alvo) { app.formCad.tipo = alvo.dataset.valor; app.redesenhar(); },
   ativo(app) { const f = app.formCad; if ('ativo' in f) f.ativo = !f.ativo; else f.ativa = !f.ativa; app.redesenhar(); },
   'salvar-cadastro'(app, alvo) { salvarCadastro(app, alvo.dataset.cartao === '1'); },

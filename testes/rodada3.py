@@ -2,7 +2,7 @@
 # escuro, filtros numa linha, folhas que fecham arrastando, atalhos da divisão,
 # erro no campo, boas-vindas, atalho do ícone e a divisão padrão que valia errado.
 # Precisa do servidor local: node testes/servidor-local.js
-import sys, os, json, urllib.request
+import sys, os, re, json, urllib.request
 from playwright.sync_api import sync_playwright
 
 BASE = 'http://localhost:8787/index.html?script=http://localhost:8787/exec'
@@ -100,10 +100,11 @@ with sync_playwright() as pw:
     ok(edu.query_selector('.mini-carregando') is None, 'automática: o círculo pequeno some no fim')
     teste('atraso', {'ms': 300})
 
-    # Filtros numa linha só, rolando para o lado.
+    # Tudo, Entradas e Saídas numa linha só; a busca e o Filtrar na de baixo.
     edu.evaluate('location.hash = "#/lancamentos"'); edu.wait_for_timeout(400)
-    tops = edu.eval_on_selector_all('.chips .chip', 'es => es.map(e => Math.round(e.getBoundingClientRect().top))')
-    ok(len(set(tops)) == 1, 'Lançamentos: os filtros ficam numa linha só')
+    linhas_de = lambda sel: edu.eval_on_selector_all(sel, 'es => es.map(e => Math.round(e.getBoundingClientRect().top))')
+    tops, busca = linhas_de('.quais button'), linhas_de('.procura > *')
+    ok(len(tops) == 3 and len(set(tops)) == 1 and len(busca) == 2 and len(set(busca)) == 1, 'Lançamentos: as três abas ficam numa linha só, e a busca e o Filtrar em outra')
     edu.screenshot(path=f'{SAIDA}/04-lancamentos.png')
 
     # Folha que fecha arrastando para baixo.
@@ -141,7 +142,7 @@ with sync_playwright() as pw:
     edu.click('[data-acao="salvar-config"]'); edu.wait_for_timeout(1500)
     edu.click('.barra .mais'); edu.wait_for_selector('[data-campo="valor"]')
     edu.click('[data-acao="dequem"][data-valor="Casal"]'); edu.wait_for_timeout(200)
-    ok('60% Eduardo' in edu.inner_text('#app'), 'Configurações: a divisão padrão de 60% passa a valer no lançamento novo')
+    ok('60% do Eduardo' in edu.inner_text('#app'), 'Configurações: a divisão padrão de 60% passa a valer no lançamento novo')
     edu.click('[data-acao="fechar"]'); edu.wait_for_timeout(300)
     edu.evaluate('location.hash = "#/configuracoes"'); edu.wait_for_timeout(400)
     edu.fill('[data-campo="divisao"]', '50'); edu.dispatch_event('[data-campo="divisao"]', 'input')
@@ -176,8 +177,9 @@ with sync_playwright() as pw:
     cD, esc = celular(nav, 'Eduardo', esquema='dark')
     entrar(esc)
     fundo = esc.evaluate('getComputedStyle(document.body).backgroundColor')
-    cartao = esc.eval_on_selector('[aria-label="Saldo"]', 'e => getComputedStyle(e).backgroundColor')
-    ok(fundo == 'rgb(14, 17, 16)' and cartao == 'rgb(25, 30, 28)', f'modo escuro: fundo e cartões escuros ({fundo}, {cartao})')
+    papel, ceu = esc.eval_on_selector('.papel', 'e => getComputedStyle(e).backgroundColor'), esc.eval_on_selector('[aria-label="Saldo"]', 'e => getComputedStyle(e).backgroundImage')
+    escuro = lambda cor: max(int(n) for n in re.findall(r'\d+', cor)[:3]) < 60
+    ok(escuro(fundo) and escuro(papel) and escuro(ceu), f'modo escuro: fundo, papel e céu escuros ({fundo}, {papel}, {ceu[:40]})')
     esc.screenshot(path=f'{SAIDA}/08-escuro-inicio.png')
     esc.evaluate('location.hash = "#/contas"'); esc.wait_for_timeout(400); esc.screenshot(path=f'{SAIDA}/09-escuro-contas.png')
     esc.click('.barra .mais'); esc.wait_for_selector('[data-campo="valor"]'); esc.wait_for_timeout(300); esc.screenshot(path=f'{SAIDA}/10-escuro-lancar.png')

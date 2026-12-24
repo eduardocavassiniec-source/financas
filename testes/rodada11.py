@@ -129,6 +129,9 @@ def cent(txt):
     m = re.search(r'(-?)R\$\s*([\d.]+),(\d\d)', txt)
     return (-1 if m.group(1) else 1) * (int(m.group(2).replace('.', '')) * 100 + int(m.group(3)))
 
+def dinheiro(c):
+    return ('-' if c < 0 else '') + 'R$ ' + f'{abs(c) / 100:,.2f}'.replace(',', ' ').replace('.', ',').replace(' ', '.')
+
 # Digita no teclado, tecla por tecla, e devolve o que o campo mostrou a cada uma.
 def digitar(p, sel, teclas):
     vistos = []
@@ -156,17 +159,26 @@ def cursor(p, sel):
     return p.evaluate('s => { const e = document.querySelector(s); return [e.selectionStart, e.selectionEnd, e.value.length]; }', sel)
 
 def saldo_hoje(p):
-    ir(p, 'inicio'); return cent(p.inner_text('[aria-label="Saldo"] .lin .hoje'))
+    ir(p, 'inicio'); return cent(re.search(r'Hoje há (-?R\$\s*[\d.,]+)', p.inner_text('.no-ceu .sub')).group(1))
 
 def fim_do_mes(p):
-    ir(p, 'inicio'); return cent(p.inner_text('[aria-label="Saldo"] .lin .fim'))
+    ir(p, 'inicio'); return cent(p.inner_text('.no-ceu .numero'))
+
+# O que Contas diz sobre o fim do mês do Início.
+def nota_da_previsao(p):
+    ir(p, 'contas'); e = p.query_selector('[aria-label="Contas"] > p.lbl'); t = ' '.join(e.inner_text().split()) if e else ''
+    ir(p, 'inicio'); return t
+
+# O valor do Lançar com o sinal que aparece do lado de fora do campo: "+ R$ 50,00".
+def com_sinal(p, visto=None):
+    s = p.query_selector('.valor-grande .sinal'); return (s.inner_text() + ' ' if s else '') + (visto or p.input_value(VAL))
 
 # Um dicionário por mês: o saldo e o que entra, sai e é guardado.
 def meses_da_tela(p):
     res = {}
     for b in p.query_selector_all('[data-acao="abrir-mes"]'):
         t = b.query_selector('.lin-mes-es').inner_text().replace('\xa0', ' ')
-        parte = lambda nome: cent(re.search(nome + r' (R\$ [\d.,]+)', t).group(1)) if nome + ' ' in t else 0
+        parte = lambda nome: cent('R$ ' + re.search(nome + r'\s+([\d.]+,\d\d)', t).group(1)) if re.search(nome + r'\s', t) else 0
         res[b.get_attribute('data-mes')] = {'saldo': cent(b.query_selector('.num').inner_text()), 'entra': parte('entra'), 'sai': parte('sai'), 'guarda': parte('guarda')}
     return res
 
@@ -211,7 +223,7 @@ def parte_valor(nav):
         e.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }""")
     ok(p.input_value(VAL) == 'R$ 1.234,56', 'colar 1.234,56')
     p.keyboard.press('Control+a'); p.keyboard.type('4590')
-    p.fill('[data-campo="nome"]', 'Padaria'); p.select_option('[data-campo="categoria"]', 'Alimentação'); p.select_option('[data-campo="conta"]', CE); p.wait_for_timeout(200)
+    p.fill('[data-campo="nome"]', 'Padaria'); p.click('.cat-op[data-nome="Alimentação"]'); p.select_option('[data-campo="conta"]', CE); p.wait_for_timeout(200)
     ok(p.input_value(VAL) == 'R$ 45,90', 'marcar tudo e digitar troca o valor, e a tela redesenhada continua com ele')
     # Porcentagem: número comum, que abre marcado.
     p.click('[data-acao="divisao"]'); p.wait_for_timeout(350)
@@ -236,18 +248,19 @@ def parte_valor(nav):
         ok(digitar(p, VAL, '<<') == ['11,00', '1,10'], 'segundo toque: apaga só os últimos números')
     else: ok(False, f'a recorrência voltou com outro valor ({p.input_value(VAL)})')
     p.evaluate('history.back()'); p.wait_for_timeout(400)
-    if p.query_selector('.folha'): p.click('.folha .botao, .folha .botao-borda.perigo'); p.wait_for_timeout(300)
+    if p.query_selector('.folha'): p.click('.folha [data-acao="sair"]'); p.wait_for_timeout(300)
 
     # Estorno: o sinal fica, mesmo digitando por cima ou apagando tudo.
     ir(p, 'lancamentos'); p.click('.lista [data-acao="abrir-item"]:has-text("Pizzaria")'); p.wait_for_timeout(350)
     p.click('.folha [data-acao="estornar"]'); p.wait_for_timeout(500)
-    ok(p.input_value(VAL) == '-R$ 420,00', f'estorno abre com o valor da compra, negativo ({p.input_value(VAL)})')
+    ok(com_sinal(p) == '+ R$ 420,00', f'estorno abre com o valor da compra, entrando ({com_sinal(p)})')
     tocar(p, VAL)
     v = digitar(p, VAL, '5000')
-    ok(v[0] == '-R$ 0,05' and v[-1] == '-R$ 50,00', f'digitar por cima mantém o menos ({v})')
-    ok(digitar(p, VAL, '<<<<300')[-1] == '-R$ 3,00', 'apagar até o zero e digitar de novo também')
+    ok(v[0] == 'R$ 0,05' and com_sinal(p) == '+ R$ 50,00', f'digitar por cima mantém o sinal ({v}, {com_sinal(p)})')
+    digitar(p, VAL, '<<<<300')
+    ok(com_sinal(p) == '+ R$ 3,00', f'apagar até o zero e digitar de novo também ({com_sinal(p)})')
     digitar(p, VAL, '0')
-    p.click('[data-acao="salvar"]'); salvar_e_esperar(p)
+    p.click('[data-acao="mandou"][data-valor="nao"]'); p.wait_for_timeout(200); p.click('[data-acao="salvar"]'); salvar_e_esperar(p)
     ok([l['valor'] for l in lancs('Pizzaria')] == [420, -30], f"planilha: estorno de -30 ({[l['valor'] for l in lancs('Pizzaria')]})")
 
     # Saldo que pode ser negativo: o botão faz o sinal.
@@ -330,13 +343,13 @@ def parte_teclado(nav):
 def parte_grafico(nav):
     c, p = celular(nav)
     n = lambda sel: len(p.query_selector_all(sel))
-    ok(n('.quadro-ano .lt-col') == 13 and n('.quadro-ano .lt-col.passado') == 1, 'Início: 13 meses, de nov/2026 à última parcela, em nov/2027, e um já aconteceu')
-    ok(T(p, '.quadro-ano').startswith('Mês a mês'), 'Início: o quadro se chama Mês a mês')
-    cheia, clara = p.evaluate("""() => ['.lt-col.passado .lt-barra', '.lt-col:not(.passado) .lt-barra'].map(s => getComputedStyle(document.querySelector('.quadro-ano ' + s)).backgroundColor)""")
-    ok(cheia != clara, f'barra cheia no que aconteceu, clara na previsão ({cheia} e {clara})')
+    ok(n('.mes-col') == 13 and n('.mes-col.passado') == 1, 'Início: o morro tem 13 meses, de nov/2026 à última parcela, em nov/2027, e um já aconteceu')
+    ok(p.get_attribute('.meses', 'aria-label') == 'Mês a mês' and p.get_attribute('.mes-col[data-mes="2026-12"]', 'aria-pressed') == 'true', 'Início: o morro se chama Mês a mês, com dezembro marcado')
+    cheia, clara = p.evaluate("""() => ['.trilha:not(.prevista)', '.trilha.prevista'].map(s => getComputedStyle(document.querySelector('.morro ' + s)).strokeDasharray)""")
+    ok(cheia == 'none' and clara != 'none', f'trilha cheia no que aconteceu, pontilhada na previsão ({cheia} e {clara})')
     fim = fim_do_mes(p)
     foto(p, '02-inicio', True)
-    p.click('.quadro-ano'); p.wait_for_timeout(500)
+    p.click('.no-ceu[data-rota="linha-do-tempo"]'); p.wait_for_timeout(500)
     m = meses_da_tela(p)
     ok(list(m)[0] == '2026-11' and list(m)[-1] == '2027-11' and len(m) == 13, 'tela: de nov/2026 a nov/2027')
     ok(fecha(m, 580000) <= 1, f'cada mês fecha: começa no anterior, mais entra, menos sai, menos guarda (diferença {fecha(m, 580000)})')
@@ -349,12 +362,12 @@ def parte_grafico(nav):
     ok(p.evaluate("(() => { const r = document.querySelector('.lt-rola'); return r.scrollWidth <= r.clientWidth + 1; })()"), '13 meses cabem sem deslizar')
     foto(p, '03-mes-a-mes', True)
     p.click('[data-acao="lt-mes"][data-mes="2026-11"]'); p.wait_for_timeout(250)
-    cab = T(p, '.lt-cab .direita')
+    cab = T(p, '.lt-cab')
     ok('fim de nov/2026' in cab and 'previsto' not in cab and cent(cab) == 949000, f'tocar em novembro mostra o que foi ({cab!r})')
     p.click('[data-acao="lt-mes"][data-mes="2027-02"]'); p.wait_for_timeout(250)
-    ok('fim de fev/2027, previsto' in T(p, '.lt-cab .direita'), 'num mês futuro, diz que é previsto')
+    ok('fim de fev/2027, previsto' in T(p, '.lt-cab'), 'num mês futuro, diz que é previsto')
     p.click('[data-acao="abrir-mes"][data-mes="2026-11"]'); p.wait_for_timeout(500)
-    ok('Novembro 2026' in T(p, '.mes-nav') and cent(T(p, '[aria-label="Saldo"]')) == 949000, 'abrir novembro leva ao Início de novembro, com o mesmo saldo')
+    ok('Novembro' in T(p, '.mes-nav') and 'Vocês fecharam novembro com' in T(p, '.no-ceu') and cent(T(p, '.no-ceu .numero')) == 949000, 'abrir novembro leva ao Início de novembro, com o mesmo saldo')
 
     # Visão Eu: os dois somados dão o casal.
     ir(p, 'inicio'); p.click('.mes-nav [data-delta="1"]'); p.wait_for_timeout(300); p.click('[data-acao="visao"][data-valor="eu"]'); p.wait_for_timeout(300)
@@ -362,7 +375,7 @@ def parte_grafico(nav):
     c2, g_ = celular(nav, 'Geovana'); g_.click('[data-acao="visao"][data-valor="eu"]'); g_.wait_for_timeout(300); ir(g_, 'linha-do-tempo'); g = meses_da_tela(g_); c2.close()
     ok(all(abs(e[k]['saldo'] + g[k]['saldo'] - m[k]['saldo']) <= 2 for k in m if k in e and k in g), 'Eduardo mais Geovana dá o casal em todo mês')
     ok([e['2027-01']['guarda'], g['2027-01']['guarda']] == [100000, 80000], f"guarda de cada um: 20% de 5.000 e de 4.000 ({e['2027-01']['guarda']}, {g['2027-01']['guarda']})")
-    nota = T(p, '[aria-label="Saldo mês a mês"]')
+    p.click('.como-ler summary'); p.wait_for_timeout(150); nota = T(p, '.como-ler')
     ok('do mês atual em diante, o que um deve ao outro entra como acertado' in nota and 'o que você guarda' in nota, 'Eu: a nota do acerto e do que a pessoa guarda')
     c.close()
 
@@ -418,11 +431,13 @@ def parte_meses(nav):
         r = pedir({'acao': 'gravar', 'grupos': {}, 'ops': [op]}); assert not r['conflitos'], r
         fp = next(x['_fp'] for x in abas()['planejados'] if x['codigo'] == 'PLANOLONGE')
         c, p = celular(nav, 'Eduardo', 360, n == 50)
-        r = p.evaluate("""() => { const b = [...document.querySelectorAll('.quadro-ano .lt-barra')].map(e => e.getBoundingClientRect());
-            return { meses: document.querySelectorAll('.quadro-ano .lt-col').length, pagina: document.documentElement.scrollWidth, larg: Math.min(...b.map(x => x.width)), alt: Math.min(...b.map(x => x.height)),
+        r = p.evaluate("""() => { const b = [...document.querySelectorAll('.mes-col')].map(e => e.getBoundingClientRect()), d = document.querySelector('.mes-col[aria-pressed="true"]').getBoundingClientRect();
+            return { meses: b.length, pagina: document.documentElement.scrollWidth, larg: Math.min(...b.map(x => x.width)), alt: Math.min(...b.map(x => x.height)), casa: d.left >= 0 && d.right <= 360,
                 vao: Math.min(...b.slice(1).map((x, i) => x.left - b[i].right)) }; }""")
-        ok(r['meses'] == n and r['pagina'] <= 360 and r['larg'] >= 3 and r['alt'] >= 2 and r['vao'] >= 1, f'{n} meses, 360: no Início, todas as barras aparecem e nenhuma encosta na outra ({r})')
-        ok(p.evaluate(VAO, '.quadro-ano') >= 2, f"{n} meses, 360: os nomes dos meses não se encostam no Início ({p.evaluate(VAO, '.quadro-ano'):.1f}px)")
+        ok(r['meses'] == n and r['pagina'] <= 360 and r['larg'] >= 24 and r['alt'] >= 40 and r['vao'] >= -.5 and r['casa'], f'{n} meses, 360: no Início, cada mês tem o seu botão, do tamanho de um dedo, e dezembro está à vista ({r})')
+        vao = p.evaluate("""() => { const r = [...document.querySelectorAll('.mes-col > span')].map(e => { const g = document.createRange(); g.selectNodeContents(e); return g.getBoundingClientRect(); });
+            return Math.min(...r.slice(1).map((x, i) => x.left - r[i].right)); }""")
+        ok(vao >= 2, f'{n} meses, 360: os nomes dos meses não se encostam no Início ({vao:.1f}px)')
         foto(p, f'40-inicio-{n}-meses', True)
         ir(p, 'linha-do-tempo')
         r = p.evaluate("(() => { const r = document.querySelector('.lt-rola'); return r.scrollWidth - r.clientWidth; })()")
@@ -440,8 +455,8 @@ def parte_meses(nav):
 def parte_reserva(nav):
     c, p = celular(nav)
     antes = saldo_hoje(p), fim_do_mes(p)
-    nota = T(p, '[aria-label="Saldo"] .nota-previsao')
-    ok(nota == 'O fim do mês já tira R$ 1.800,00 que vocês ainda vão guardar.', f'Saldo: a nota diz quanto falta guardar ({nota!r})')
+    nota = nota_da_previsao(p)
+    ok(nota == f'O Início mostra {dinheiro(antes[1])} porque também tira R$ 1.800,00 que vocês ainda vão guardar.', f'Contas: a nota diz quanto falta guardar ({nota!r})')
     ir(p, 'conta/nova')
     p.fill('[data-campo="nome"]', 'Emergência'); p.click('[data-acao="tipo"][data-valor="Reserva"]'); p.wait_for_timeout(200)
     ok('Para a reserva de emergência e os investimentos' in T(p, '#app') and not p.query_selector('[data-sinal]'), 'cadastro: o tipo Reserva se explica')
@@ -464,12 +479,12 @@ def parte_reserva(nav):
     tocar(p, VAL); digitar(p, VAL, '60000'); foto(p, '11-transferir')
     p.click('[data-acao="salvar"]'); salvar_e_esperar(p)
     ok((saldo_hoje(p), fim_do_mes(p)) == (antes[0] - 60000, antes[1]), 'guardei 600: sai do saldo de hoje, e o fim do mês continua, porque já contava')
-    nota = T(p, '[aria-label="Saldo"] .nota-previsao')
+    nota = nota_da_previsao(p)
     ok('R$ 1.200,00 que vocês ainda vão guardar' in nota, f'a nota passa para o que falta ({nota!r})')
     ir(p, 'linha-do-tempo'); m = meses_da_tela(p)
     ok(m['2026-12']['guarda'] == 180000 and fecha(m, 580000) <= 1, f"dezembro guarda 600 que foram mais 1.200 que faltam ({m['2026-12']})")
     r = T(p, '[aria-label="Saldo de cada mês"]')
-    ok('guarda R$ 1.800,00' in r, 'na lista, o guarda aparece com nome próprio')
+    ok(re.search(r'guarda\s+1\.800,00', r), 'na lista, o guarda aparece com nome próprio')
     # Mudar a porcentagem.
     ir(p, 'configuracoes')
     tocar(p, '[data-campo="guardaE"]'); p.keyboard.type('30'); tocar(p, '[data-campo="guardaG"]'); p.keyboard.type('0')
@@ -496,7 +511,7 @@ def parte_reserva(nav):
     ops = [{'aba': 'contas', 'tipo': 'alterar', 'chave': x['nome'], 'dados': dict(x, ativa='não'), 'fp': x['_fp'], 'grupo': 'z'} for x in abas()['contas'] if x['tipo'] != 'Reserva']
     pedir({'acao': 'gravar', 'ops': ops, 'grupos': {}})
     c, p = celular(nav)
-    ok(p.query_selector('[aria-label="Saldo"]') is None and p.query_selector('.quadro-ano') is None, 'só com reservas em uso, o Início não mostra Saldo vazio nem gráfico')
+    ok('Sem conta corrente cadastrada' in T(p, '.no-ceu') and p.query_selector('.no-ceu .numero') is None and p.query_selector('.mes-col') is None, 'só com reservas em uso, o Início não mostra saldo vazio nem o morro dos meses')
     ir(p, 'contas'); ok('Nenhuma conta corrente ou VR' in T(p, '#app'), 'e Contas diz que não há conta corrente ou VR')
     c.close()
 
@@ -568,8 +583,8 @@ def parte_recorrencia(nav):
 def parte_volta(nav):
     c, p = celular(nav)
     antes = saldo_hoje(p)
-    resumo = T(p, '[aria-label="Resumo do mês"]')
-    rec_antes = cent(resumo.split('Receitas')[1]); g_antes = cent(resumo.split('Gastos')[1])
+    entrou = lambda: cent(p.inner_text('.entrou-saiu p:first-child strong')); gastos = lambda: cent(p.inner_text('[aria-label="Gastos por categoria"] .titulo-lado .num'))
+    rec_antes, g_antes = entrou(), gastos()
     p.click('[data-acao="lancar"]'); p.wait_for_timeout(400)
     ok(p.query_selector('[data-acao="volta"]') is None, 'em Despesa, as opções de Receita não aparecem')
     p.click('[data-acao="tipo"][data-valor="receita"]'); p.wait_for_timeout(300)
@@ -579,18 +594,18 @@ def parte_volta(nav):
     ok(p.get_attribute('[data-acao="tipo"][data-valor="receita"]', 'aria-pressed') == 'true', 'Receita continua marcada')
     p.click('[data-acao="salvar"]'); p.wait_for_timeout(300)
     ok(p.query_selector('.folha') is None and not lancs('Racha da pizza'), 'sem nome e categoria, não salva')
-    p.fill('[data-campo="nome"]', 'Racha da pizza'); p.select_option('[data-campo="categoria"]', 'Alimentação'); p.wait_for_timeout(250)
-    ok('Salário' not in p.inner_html('[data-campo="categoria"]'), 'a categoria é de gasto')
+    p.fill('[data-campo="nome"]', 'Racha da pizza'); p.click('.cat-op[data-nome="Alimentação"]'); p.wait_for_timeout(250)
+    ok(p.query_selector('.cat-op[data-nome="Salário"]') is None, 'a categoria é de gasto')
+    p.click('[data-acao="mandou"][data-valor="nao"]'); p.wait_for_timeout(250)
     foto(p, '30-recebi-de-volta', True)
     p.click('[data-acao="salvar"]'); salvar_e_esperar(p)
     l = lancs('Racha da pizza')
     ok(len(l) == 1 and [l[0]['tipo'], l[0]['valor'], l[0]['parteE'], l[0]['parteG'], l[0]['deQuem'], l[0]['conta']] == ['despesa', -180, -90, -90, 'Casal', CE], f'planilha: despesa de -180, metade de cada um ({l})')
     ok(saldo_hoje(p) == antes + 18000, 'o dinheiro entrou na conta')
-    resumo = T(p, '[aria-label="Resumo do mês"]')
-    ok(cent(resumo.split('Receitas')[1]) == rec_antes and cent(resumo.split('Gastos')[1]) == g_antes - 18000, 'os gastos do mês caem 180 e as receitas não mudam')
+    ok(entrou() == rec_antes and gastos() == g_antes - 18000, 'os gastos do mês caem 180 e as receitas não mudam')
     ir(p, 'lancamentos'); p.click('.lista [data-acao="abrir-item"]:has-text("Racha da pizza")'); p.wait_for_timeout(350)
     p.click('.folha [data-acao="editar"], .folha [data-acao="editar-linha"]'); p.wait_for_timeout(500)
-    ok(p.input_value(VAL) == '-R$ 180,00', f'ao editar, aparece como o estorno que é ({p.input_value(VAL)})')
+    ok(com_sinal(p) == '+ R$ 180,00', f'ao editar, aparece como o estorno que é ({com_sinal(p)})')
     tocar(p, VAL); digitar(p, VAL, '20000'); p.click('[data-acao="salvar"]'); salvar_e_esperar(p)
     ok([x['valor'] for x in lancs('Racha da pizza')] == [-200], 'editar o valor mantém o sinal na planilha')
     c.close()
@@ -605,7 +620,7 @@ def parte_textos(nav):
     com_traco = [r for r, t in vistos.items() if re.search('[\u2013\u2014\u2015]|--', t)]
     ok(not com_traco, f'nenhuma tela com travessão ({com_traco})')
     ok(not [r for r, t in vistos.items() if 'róximos 12 meses' in t], 'nenhuma tela fala em Próximos 12 meses')
-    ok('2026-12-23.1' in vistos['mais'], 'Mais mostra a versão nova')
+    ok(re.search(r"VERSAO = '([^']+)'", open(os.path.join(os.path.dirname(__file__), '../js/config.js'), encoding='utf-8').read()).group(1) in vistos['mais'], 'Mais mostra a versão nova')
     c.close()
 
 with sync_playwright() as pw:

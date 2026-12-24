@@ -56,6 +56,14 @@ def linha_da_planilha(aba, filtro):
 def caixa(p, sel):
     return p.eval_on_selector(sel, 'e => { const r = e.getBoundingClientRect(); return {x: r.left, y: r.top, d: r.right, b: r.bottom, w: r.width, h: r.height}; }')
 
+# O pedaço da tela que o texto ocupa, sem a sobra da linha.
+def texto_de(p, sel):
+    return p.eval_on_selector(sel, 'e => { const g = document.createRange(); g.selectNodeContents(e); const r = g.getBoundingClientRect(); return {x: r.left, y: r.top, d: r.right, b: r.bottom, w: r.width, h: r.height}; }')
+
+# O que já saiu, o previsto e o que entra, como a barra do mês diz para quem ouve a tela.
+def entrou_e_saiu(p):
+    return [centavos(t) for t in re.findall(r'R\$ ?[\d.]+,\d\d', p.get_attribute('[aria-label="Entrou e saiu"] .barra-mes', 'aria-label'))]
+
 teste('semear')
 
 with sync_playwright() as pw:
@@ -63,17 +71,17 @@ with sync_playwright() as pw:
 
     # Barra de gastos contra as receitas: efetivado, previsto e livre somam as receitas.
     c, edu = celular(nav)
-    resumo = edu.inner_text('[aria-label="Resumo do mês"]')
-    receitas = centavos(resumo.split('Receitas')[1])
-    legenda = [centavos(t) for t in edu.eval_on_selector_all('.legenda-mes p', 'ps => ps.map(p => p.innerText)')]
+    saiu, previsto, receitas = entrou_e_saiu(edu)
+    sobra = centavos(edu.inner_text('.entrou-saiu p:last-child'))
     ok(edu.query_selector('.barra-mes .ef') and edu.query_selector('.barra-mes .pr'), 'barra do mês: efetivado e previsto na barra')
-    ok('livre' in edu.inner_text('.legenda-mes') and None not in legenda and sum(legenda) == receitas,
-       f'barra do mês: efetivado, previsto e livre somam as receitas ({legenda} = {receitas})')
-    gastos = centavos(resumo.split('Gastos')[1].split('das receitas')[-1])
+    ok('Sobra, por enquanto' in edu.inner_text('.entrou-saiu') and saiu + previsto + sobra == receitas and receitas == centavos(edu.inner_text('.entrou-saiu p:first-child')),
+       f'barra do mês: efetivado, previsto e o que sobra somam o que entra ({saiu} + {previsto} + {sobra} = {receitas})')
+    gastos = saiu + previsto
+    ok(gastos == centavos(edu.inner_text('[aria-label="Gastos por categoria"] .titulo-lado')), 'barra do mês: o mesmo total de Gastos do mês')
     pct_txt = edu.inner_text('.pct-receitas')
-    ok(pct_txt == f'{gastos * 100 // receitas}% das receitas' and 'ok' in edu.get_attribute('.pct-receitas', 'class'),
-       f'gastos: mostra a porcentagem das receitas ({pct_txt})')
-    fundo_pr = edu.eval_on_selector('.cat .barra-dupla .pr', 'e => getComputedStyle(e).backgroundImage')
+    ok(pct_txt == f'{gastos * 100 // receitas}% já tem destino' and '-texto' not in edu.get_attribute('.pct-receitas', 'class'),
+       f'gastos: mostra a porcentagem do que entra ({pct_txt})')
+    fundo_pr = edu.eval_on_selector('.cat-bloco .barra-dupla .pr', 'e => getComputedStyle(e).backgroundImage')
     ok(fundo_pr == 'none', 'categorias: o previsto é verde claro, sem listra')
     edu.screenshot(path=f'{SAIDA}/01-inicio.png')
 
@@ -81,8 +89,9 @@ with sync_playwright() as pw:
     edu.click('.mes-visao [data-acao="visao"][data-valor="eu"]'); edu.wait_for_timeout(400)
     internet = edu.inner_text('.falta:has-text("Internet")')
     ok('R$ 120,00' in internet and 'sua parte R$ 60,00' in internet, 'falta pagar, visão Eu: R$ 120,00 com "sua parte R$ 60,00"')
-    tag, valor = caixa(edu, '.falta:has-text("Internet") .tag'), caixa(edu, '.falta:has-text("Internet") > .num')
-    ok(tag['d'] <= valor['x'], 'falta pagar: a etiqueta "atrasado" não encosta no valor')
+    ok('venceu 01/12' in internet and 'atrasado' in edu.get_attribute('.falta:has-text("Internet") .dia', 'class'), 'falta pagar: a conta atrasada diz quando venceu, com o dia em destaque')
+    texto, botao = caixa(edu, '.falta:has-text("Internet") .texto'), caixa(edu, '.falta:has-text("Internet") > button:last-child')
+    ok(texto['d'] <= botao['x'], 'falta pagar: o texto não encosta no botão')
     edu.screenshot(path=f'{SAIDA}/02-falta-eu.png')
     edu.click('.mes-visao [data-acao="visao"][data-valor="casal"]'); edu.wait_for_timeout(300)
 
@@ -149,17 +158,16 @@ with sync_playwright() as pw:
 
     # Perto das receitas (95%): porcentagem e "livre" em amarelo, e aviso no topo.
     c, edu = celular(nav)
-    resumo = edu.inner_text('[aria-label="Resumo do mês"]')
-    receitas = centavos(resumo.split('Receitas')[1]); gastos = centavos(resumo.split('Gastos')[1].split('das receitas')[-1])
+    saiu, previsto, receitas = entrou_e_saiu(edu); gastos = saiu + previsto
     falta95 = receitas * 95 // 100 - gastos
     c.close()
     gravar([{'aba': 'lancamentos', 'tipo': 'inserir', 'chave': 'LPERTOTS', 'grupo': 'r4p', 'dados': {
         'codigo': 'LPERTOTS', 'data': '2026-12-21', 'tipo': 'despesa', 'nome': 'Perto Teste', 'categoria': 'Moradia', 'valor': falta95 / 100,
         'conta': 'Inter Eduardo', 'destino': '', 'fatura': '', 'deQuem': 'Eduardo', 'parteE': falta95 / 100, 'parteG': 0, 'situacao': 'previsto'}}])
     c, edu = celular(nav)
-    ok(edu.inner_text('.pct-receitas') == '95% das receitas' and 'perto' in edu.get_attribute('.pct-receitas', 'class'), 'perto: "95% das receitas" em amarelo')
-    ok('já chegam a 95% das receitas' in edu.inner_text('[aria-label="Avisos"]'), 'perto: aviso "Gastos de dezembro já chegam a 95% das receitas"')
-    ok(edu.query_selector('.legenda-mes .perto-texto') is not None, 'perto: o "livre" fica amarelo')
+    ok(edu.inner_text('.pct-receitas') == '95% já tem destino' and 'perto-texto' in edu.get_attribute('.pct-receitas', 'class'), 'perto: "95% já tem destino" em amarelo')
+    ok('Os gastos já chegam a 95% do que entra' in edu.inner_text('[aria-label="Avisos"]'), 'perto: aviso "Os gastos já chegam a 95% do que entra"')
+    ok(edu.query_selector('.entrou-saiu .perto-texto') is not None, 'perto: o que sobra fica amarelo')
     edu.screenshot(path=f'{SAIDA}/05a-perto.png')
     c.close()
     gravar([{'aba': 'lancamentos', 'tipo': 'apagar', 'chave': 'LPERTOTS', 'grupo': 'r4q', 'dados': {'codigo': 'LPERTOTS'}}])
@@ -169,13 +177,12 @@ with sync_playwright() as pw:
         'codigo': 'LGRANDETS', 'data': '2026-12-20', 'tipo': 'despesa', 'nome': 'Reforma Teste', 'categoria': 'Moradia', 'valor': 20000,
         'conta': 'Inter Eduardo', 'destino': '', 'fatura': '', 'deQuem': 'Casal', 'parteE': 10000, 'parteG': 10000, 'situacao': 'previsto'}}])
     c, edu = celular(nav)
-    resumo = edu.inner_text('[aria-label="Resumo do mês"]')
-    receitas = centavos(resumo.split('Receitas')[1]); gastos = centavos(resumo.split('Gastos')[1].split('das receitas')[-1])
-    ok('passou' in edu.get_attribute('.pct-receitas', 'class') and int(edu.inner_text('.pct-receitas').split('%')[0]) > 100, 'passou: a porcentagem fica vermelha, acima de 100%')
-    ok(edu.query_selector('.barra-mes .passa') is not None and 'a mais' in edu.inner_text('.legenda-mes'), 'barra do mês: o que passa das receitas fica vermelho, com "a mais"')
-    ok(centavos(edu.inner_text('.legenda-mes p:nth-child(3)')) == gastos - receitas, 'barra do mês: "a mais" é gastos menos receitas')
+    saiu, previsto, receitas = entrou_e_saiu(edu); gastos = saiu + previsto
+    ok('passa-texto' in edu.get_attribute('.pct-receitas', 'class') and int(edu.inner_text('.pct-receitas').split('%')[0]) > 100, 'passou: a porcentagem fica vermelha, acima de 100%')
+    ok(edu.query_selector('.barra-mes .passa') is not None and 'Passou do que entrou' in edu.inner_text('.entrou-saiu .passa-texto'), 'barra do mês: o que passa das receitas fica vermelho, com "Passou do que entrou"')
+    ok(centavos(edu.inner_text('.entrou-saiu .passa-texto')) == gastos - receitas, 'barra do mês: o que passou é gastos menos receitas')
     avisos = edu.inner_text('[aria-label="Avisos"]')
-    ok('passam das receitas' in avisos, 'aviso: "Gastos de dezembro passam das receitas" no mês atual')
+    ok('Os gastos do mês passam do que entra em R$' in avisos, 'aviso: "Os gastos do mês passam do que entra" no mês atual')
     edu.screenshot(path=f'{SAIDA}/05-passou.png')
     edu.click('[data-acao="mes"][data-delta="1"]'); edu.wait_for_timeout(400)
     ok(edu.query_selector('[aria-label="Avisos"]') is None, 'avisos: em outro mês não aparecem os avisos de hoje')
@@ -184,16 +191,16 @@ with sync_playwright() as pw:
 
     # Virada do mês com o app aberto.
     c, edu = celular(nav, hora='2027-01-01T02:50:00Z')
-    ok('Dezembro 2026' in edu.inner_text('.mes-nav'), 'virada: às 23h50 de 31/12 o Início mostra dezembro')
+    ok('Dezembro' in edu.inner_text('.mes-nav'), 'virada: às 23h50 de 31/12 o Início mostra dezembro')
     c.clock.set_fixed_time('2027-01-01T03:10:00Z')
     edu.evaluate('document.dispatchEvent(new Event("visibilitychange"))'); edu.wait_for_timeout(500)
-    ok('Janeiro 2027' in edu.inner_text('.mes-nav'), 'virada: depois da meia-noite, ao voltar ao app, mostra janeiro')
+    ok('Janeiro' in edu.inner_text('.mes-nav') and '2027' in edu.inner_text('.mes-nav'), 'virada: depois da meia-noite, ao voltar ao app, mostra janeiro')
     c.close()
     c, edu = celular(nav, hora='2027-01-01T02:50:00Z')
     edu.click('[data-acao="mes"][data-delta="1"]'); edu.click('[data-acao="mes"][data-delta="1"]'); edu.wait_for_timeout(300)
     c.clock.set_fixed_time('2027-01-01T03:10:00Z')
     edu.evaluate('document.dispatchEvent(new Event("visibilitychange"))'); edu.wait_for_timeout(500)
-    ok('Fevereiro 2027' in edu.inner_text('.mes-nav'), 'virada: quem estava olhando outro mês continua nele')
+    ok('Fevereiro' in edu.inner_text('.mes-nav') and '2027' in edu.inner_text('.mes-nav'), 'virada: quem estava olhando outro mês continua nele')
     c.close()
 
     # Telas estreitas (360) e números grandes.
@@ -201,25 +208,21 @@ with sync_playwright() as pw:
         'nome': 'Conta Grande Teste', 'tipo': 'conta corrente', 'dono': 'Eduardo', 'saldoInicial': 123456.78, 'dataSaldo': '2026-12-01', 'ativa': 'sim'}}])
     for largura in (360, 390):
         c, edu = celular(nav, largura=largura)
-        h, f = caixa(edu, '[aria-label="Saldo"] .lin .hoje'), caixa(edu, '[aria-label="Saldo"] .lin .fim')
-        ok(h['d'] + 8 <= f['x'], f'{largura}: no Saldo, os dois números não encostam')
-        nome = caixa(edu, '[aria-label="Saldo"] .lin .nome')
-        ok(nome['b'] <= h['y'] + 2, f'{largura}: com número grande, o nome fica em cima dos números')
-        alturas = edu.eval_on_selector_all('.vr-uso .linha:last-child .lbl', 'es => es.map(e => e.getBoundingClientRect().height)')
+        n, g = texto_de(edu, '.no-ceu .numero'), caixa(edu, '.no-ceu .abre')
+        ok('longo' in edu.get_attribute('.no-ceu .numero', 'class') and n['h'] <= 60 and n['d'] <= g['x'], f'{largura}: no céu, o número grande cabe numa linha e não encosta no botão do gráfico')
+        alturas = edu.eval_on_selector_all('.vr-uso .lbl', 'es => es.map(e => e.getBoundingClientRect().height)')
         ok(alturas and max(alturas) <= 20, f'{largura}: as linhas do VR cabem numa linha só')
         edu.screenshot(path=f'{SAIDA}/06-saldo-{largura}.png')
         edu.evaluate('location.hash = "#/contas"'); edu.wait_for_timeout(500)
-        ok(caixa(edu, '.titulo-visao h1')['h'] <= 34, f'{largura}: "Contas e cartões" numa linha só')
-        hs = edu.eval_on_selector_all('[aria-label="Contas"] .lin .hoje', 'es => es.map(e => e.getBoundingClientRect().right)')
-        fs = edu.eval_on_selector_all('[aria-label="Contas"] .lin .fim', 'es => es.map(e => e.getBoundingClientRect().left)')
-        ok(all(a + 8 <= b for a, b in zip(hs, fs)), f'{largura}: em Contas, nenhum par de números encosta')
-        ok(len(set(round(x) for x in hs)) == 1, f'{largura}: em Contas, os números ficam alinhados')
+        ok(caixa(edu, '.titulo-ceu h1')['h'] <= 40, f'{largura}: "Contas" numa linha só')
+        ns = edu.eval_on_selector_all('[aria-label="Contas"] .conta', 'es => es.map(e => { const r = document.createRange(); r.selectNodeContents(e.querySelector(".nome")); return [r.getBoundingClientRect().right, e.querySelector(".hoje").getBoundingClientRect().left, e.querySelector(".hoje").getBoundingClientRect().right]; })')
+        ok(len(ns) == 4 and all(a <= b for a, b, _ in ns), f'{largura}: em Contas, nenhum nome encosta no número')
+        ok(len(set(round(d) for _, _, d in ns)) == 1, f'{largura}: em Contas, os números ficam alinhados')
         edu.screenshot(path=f'{SAIDA}/07-contas-{largura}.png')
         c.close()
     gravar([{'aba': 'contas', 'tipo': 'apagar', 'chave': 'Conta Grande Teste', 'grupo': 'r4e', 'dados': {'nome': 'Conta Grande Teste'}}])
     c, edu = celular(nav, largura=390)
-    nome, h = caixa(edu, '[aria-label="Saldo"] .lin .nome'), caixa(edu, '[aria-label="Saldo"] .lin .hoje')
-    ok(h['y'] < nome['b'], '390, números comuns: o nome fica ao lado dos números, como antes')
+    ok('longo' not in edu.get_attribute('.no-ceu .numero', 'class') and texto_de(edu, '.no-ceu .numero')['d'] <= caixa(edu, '.no-ceu .abre')['x'], '390, números comuns: o número do céu fica no tamanho cheio')
     c.close()
     nav.close()
 
