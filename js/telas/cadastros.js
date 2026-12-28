@@ -3,6 +3,7 @@
 import { R, esc, moeda, dataBR, lerNumero, ICONE } from '../formato.js';
 import { campoValor, paraCampo } from '../valor.js';
 import { topoVolta, nadaAqui, opcoesSelect } from './comum.js';
+import * as Avisos from '../avisos.js';
 import * as Dados from '../dados.js';
 
 export function ehFormulario(app) { return app.rota === 'conta' || app.rota === 'cartao' || app.rota === 'configuracoes'; }
@@ -178,6 +179,15 @@ function salvarCadastro(app, ehCartao) {
 
 /* --------------------------------------------------------- configurações */
 
+// Vale na hora, sem passar pelo Salvar. Quando não dá para ligar, diz o que falta.
+function avisosAqui(app) {
+  const como = Avisos.situacao(), ligado = como === 'ligado' || Avisos.ligando(), muda = ligado || como === 'desligado';
+  if (como === 'sem-script') return '';
+  const dica = muda ? `quando ${app.outra === 'Geovana' ? 'a Geovana' : 'o Eduardo'} lançar algo que mexe com você, e as suas contas que vencem no dia` : Avisos.porQueNao();
+  return `<div class="campo explicado"><span class="rot">Avisos neste celular<br><span class="lbl">${esc(dica)}</span></span>${muda
+    ? `<button class="chave-liga" role="switch" data-acao="avisos" aria-checked="${ligado}" aria-label="Avisos neste celular"${Avisos.ligando() ? ' disabled' : ''}><span></span></button>` : ''}</div>`;
+}
+
 function configuracoes(app) {
   const cfg = app.ctx.config;
   if (!app.formCfg) {
@@ -207,6 +217,7 @@ function configuracoes(app) {
     </div>
     <p class="explica">Mude o ponto de partida só se ele foi registrado errado: tudo antes dessa data fica fora dos saldos e da dívida.</p>
     <div class="form">
+      ${avisosAqui(app)}
       <div class="campo"><span class="rot">Neste celular você é</span><span class="val"><span>${esc(app.pessoa)}</span></span></div>
     </div>
     <div class="botoes"><button class="botao-borda" data-acao="trocar-pessoa">Trocar de pessoa</button><button class="botao-borda perigo" data-acao="sair">Sair deste celular</button></div>
@@ -313,12 +324,19 @@ export const acoes = {
   'salvar-cadastro'(app, alvo) { salvarCadastro(app, alvo.dataset.cartao === '1'); },
   'quem-deve'(app, alvo) { app.formCfg.quemDeve = alvo.dataset.valor; app.redesenhar(); },
   'salvar-config'(app) { salvarConfig(app); },
+  avisos(app) {
+    if (Avisos.situacao() !== 'ligado') { Avisos.ligar(app); return; }
+    Avisos.desligar();
+    app.redesenhar();
+    app.recado('Avisos desligados neste celular');
+  },
   'trocar-pessoa'(app) {
     app.pessoa = app.outra;
     Dados.guardarPreferencia('pessoa', app.pessoa);
     app.formCfg = null;
     app.recado('Agora este celular está como ' + app.pessoa + '.');
     app.redesenhar();
+    Avisos.conferir(app);
   },
   // Sair apaga a cópia deste celular. O que ainda não chegou à planilha se perde,
   // por isso pergunta antes e avisa quando há mudança esperando.
@@ -332,6 +350,7 @@ export const acoes = {
       acoes: {
         sim: async () => {
           app.fecharFolha();
+          if (Dados.preferencia('avisos') === 'sim') Avisos.desligar();
           await Dados.sair();
           app.pessoa = null;
           app.ir('inicio', { trocar: true });

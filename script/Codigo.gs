@@ -5,8 +5,8 @@
  * Cole este arquivo inteiro no editor do Apps Script (Extensões > Apps Script),
  * no lugar do que estiver lá, e salve.
  *
- * Ele é montado a partir de js/regras.js e script/servidor.js, no repositório.
- * Para mudar alguma coisa, mude esses dois arquivos e monte de novo.
+ * Ele é montado a partir de js/regras.js e dos arquivos da pasta script, no
+ * repositório. Para mudar alguma coisa, mude lá e monte de novo.
  */
 
 /*
@@ -27,6 +27,9 @@ var Regras = (function () {
   var DONOS_ORCAMENTO = ['Casal', 'Eduardo', 'Geovana'];
   // O orçamento avisa quando o gasto chega a 80% do limite.
   var AVISO_ORCAMENTO = 80;
+  // Categorias que se repetem todo mês sem data nem valor certo: o app prevê o gasto
+  // delas pela média dos meses completos, até este número de meses.
+  var PELA_MEDIA = ['Mercado'], MESES_DA_MEDIA = 12;
   // Até onde a linha do tempo pode ir, contando do mês atual.
   var MESES_A_FRENTE = 60;
   var TIPOS = ['despesa', 'receita', 'transferência', 'acerto', 'pagamento de fatura', 'ajuste'];
@@ -832,6 +835,15 @@ var Regras = (function () {
         if (it._ehVR) somar(r.creditosVR, st, v);
       }
     });
+    // O que falta para a média entra como previsto, por inteiro, saia do VR ou não.
+    PELA_MEDIA.forEach(function (nome) {
+      var p = previsaoPelaMedia(ctx, nome, mes, visao);
+      if (!p || !p.falta) return;
+      var c = cats[nome] = cats[nome] || { nome: nome, efetivado: 0, previsto: 0, total: 0, nomes: {} };
+      somar(c, 'previsto', p.falta);
+      somar(r.gastos, 'previsto', p.falta);
+      somar(r.gastosVR, 'previsto', p.falta - p.doSaldo);
+    });
     // Receitas contam o crédito do VR, porque os gastos pagos com ele contam em
     // Gastos. A sobra continua sem o VR dos dois lados, para a linha do tempo.
     ['efetivado', 'previsto', 'total'].forEach(function (k) {
@@ -963,6 +975,71 @@ var Regras = (function () {
     return Math.round((atual - media) / media * 100);
   }
 
+  /* ------------------------------------------------- previsão pela média */
+
+  // Os meses completos que entram na média da categoria: até 12, do mais antigo ao
+  // mais novo, a partir do primeiro com gasto nela. O mês em andamento fica fora.
+  // Junto vai como esse gasto se divide: a parte de cada pessoa e o que ele tira do
+  // saldo de cada uma. O que a conta ou o cartão pagam tira de cada um a parte dele; o
+  // que o VR de um paga não sai de conta nenhuma, mas a parte do outro volta para ele
+  // no acerto. Sem nenhum mês completo com gasto: null.
+  function mediaDaCategoria(ctx, nome) {
+    ctx._mediaDaCategoria = ctx._mediaDaCategoria || {};
+    if (ctx._mediaDaCategoria[nome] !== undefined) return ctx._mediaDaCategoria[nome];
+    var primeiro = primeiroMesCompleto(ctx), meses = [];
+    for (var m = somaMesesAoMes(mesDe(ctx.hoje), -1); primeiro && m >= primeiro && meses.length < MESES_DA_MEDIA; m = somaMesesAoMes(m, -1)) {
+      var x = { mes: m, total: 0, parteE: 0, saldoE: 0, saldo: 0, itens: 0 };
+      itensDoMes(ctx, m).forEach(function (it) {
+        if (it.tipo !== 'despesa' || it.categoria !== nome) return;
+        x.itens++; x.total += it._c; x.parteE += it._e;
+        if (!it._ehVR) { x.saldo += it._c; x.saldoE += it._e; }
+        else x.saldoE += it._dono === 'Eduardo' ? -it._g : it._e;
+      });
+      meses.unshift(x);
+    }
+    while (meses.length && !meses[0].itens) meses.shift();
+    var soma = { total: 0, parteE: 0, saldoE: 0, saldo: 0 };
+    meses.forEach(function (x) { Object.keys(soma).forEach(function (k) { soma[k] += x[k]; }); });
+    var res = null;
+    if (soma.total > 0) {
+      res = {
+        media: Math.round(soma.total / meses.length), meses: meses.map(function (x) { return { mes: x.mes, total: x.total }; }),
+        parteE: soma.parteE / soma.total, saldoE: soma.saldoE / soma.total, saldo: Math.min(1, Math.max(0, soma.saldo / soma.total))
+      };
+    }
+    ctx._mediaDaCategoria[nome] = res;
+    return res;
+  }
+
+  // Quanto ainda deve ser gasto na categoria até o mês chegar na média: cada compra
+  // lançada desconta. "falta" é o gasto inteiro, "doSaldo" é o que dele sai das contas
+  // e dos cartões. Na visão de uma pessoa, a parte dela dos dois, para as duas somarem
+  // a do casal. Vale do mês atual em diante; sem média: null.
+  function previsaoPelaMedia(ctx, nome, mes, pessoa) {
+    var cat = ctx.categorias[nome];
+    if (PELA_MEDIA.indexOf(nome) < 0 || mes < mesDe(ctx.hoje) || !cat || !cat.ativa || cat.tipo !== 'despesa') return null;
+    var m = mediaDaCategoria(ctx, nome);
+    if (!m) return null;
+    var porDono = gastosPorDono(ctx, mes)[nome] || {}, lancado = 0;
+    Object.keys(porDono).forEach(function (d) { lancado += porDono[d].total; });
+    var falta = Math.max(0, m.media - lancado), doSaldo = Math.round(falta * m.saldo);
+    var res = { media: m.media, meses: m.meses, lancado: lancado, passou: Math.max(0, lancado - m.media), falta: falta, doSaldo: doSaldo };
+    if (PESSOAS.indexOf(pessoa) >= 0) {
+      var faltaE = Math.round(falta * m.parteE), saldoE = Math.round(falta * m.saldoE);
+      res.falta = pessoa === 'Eduardo' ? faltaE : falta - faltaE;
+      res.doSaldo = pessoa === 'Eduardo' ? saldoE : doSaldo - saldoE;
+    }
+    return res;
+  }
+
+  // O que a previsão pela média ainda tira do saldo do mês, na visão pedida.
+  function saidaPelaMedia(ctx, mes, pessoa) {
+    return PELA_MEDIA.reduce(function (s, nome) {
+      var p = previsaoPelaMedia(ctx, nome, mes, pessoa);
+      return s + (p ? p.doSaldo : 0);
+    }, 0);
+  }
+
   /* -------------------------------------------------------------- faturas */
 
   function faturaDoCartao(ctx, nome, mes) {
@@ -1052,44 +1129,63 @@ var Regras = (function () {
     return s;
   }
 
-  // VR: o último crédito confirmado menos o que foi gasto com ele desde então.
-  // Na data do crédito a sobra zera, e a sobra que some não conta como gasto.
+  // No VR, só o crédito do mês zera a sobra. É o da recorrência mensal ou, no mês em que
+  // ela não cai, o primeiro lançado à mão. Os outros (uma cesta, um vale a mais) são
+  // extras e somam ao que havia. Recebe os créditos da conta, que podem ser os que
+  // ainda vão entrar, e devolve só os que zeram, um por mês.
+  function creditosQueZeram(ctx, nome, creditos) {
+    var porMes = {};
+    creditos.forEach(function (l) {
+      var rec = ctx.recsPorCodigo[l.recorrencia], m = mesDe(l.data), c = porMes[m] = porMes[m] || {};
+      var qual = l.recorrencia && !(rec && rec.frequencia === 'anual') ? 'doMes' : 'solto';
+      if (!c[qual] || l.data < c[qual].data) c[qual] = l;
+    });
+    return Object.keys(porMes).sort().map(function (m) {
+      var caiNoMes = ctx.recs.some(function (rec) {
+        return rec.conta === nome && rec.tipo === 'receita' && rec.frequencia !== 'anual' && ocorrencias(rec, m + '-01', ultimoDiaDoMes(m)).length > 0;
+      });
+      return porMes[m].doMes || (caiNoMes ? null : porMes[m].solto);
+    }).filter(Boolean);
+  }
+
+  // VR: o que entrou desde que a sobra zerou menos o que foi gasto. A sobra que some não
+  // conta como gasto. "gastos" tem o valor de cada um, do mais antigo para o mais novo. O
+  // que volta para o cartão (estorno, ajuste) sai dos últimos gastos e, passando deles,
+  // conta como crédito: o crédito menos os gastos dá sempre o saldo.
   function saldoVR(ctx, nome, ate) {
     ate = ate || ctx.hoje;
-    var conta = ctx.contas[nome], ls = ctx.porConta[nome] || [], credito = null;
-    ls.forEach(function (l) {
-      if (l.tipo === 'receita' && l.conta === nome && linhaEfetivada(l) && l.data <= ate && l.data >= conta.dataSaldo) {
-        if (!credito || l.data > credito.data) credito = l;
+    var conta = ctx.contas[nome], credito = 0, gastos = [];
+    var ls = (ctx.porConta[nome] || []).filter(function (l) { return linhaEfetivada(l) && l.data >= conta.dataSaldo && l.data <= ate; });
+    var zerou = creditosQueZeram(ctx, nome, ls.filter(function (l) { return l.tipo === 'receita'; })).pop();
+    var desde = zerou ? zerou.data : conta.dataSaldo;
+    if (!zerou) credito = conta.saldoInicial;
+    ls.filter(function (l) { return l.data >= desde; }).sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; }).forEach(function (l) {
+      var v = efeito(l, nome);
+      if (v < 0) { gastos.push(-v); return; }
+      while (l.tipo !== 'receita' && v > 0 && gastos.length) {
+        var ultimo = gastos.pop(), tira = Math.min(ultimo, v);
+        v -= tira;
+        if (ultimo > tira) gastos.push(ultimo - tira);
       }
+      credito += v;
     });
-    var base = credito ? credito._c : conta.saldoInicial;
-    var desde = credito ? credito.data : conta.dataSaldo;
-    var s = base;
-    ls.forEach(function (l) {
-      if (l === credito || l.data < desde || l.data > ate || !linhaEfetivada(l)) return;
-      s += efeito(l, nome);
-    });
-    return { saldo: s, credito: base, dataCredito: desde };
+    return { saldo: gastos.reduce(function (s, v) { return s - v; }, credito), credito: credito, dataCredito: desde, gastos: gastos };
   }
 
-  // Quanto do VR já foi usado desde o último crédito, para a barra. O 100% é o
-  // crédito (ou o saldo do ponto de partida, antes do primeiro crédito).
+  // Quanto do VR já foi usado, para a barra. O 100% é o crédito do mês com os extras (ou
+  // o saldo do ponto de partida, antes do primeiro crédito).
   function usoVR(ctx, nome) {
-    var s = saldoVR(ctx, nome);
-    var usado = Math.max(0, s.credito - s.saldo);
+    var s = saldoVR(ctx, nome), usado = s.credito - s.saldo;
     var pct = s.credito > 0 ? Math.min(100, Math.round(usado / s.credito * 100)) : 0;
-    return { total: s.credito, usado: usado, saldo: s.saldo, pct: pct, desde: s.dataCredito, proximo: proximoCreditoVR(ctx, nome) };
+    return { total: s.credito, usado: usado, saldo: s.saldo, pct: pct, desde: s.dataCredito, gastos: s.gastos, proximo: proximoCreditoVR(ctx, nome) };
   }
 
-  // Próximo crédito do VR, que é quando a sobra zera.
+  // Próximo crédito que zera a sobra do VR.
   function proximoCreditoVR(ctx, nome) {
-    var ate = somaDias(ctx.hoje, 400), melhor = null;
-    ocorrenciasVirtuais(ctx, somaDias(ctx.hoje, 1), ate, function (rec) { return rec.conta === nome && rec.tipo === 'receita'; })
-      .forEach(function (v) { if (!melhor || v.data < melhor.data) melhor = v; });
-    (ctx.porConta[nome] || []).forEach(function (l) {
-      if (l.tipo === 'receita' && l.conta === nome && l.data > ctx.hoje && (!melhor || l.data < melhor.data)) melhor = l;
-    });
-    return melhor ? { data: melhor.data, valor: melhor._c } : null;
+    var daqui = (ctx.porConta[nome] || []).filter(function (l) { return l.tipo === 'receita' && mesDe(l.data) >= mesDe(ctx.hoje); });
+    var vem = ocorrenciasVirtuais(ctx, somaDias(ctx.hoje, 1), somaDias(ctx.hoje, 400), function (rec) { return rec.conta === nome && rec.tipo === 'receita'; });
+    var prox = creditosQueZeram(ctx, nome, daqui.concat(vem)).filter(function (l) { return l.data > ctx.hoje; })[0];
+    return prox ? { data: prox.data, valor: prox._c } : null;
   }
 
   // Lançamentos na conta esperando confirmação: linhas previstas e ocorrências
@@ -1169,24 +1265,72 @@ var Regras = (function () {
     return 0;
   }
 
+  // As parcelas de cada compra no cartão e o dia em que ela foi feita: a data da
+  // primeira parcela ou, se ela foi apagada, a da que ficou menos os meses dela.
+  function comprasParceladas(ctx) {
+    if (ctx._parceladas) return ctx._parceladas;
+    var res = {};
+    ctx.linhas.forEach(function (l) {
+      if (!l.compra || !l._ehCartao) return;
+      var c = res[l.compra] = res[l.compra] || { linhas: [], data: '' };
+      c.linhas.push(l);
+    });
+    Object.keys(res).forEach(function (k) {
+      var c = res[k];
+      c.linhas.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+      var n = parseInt(c.linhas[0].parcela, 10) || 1;
+      c.data = n > 1 ? somaMeses(c.linhas[0].data, 1 - n) : c.linhas[0].data;
+    });
+    ctx._parceladas = res;
+    return res;
+  }
+
+  function parceladaDe(ctx, l) { return (l.compra && l._ehCartao && comprasParceladas(ctx)[l.compra]) || null; }
+
+  // Quanto um deve ao outro hoje. A compra parcelada conta inteira no dia em que
+  // foi feita, porque o número serve para escolher quem paga a próxima; a de antes
+  // do ponto de partida já está na dívida de partida. "Futuras" são as parcelas
+  // dessas compras que ainda vão chegar: a previsão espera o mês de cada uma.
   function divida(ctx) {
     var hoje = ctx.hoje, ponto = ctx.config.ponto, inicial = cent(ctx.config.dividaInicial);
-    var total = inicial, itens = [];
+    var total = inicial, itens = [], futuras = [], compras = comprasParceladas(ctx);
     function considerar(it) {
       var d = deltaDivida(it);
       if (d) { total += d; itens.push({ item: it, delta: d }); }
     }
     ctx.linhas.forEach(function (l) {
+      if (parceladaDe(ctx, l)) return;
       if ((ponto && l.data < ponto) || l.data > hoje) return;
       if (!l._ehCartao && !linhaEfetivada(l)) return;
       considerar(l);
+    });
+    Object.keys(compras).forEach(function (k) {
+      var c = compras[k], delta = 0, soma = { _c: 0, _e: 0, _g: 0 };
+      if (c.data > hoje) return;
+      c.linhas.forEach(function (l) {
+        var d = deltaDivida(l);
+        delta += d; soma._c += l._c; soma._e += l._e; soma._g += l._g;
+        if (d && l.data > hoje) futuras.push({ data: l.data, delta: d });
+      });
+      if (!delta || (ponto && c.data < ponto)) return;
+      total += delta;
+      itens.push({ item: Object.assign({}, c.linhas[0], soma, { data: c.data }), delta: delta, parcelas: c.linhas.length });
     });
     ocorrenciasVirtuais(ctx, ponto || '0000-01-01', hoje, function (rec) { return rec._ehCartao || rec._auto; }).forEach(considerar);
     itens.sort(function (a, b) {
       if (a.item.data !== b.item.data) return a.item.data < b.item.data ? 1 : -1;
       return String(a.item.criadoEm || '') < String(b.item.criadoEm || '') ? 1 : -1;
     });
-    return { total: total, inicial: inicial, ponto: ponto, itens: itens };
+    return { total: total, inicial: inicial, ponto: ponto, itens: itens, futuras: futuras };
+  }
+
+  // Quanto da dívida de hoje a previsão já trata como acertado até um dia. A parte
+  // do outro em parcela que ainda não chegou espera o mês dela, sem passar do que
+  // se deve: quem já compensou pagando outra compra não acerta de novo.
+  function dividaAcertadaAte(ctx, ate) {
+    var d = ctx._dividaHoje = ctx._dividaHoje || divida(ctx), falta = 0;
+    d.futuras.forEach(function (p) { if (p.data > ate) falta += p.delta; });
+    return d.total - (d.total > 0 ? Math.min(d.total, Math.max(0, falta)) : Math.max(d.total, Math.min(0, falta)));
   }
 
   /* ------------------------------------------------------ linha do tempo */
@@ -1220,14 +1364,15 @@ var Regras = (function () {
   // O que ainda deve sair da conta corrente por causa dos orçamentos ligados no
   // mês: o que falta gastar de cada um, sem a parte que costuma sair do VR.
   // Na visão de uma pessoa, a parte dela (a do orçamento dos dois pela divisão
-  // padrão), com o que o VR de um paga pelo outro acertado entre os dois.
+  // padrão), com o que o VR de um paga pelo outro acertado entre os dois. A
+  // categoria prevista pela média fica fora: a média já conta o que falta nela.
   function saidaDosOrcamentos(ctx, mes, pessoa) {
     ctx._saidaOrc = ctx._saidaOrc || {};
     var chave = (pessoa || CASAL) + '|' + mes;
     if (ctx._saidaOrc[chave] !== undefined) return ctx._saidaOrc[chave];
     var total = 0, fE = fracaoPadrao(CASAL, ctx.config.divisaoPadrao);
     orcamentosDoMes(ctx, mes).forEach(function (s) {
-      if (!s.falta) return;
+      if (!s.falta || previsaoPelaMedia(ctx, s.categoria, mes)) return;
       var vr = pagoComVR(ctx, s.categoria, s.dono);
       var daConta = Math.max(0, 1 - vr.Eduardo - vr.Geovana);
       if (!pessoa) { total += s.falta * daConta; return; }
@@ -1277,11 +1422,14 @@ var Regras = (function () {
 
   // Itens que ainda vão mexer em quem deve a quem até "ate": os com data depois
   // de hoje, os previstos na conta que esperam confirmação e os planejados
-  // ligados. Os que já contam na dívida de hoje ficam de fora.
+  // ligados. Os que já contam na dívida de hoje ficam de fora, e com eles as
+  // parcelas que faltam de uma compra já feita.
   function itensQueVaoMexerNaDivida(ctx, ate) {
     var hoje = ctx.hoje, ponto = ctx.config.ponto || '0000-01-01';
     var res = ctx.linhas.filter(function (l) {
       if (l.data > ate || l.data < ponto) return false;
+      var compra = parceladaDe(ctx, l);
+      if (compra && compra.data <= hoje) return false;
       return l.data > hoje || (!l._ehCartao && !linhaEfetivada(l));
     });
     return res.concat(
@@ -1292,11 +1440,11 @@ var Regras = (function () {
 
   // Saldo previsto no fim de um mês, sem o VR. No mês atual e nos futuros: o
   // dinheiro das contas correntes no fim do mês (o mesmo da tela Contas) menos
-  // o que ainda deve sair por causa dos orçamentos e do que cada um guarda,
-  // deste mês até aquele. Na
-  // visão de uma pessoa, só as contas dela, com o que um deve ao outro tratado
-  // como acertado: a dívida de hoje e a dos itens que vão acontecer até o fim
-  // do mês. Nos meses passados, o que as contas tinham. Sem conta: null.
+  // o que ainda deve sair por causa dos orçamentos, do gasto previsto pela média e
+  // do que cada um guarda, deste mês até aquele. Na visão de uma pessoa, só as
+  // contas dela, com o que um deve ao outro tratado como acertado: a dívida de hoje,
+  // com cada parcela no mês dela, e a dos itens que vão acontecer até o fim do mês.
+  // Nos meses passados, o que as contas tinham. Sem conta: null.
   function saldoPrevisto(ctx, mes, pessoa) {
     ctx._previsto = ctx._previsto || {};
     var chave = (pessoa || CASAL) + '|' + mes;
@@ -1314,11 +1462,10 @@ var Regras = (function () {
     });
     if (!alguma) { ctx._previsto[chave] = null; return null; }
     if (mes >= mesHoje) {
-      for (var m = mesHoje; m <= mes; m = somaMesesAoMes(m, 1)) s -= saidaDosOrcamentos(ctx, m, pessoa) + faltaGuardar(ctx, m, pessoa);
+      for (var m = mesHoje; m <= mes; m = somaMesesAoMes(m, 1)) s -= saidaDosOrcamentos(ctx, m, pessoa) + saidaPelaMedia(ctx, m, pessoa) + faltaGuardar(ctx, m, pessoa);
       if (pessoa) {
         var sinal = pessoa === 'Eduardo' ? 1 : -1;
-        if (ctx._dividaHoje === undefined) ctx._dividaHoje = divida(ctx).total;
-        s += sinal * ctx._dividaHoje;
+        s += sinal * dividaAcertadaAte(ctx, fim);
         itensQueVaoMexerNaDivida(ctx, fim).forEach(function (it) { s += sinal * deltaDivida(it); });
       }
     }
@@ -1364,8 +1511,7 @@ var Regras = (function () {
     function somarLado(v) { if (v > 0) entra += v; else if (v < 0) sai -= v; }
     if (pessoa && !passado) {
       var sinal = pessoa === 'Eduardo' ? 1 : -1;
-      if (ctx._dividaHoje === undefined) ctx._dividaHoje = divida(ctx).total;
-      if (atual) somarLado(sinal * ctx._dividaHoje);
+      somarLado(sinal * (dividaAcertadaAte(ctx, fim) - (atual ? 0 : dividaAcertadaAte(ctx, somaDias(ini, -1)))));
       itensQueVaoMexerNaDivida(ctx, fim).forEach(function (it) {
         if (!atual && it.data < ini) return;
         var d = deltaDivida(it);
@@ -1389,6 +1535,7 @@ var Regras = (function () {
         Object.keys(meses).forEach(function (m) { somarLado(-faturaDoCartao(ctx, c.nome, m).restante); });
       });
       somarLado(-saidaDosOrcamentos(ctx, mes, pessoa));
+      somarLado(-saidaPelaMedia(ctx, mes, pessoa));
       guarda += faltaGuardar(ctx, mes, pessoa);
     }
     var r = { entra: Math.round(entra), sai: Math.round(sai), guarda: Math.round(guarda) };
@@ -1511,13 +1658,15 @@ var Regras = (function () {
   }
 
   // O que falta pagar e receber no mês. No mês atual entram também os atrasados.
-  // A recorrência que entra sozinha não espera confirmação, então não aparece aqui.
+  // A conta que entra sozinha não espera confirmação, então não aparece aqui. O dinheiro
+  // que vai entrar aparece até o dia dele, mesmo o que entra sozinho ou já foi confirmado.
   function faltaPagarReceber(ctx, mes) {
     var de = mes === mesDe(ctx.hoje) ? '0000-01-01' : mes + '-01', ate = ultimoDiaDoMes(mes);
     // A compra planejada no cartão aparece inteira, no mês da data dela.
     var cartao = planejadosQueContam(ctx, function (p) { return p._ehCartao && p.data >= de && p.data <= ate; })
       .map(function (p) { return itemDoPlanejado(ctx, p); });
-    return pendentes(ctx, de, ate).filter(function (it) { return !it.auto; }).concat(cartao)
+    var vaiEntrar = itensDoMes(ctx, mes).filter(function (it) { return it.tipo === 'receita' && it.situacao !== 'previsto' && it.data > ctx.hoje; });
+    return pendentes(ctx, de, ate).filter(function (it) { return !it.auto; }).concat(cartao, vaiEntrar)
       .sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
   }
 
@@ -1587,7 +1736,7 @@ var Regras = (function () {
     var l = melhor || melhorQualquer;
     if (!l) return null;
     var frac = (l._e + l._g) !== 0 ? l._e / (l._e + l._g) : 0.5;
-    return { nome: l.nome, tipo: l.tipo, categoria: l.categoria, conta: l.conta, deQuem: l.deQuem, fracE: frac };
+    return { nome: l.nome, tipo: l.tipo, categoria: l.categoria, conta: l.conta, deQuem: l.deQuem, fracE: frac, linha: l };
   }
 
   return {
@@ -1609,7 +1758,7 @@ var Regras = (function () {
     quantoConta: quantoConta, resumoDoMes: resumoDoMes, faturaDoCartao: faturaDoCartao, faturaEmDestaque: faturaEmDestaque,
     limiteDisponivel: limiteDisponivel, efeito: efeito, saldoDaConta: saldoDaConta, saldoVR: saldoVR, usoVR: usoVR,
     proximoCreditoVR: proximoCreditoVR, pendentes: pendentes, saldoFimDoMes: saldoFimDoMes, saldoNoFimDoMes: saldoNoFimDoMes,
-    deltaDivida: deltaDivida, divida: divida, avisos: avisos, quando: quando, faltaPagarReceber: faltaPagarReceber, faturasAPagar: faturasAPagar,
+    deltaDivida: deltaDivida, divida: divida, dividaAcertadaAte: dividaAcertadaAte, avisos: avisos, quando: quando, faltaPagarReceber: faltaPagarReceber, faturasAPagar: faturasAPagar,
     lancamentosDoMes: lancamentosDoMes, nomesSugeridos: nomesSugeridos, ultimoUso: ultimoUso,
     DONOS_ORCAMENTO: DONOS_ORCAMENTO, AVISO_ORCAMENTO: AVISO_ORCAMENTO, problemasDoOrcamento: problemasDoOrcamento,
     rotuloDoDono: rotuloDoDono, orcamentoNoMes: orcamentoNoMes, gastosPorDono: gastosPorDono, situacaoDoOrcamento: situacaoDoOrcamento,
@@ -1617,6 +1766,7 @@ var Regras = (function () {
     mesDaPrimeiraMedia: mesDaPrimeiraMedia, temMedia: temMedia, mediasDoMes: mediasDoMes, mediaDoDono: mediaDoDono, diferencaDaMedia: diferencaDaMedia,
     problemasDoPlanejado: problemasDoPlanejado, itensDoPlanejado: itensDoPlanejado, itemDoPlanejado: itemDoPlanejado,
     planejadosQueContam: planejadosQueContam, planejadosVirtuais: planejadosVirtuais,
+    PELA_MEDIA: PELA_MEDIA, mediaDaCategoria: mediaDaCategoria, previsaoPelaMedia: previsaoPelaMedia, saidaPelaMedia: saidaPelaMedia,
     pagoComVR: pagoComVR, saidaDosOrcamentos: saidaDosOrcamentos, itensQueVaoMexerNaDivida: itensQueVaoMexerNaDivida,
     saldoPrevisto: saldoPrevisto, entraESai: entraESai, linhaDoTempo: linhaDoTempo,
     TIPOS_CONTA: TIPOS_CONTA, contasDoSaldo: contasDoSaldo, vaiParaReserva: vaiParaReserva, faltaGuardar: faltaGuardar,
@@ -1625,6 +1775,1027 @@ var Regras = (function () {
 })();
 
 if (typeof module !== 'undefined' && module.exports) { module.exports = Regras; }
+
+
+/*
+  Cifra dos avisos no celular.
+
+  Até chegar ao celular, o aviso passa pelos servidores do Google (Android) ou da
+  Apple (iPhone). As normas pedem duas coisas: que o texto vá cifrado com a chave
+  que o próprio celular criou, para só ele conseguir ler (RFC 8291 e 8188), e que
+  cada envio vá assinado, para provar que saiu deste script (RFC 8292). O Apps
+  Script não tem pronta a curva P-256 nem o AES-GCM, então as contas estão aqui,
+  em JavaScript puro, e os testes conferem cada uma com os exemplos das normas e
+  com o Node.
+
+  Bytes são listas de números de 0 a 255. Nada aqui guarda nem anota chave.
+*/
+var Cifra = (function () {
+  'use strict';
+
+  /* ------------------------------------------------------- textos e bytes */
+
+  function utf8(s) {
+    var b = [], t = encodeURIComponent(String(s));
+    for (var i = 0; i < t.length; i++) {
+      if (t.charAt(i) !== '%') { b.push(t.charCodeAt(i)); continue; }
+      b.push(parseInt(t.substr(i + 1, 2), 16));
+      i += 2;
+    }
+    return b;
+  }
+
+  var LETRAS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+  // Base64 no alfabeto dos endereços, sem o = do fim, como as normas pedem.
+  function paraB64(b) {
+    var s = '';
+    for (var i = 0; i < b.length; i += 3) {
+      var n = (b[i] << 16) | ((b[i + 1] || 0) << 8) | (b[i + 2] || 0);
+      s += LETRAS.charAt(n >> 18) + LETRAS.charAt((n >> 12) & 63);
+      if (i + 1 < b.length) s += LETRAS.charAt((n >> 6) & 63);
+      if (i + 2 < b.length) s += LETRAS.charAt(n & 63);
+    }
+    return s;
+  }
+
+  function deB64(s) {
+    var b = [], acumulado = 0, bits = 0;
+    s = String(s || '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    for (var i = 0; i < s.length; i++) {
+      var v = LETRAS.indexOf(s.charAt(i));
+      if (v < 0) throw new Error('Texto que não é base64.');
+      acumulado = ((acumulado << 6) | v) & 0xffffff;
+      bits += 6;
+      if (bits >= 8) { bits -= 8; b.push((acumulado >> bits) & 255); }
+    }
+    return b;
+  }
+
+  /* --------------------------------------------------- SHA-256, HMAC, HKDF */
+
+  var K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+
+  function sha256(dados) {
+    var h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var b = dados.slice(), n = dados.length, w = [];
+    function giro(x, k) { return (x >>> k) | (x << (32 - k)); }
+    b.push(0x80);
+    while (b.length % 64 !== 56) b.push(0);
+    var alto = Math.floor(n / 0x20000000), baixo = (n << 3) >>> 0;
+    [alto, baixo].forEach(function (x) { b.push((x >>> 24) & 255, (x >>> 16) & 255, (x >>> 8) & 255, x & 255); });
+    for (var p = 0; p < b.length; p += 64) {
+      for (var i = 0; i < 64; i++) {
+        if (i < 16) {
+          w[i] = (b[p + i * 4] << 24) | (b[p + i * 4 + 1] << 16) | (b[p + i * 4 + 2] << 8) | b[p + i * 4 + 3];
+        } else {
+          var a = w[i - 15], c = w[i - 2];
+          var s0 = giro(a, 7) ^ giro(a, 18) ^ (a >>> 3), s1 = giro(c, 17) ^ giro(c, 19) ^ (c >>> 10);
+          w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+        }
+      }
+      var v = h.slice();
+      for (i = 0; i < 64; i++) {
+        var S1 = giro(v[4], 6) ^ giro(v[4], 11) ^ giro(v[4], 25), escolha = (v[4] & v[5]) ^ (~v[4] & v[6]);
+        var t1 = (v[7] + S1 + escolha + K[i] + w[i]) | 0;
+        var S0 = giro(v[0], 2) ^ giro(v[0], 13) ^ giro(v[0], 22), maioria = (v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]);
+        v = [(t1 + S0 + maioria) | 0, v[0], v[1], v[2], (v[3] + t1) | 0, v[4], v[5], v[6]];
+      }
+      for (i = 0; i < 8; i++) h[i] = (h[i] + v[i]) | 0;
+    }
+    var res = [];
+    h.forEach(function (x) { res.push((x >>> 24) & 255, (x >>> 16) & 255, (x >>> 8) & 255, x & 255); });
+    return res;
+  }
+
+  function hmac(chave, dados) {
+    var k = chave.length > 64 ? sha256(chave) : chave.slice();
+    while (k.length < 64) k.push(0);
+    return sha256(k.map(function (x) { return x ^ 0x5c; }).concat(sha256(k.map(function (x) { return x ^ 0x36; }).concat(dados))));
+  }
+
+  // HKDF com um bloco só: tudo o que o aviso precisa tem até 32 bytes.
+  function derivar(sal, segredo, info, tamanho) {
+    return hmac(hmac(sal, segredo), info.concat([1])).slice(0, tamanho);
+  }
+
+  /* ----------------------------------------------------------- AES-128-GCM */
+
+  var CAIXA = null;
+  function caixaS() {
+    if (CAIXA) return CAIXA;
+    var p = 1, q = 1, s = [];
+    function giro8(x, n) { return ((x << n) | (x >> (8 - n))) & 255; }
+    do {
+      p = p ^ ((p << 1) & 255) ^ (p & 0x80 ? 0x1b : 0);
+      q ^= q << 1; q ^= q << 2; q ^= q << 4; q &= 255;
+      if (q & 0x80) q ^= 0x09;
+      s[p] = q ^ giro8(q, 1) ^ giro8(q, 2) ^ giro8(q, 3) ^ giro8(q, 4) ^ 0x63;
+    } while (p !== 1);
+    s[0] = 0x63;
+    CAIXA = s;
+    return s;
+  }
+
+  function abrirChave(chave) {
+    var S = caixaS(), w = chave.slice(), r = 1;
+    for (var i = 16; i < 176; i += 4) {
+      var t = w.slice(i - 4, i);
+      if (i % 16 === 0) {
+        t = [S[t[1]] ^ r, S[t[2]], S[t[3]], S[t[0]]];
+        r = (r << 1) ^ (r & 0x80 ? 0x11b : 0);
+      }
+      for (var j = 0; j < 4; j++) w.push(w[i - 16 + j] ^ t[j]);
+    }
+    return w;
+  }
+
+  function aes(w, bloco) {
+    var S = caixaS(), s = bloco.map(function (x, i) { return x ^ w[i]; });
+    function dobro(x) { return ((x << 1) & 255) ^ (x & 0x80 ? 0x1b : 0); }
+    for (var volta = 1; volta <= 10; volta++) {
+      var t = [];
+      for (var i = 0; i < 16; i++) t[i] = S[s[(i + (i % 4) * 4) % 16]];
+      if (volta < 10) {
+        for (var c = 0; c < 16; c += 4) {
+          var a = t.slice(c, c + 4), todos = a[0] ^ a[1] ^ a[2] ^ a[3];
+          for (var l = 0; l < 4; l++) t[c + l] = a[l] ^ todos ^ dobro(a[l] ^ a[(l + 1) % 4]);
+        }
+      }
+      s = t.map(function (x, k) { return x ^ w[volta * 16 + k]; });
+    }
+    return s;
+  }
+
+  // Multiplicação do GCM, bit a bit: o aviso é pequeno e não precisa de tabela.
+  function vezes(x, y) {
+    var z = [0, 0, 0, 0], v = y.slice();
+    for (var i = 0; i < 128; i++) {
+      if ((x[i >> 5] >>> (31 - (i & 31))) & 1) z = [z[0] ^ v[0], z[1] ^ v[1], z[2] ^ v[2], z[3] ^ v[3]];
+      var sai = v[3] & 1;
+      v = [v[0] >>> 1, (v[1] >>> 1) | (v[0] << 31), (v[2] >>> 1) | (v[1] << 31), (v[3] >>> 1) | (v[2] << 31)];
+      if (sai) v[0] ^= 0xe1000000;
+    }
+    return z;
+  }
+
+  function palavras(b, i) {
+    var r = [];
+    for (var k = 0; k < 4; k++) r.push(((b[i + k * 4] || 0) << 24) | ((b[i + k * 4 + 1] || 0) << 16) | ((b[i + k * 4 + 2] || 0) << 8) | (b[i + k * 4 + 3] || 0));
+    return r;
+  }
+
+  // Devolve o texto cifrado com o selo de 16 bytes no fim.
+  function aesGcm(chave, nonce, texto) {
+    var w = abrirChave(chave), H = palavras(aes(w, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), 0);
+    function contador(n) { return aes(w, nonce.concat([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255])); }
+    var sai = [], y = [0, 0, 0, 0], i;
+    function juntar(p) { y = vezes([y[0] ^ p[0], y[1] ^ p[1], y[2] ^ p[2], y[3] ^ p[3]], H); }
+    for (i = 0; i < texto.length; i += 16) {
+      var fluxo = contador(2 + i / 16);
+      for (var k = 0; k < 16 && i + k < texto.length; k++) sai.push(texto[i + k] ^ fluxo[k]);
+    }
+    for (i = 0; i < sai.length; i += 16) juntar(palavras(sai.slice(i, i + 16), 0));
+    juntar([0, 0, 0, sai.length * 8]);
+    var selo = contador(1), res = sai.slice();
+    for (i = 0; i < 16; i++) res.push(((y[i >> 2] >>> (24 - (i % 4) * 8)) & 255) ^ selo[i]);
+    return res;
+  }
+
+  /* ---------------------------------------------------------- curva P-256 */
+
+  // Os números grandes só são montados no primeiro uso: se um dia o Apps Script não os
+  // aceitar, falha o aviso, e nunca o resto do script.
+  var CURVA = null;
+  function curva() {
+    if (CURVA) return CURVA;
+    var N = function (x) { return BigInt(x); };
+    CURVA = {
+      p: N('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff'),
+      n: N('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
+      b: N('0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b'),
+      x: N('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'),
+      y: N('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5'),
+      zero: N(0), um: N(1), dois: N(2), tres: N(3), quatro: N(4), oito: N(8)
+    };
+    return CURVA;
+  }
+
+  function resto(a, m) { var r = a % m; return r < curva().zero ? r + m : r; }
+
+  function inverso(a, m) {
+    var C = curva(), x = resto(a, m), y = m, u = C.um, v = C.zero;
+    while (y) {
+      var q = x / y, t = x - q * y;
+      x = y; y = t;
+      t = u - q * v;
+      u = v; v = t;
+    }
+    return resto(u, m);
+  }
+
+  // Pontos em coordenadas de Jacobi, [X, Y, Z], para não inverter a cada passo.
+  function dobrar(P) {
+    var C = curva(), p = C.p, X = P[0], Y = P[1], Z = P[2];
+    if (!Y || !Z) return [C.zero, C.um, C.zero];
+    var d = Z * Z % p, g = Y * Y % p, b = X * g % p, a = C.tres * (X - d) * (X + d) % p;
+    var x = resto(a * a - C.oito * b, p);
+    return [x, resto(a * (C.quatro * b - x) - C.oito * g * g, p), resto((Y + Z) * (Y + Z) - g - d, p)];
+  }
+
+  function somar(P, Q) {
+    var C = curva(), p = C.p;
+    if (!P[2]) return Q;
+    if (!Q[2]) return P;
+    var z1 = P[2] * P[2] % p, z2 = Q[2] * Q[2] % p, u1 = P[0] * z2 % p, u2 = Q[0] * z1 % p;
+    var s1 = P[1] * z2 * Q[2] % p, s2 = Q[1] * z1 * P[2] % p;
+    if (u1 === u2) return s1 === s2 ? dobrar(P) : [C.zero, C.um, C.zero];
+    var h = resto(u2 - u1, p), i = C.quatro * h * h % p, j = h * i % p, r = resto(C.dois * (s2 - s1), p), v = u1 * i % p;
+    var x = resto(r * r - j - C.dois * v, p);
+    return [x, resto(r * (v - x) - C.dois * s1 * j, p), C.dois * h * P[2] * Q[2] % p];
+  }
+
+  function multiplicar(k, ponto) {
+    var C = curva(), P = ponto ? [ponto[0], ponto[1], C.um] : [C.x, C.y, C.um], R = [C.zero, C.um, C.zero];
+    var bits = k.toString(2);
+    for (var i = 0; i < bits.length; i++) {
+      R = dobrar(R);
+      if (bits.charAt(i) === '1') R = somar(R, P);
+    }
+    if (!R[2]) throw new Error('Ponto fora da curva.');
+    var z = inverso(R[2], C.p), z2 = z * z % C.p;
+    return [R[0] * z2 % C.p, R[1] * z2 * z % C.p];
+  }
+
+  function deBytes(b) {
+    var h = '0x';
+    b.forEach(function (x) { h += (x < 16 ? '0' : '') + x.toString(16); });
+    return BigInt(h);
+  }
+
+  function para32(n) {
+    var h = n.toString(16), b = [];
+    while (h.length < 64) h = '0' + h;
+    for (var i = 0; i < 64; i += 2) b.push(parseInt(h.substr(i, 2), 16));
+    return b;
+  }
+
+  function pontoParaBytes(P) { return [4].concat(para32(P[0]), para32(P[1])); }
+
+  // A chave que vem do celular é conferida antes de qualquer conta: tem de estar na curva.
+  function pontoDeBytes(b) {
+    var C = curva();
+    if (b.length !== 65 || b[0] !== 4) throw new Error('Chave do celular em formato desconhecido.');
+    var x = deBytes(b.slice(1, 33)), y = deBytes(b.slice(33));
+    if (x >= C.p || y >= C.p || resto(y * y - x * x * x + C.tres * x - C.b, C.p) !== C.zero) throw new Error('Chave do celular fora da curva.');
+    return [x, y];
+  }
+
+  // Par de chaves a partir de 32 bytes sorteados. Devolve null no sorteio que não serve
+  // (um em cada 2 elevado a 32), para quem chamou sortear de novo.
+  function parDeChaves(sorteio) {
+    var C = curva(), d = deBytes(sorteio);
+    if (sorteio.length !== 32 || d === C.zero || d >= C.n) return null;
+    return { privada: sorteio.slice(), publica: pontoParaBytes(multiplicar(d)) };
+  }
+
+  // Segredo que só este par e o celular conseguem calcular (ECDH).
+  function segredoComum(privada, publicaDoOutro) { return para32(multiplicar(deBytes(privada), pontoDeBytes(publicaDoOutro))[0]); }
+
+  // Assinatura ES256: r e s, 32 bytes cada. O número de uso único sai da chave e do texto
+  // (RFC 6979), e não de um sorteio: repetir um deles entregaria a chave.
+  function assinar(privada, texto) {
+    var C = curva(), d = deBytes(privada), resumo = sha256(texto), h = resto(deBytes(resumo), C.n), base = privada.concat(para32(h));
+    var V = [], k = [];
+    for (var i = 0; i < 32; i++) { V.push(1); k.push(0); }
+    k = hmac(k, V.concat([0], base)); V = hmac(k, V);
+    k = hmac(k, V.concat([1], base)); V = hmac(k, V);
+    for (;;) {
+      V = hmac(k, V);
+      var u = deBytes(V);
+      if (u > C.zero && u < C.n) {
+        var r = multiplicar(u)[0] % C.n, s = r ? inverso(u, C.n) * (h + r * d) % C.n : C.zero;
+        if (r && s) return para32(r).concat(para32(s));
+      }
+      k = hmac(k, V.concat([0])); V = hmac(k, V);
+    }
+  }
+
+  /* --------------------------------------------------------------- o aviso */
+
+  // Cartão de identidade do envio (JWT): para qual servidor é, até quando vale e quem manda.
+  function cartao(origem, contato, vence, chaves) {
+    var texto = paraB64(utf8('{"typ":"JWT","alg":"ES256"}')) + '.' + paraB64(utf8(JSON.stringify({ aud: origem, exp: vence, sub: contato })));
+    return texto + '.' + paraB64(assinar(chaves.privada, utf8(texto)));
+  }
+
+  // O corpo do envio, que só o celular dono das chaves abre. "passagem" é um par de chaves
+  // usado uma vez só, e "sal" são 16 bytes sorteados.
+  function lacrar(texto, chaveDoCelular, segredoDoCelular, passagem, sal) {
+    var info = utf8('WebPush: info').concat([0], chaveDoCelular, passagem.publica);
+    var ikm = derivar(segredoDoCelular, segredoComum(passagem.privada, chaveDoCelular), info, 32);
+    var cek = derivar(sal, ikm, utf8('Content-Encoding: aes128gcm').concat([0]), 16);
+    var nonce = derivar(sal, ikm, utf8('Content-Encoding: nonce').concat([0]), 12);
+    return sal.concat([0, 0, 16, 0, 65], passagem.publica, aesGcm(cek, nonce, utf8(texto).concat([2])));
+  }
+
+  return {
+    utf8: utf8, paraB64: paraB64, deB64: deB64, sha256: sha256, hmac: hmac, derivar: derivar, aesGcm: aesGcm,
+    parDeChaves: parDeChaves, pontoDeBytes: pontoDeBytes, segredoComum: segredoComum, assinar: assinar, cartao: cartao, lacrar: lacrar
+  };
+})();
+
+if (typeof module !== 'undefined' && module.exports) { module.exports = Cifra; }
+
+
+/*
+  O que os avisos do celular dizem.
+
+  Aqui só se escreve: recebe a planilha de antes e a de depois, já lidas pelas
+  Regras, e devolve o título, o texto e a tela que abre no toque. Quem guarda, junta
+  e envia é o script/avisos.js.
+*/
+var Frases = (function () {
+  'use strict';
+
+  var ELE = { Eduardo: 'ele', Geovana: 'ela' }, DELE = { Eduardo: 'dele', Geovana: 'dela' };
+  var NOMES_NA_LISTA = 3;
+
+  function outraPessoa(p) { return p === 'Eduardo' ? 'Geovana' : 'Eduardo'; }
+  function maiuscula(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+  // "R$ 1.234,50", com um espaço que não quebra: o número não fica sozinho na outra linha.
+  function dinheiro(c) {
+    var a = Math.abs(Math.round(c)), inteiro = String(Math.floor(a / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return (c < 0 ? '-' : '') + 'R$\u00a0' + inteiro + ',' + Regras.pad(a % 100);
+  }
+
+  // Nome comprido é cortado sem partir um emoji no meio.
+  function cortar(s, n) {
+    var letras = Array.from(String(s || '').replace(/\s+/g, ' ').trim());
+    return letras.length > n ? letras.slice(0, n - 1).join('').trim() + '…' : letras.join('');
+  }
+
+  // "Mercado, Farmácia e Padaria". Nome repetido vira um só, com a conta: "Mercado (2)".
+  // Passando de três, os outros viram "e mais 2".
+  function lista(nomes, quantos) {
+    var vezes = {}, ordem = [];
+    nomes.forEach(function (n) {
+      var nome = cortar(n || 'sem nome', 30);
+      if (!vezes[nome]) { vezes[nome] = 0; ordem.push(nome); }
+      vezes[nome]++;
+    });
+    var max = quantos || NOMES_NA_LISTA, vistos = ordem.length > max ? ordem.slice(0, max) : ordem, ficam = 0;
+    var partes = vistos.map(function (n) { ficam += vezes[n]; return vezes[n] > 1 ? n + ' (' + vezes[n] + ')' : n; });
+    if (ordem.length > vistos.length) partes.push('mais ' + (nomes.length - ficam));
+    return partes.length < 2 ? partes.join('') : partes.slice(0, -1).join(', ') + ' e ' + partes[partes.length - 1];
+  }
+
+  /* ------------------------------------------------------- quem deve a quem */
+
+  // Como fica o "quem deve a quem" para quem lê. Sem mudança, não diz nada.
+  function saldo(antes, depois, leitor) {
+    var autor = outraPessoa(leitor), quanto = dinheiro(Math.abs(depois));
+    if (antes === depois) return '';
+    if (!depois) return 'Agora ninguém deve nada a ninguém.';
+    if ((depois > 0 ? 'Geovana' : 'Eduardo') === leitor) return 'Agora você deve ' + quanto + ' a ' + ELE[autor] + '.';
+    var diminuiu = antes * depois > 0 && Math.abs(depois) < Math.abs(antes);
+    return diminuiu ? maiuscula(ELE[autor]) + ' ainda te deve ' + quanto + '.' : 'Agora ' + ELE[autor] + ' deve ' + quanto + ' a você.';
+  }
+
+  /* ---------------------------------------------------- o que mexe com quem */
+
+  function ehGasto(x) { return x.tipo === 'despesa' || x.tipo === 'receita'; }
+
+  // O lançamento mexe com a pessoa quando é do casal, é dela, ou sai (ou entra) numa
+  // conta ou num cartão dela. O acerto fica de fora: tem o aviso dele no Início.
+  function mexeCom(x, pessoa) {
+    if (!x || x.tipo === 'acerto') return false;
+    return x._dono === pessoa || x._destDono === pessoa || (ehGasto(x) && (x.deQuem === Regras.CASAL || x.deQuem === pessoa));
+  }
+
+  function parteDe(x, pessoa) { return pessoa === 'Eduardo' ? x.e : x.g; }
+
+  // Uma compra parcelada é uma coisa só para quem lê: as parcelas somadas, com o código
+  // da primeira. O mês de recorrência que ainda não aconteceu não conta: ele avisa quando
+  // alguém confirma.
+  function somar(ctx, chave, codigos) {
+    var ls = ctx.linhas.filter(function (l) { return codigos[l.codigo] || (l.compra && l.compra === chave); });
+    if (!ls.length) return null;
+    ls.sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+    var p = ls[0], x = Object.assign({}, p, { c: 0, e: 0, g: 0, n: ls.length });
+    if (p.recorrencia && Regras.statusDoItem(p, ctx.hoje) !== 'efetivado') return null;
+    ls.forEach(function (l) { x.c += l._c; x.e += l._e; x.g += l._g; });
+    return x;
+  }
+
+  function mudou(a, d) {
+    return ['c', 'e', 'g', 'deQuem', 'conta', 'destino', 'tipo'].some(function (k) { return a[k] !== d[k]; });
+  }
+
+  // O que a pessoa fez com cada compra: { v: verbo, a: como era, d: como ficou }.
+  function mudancas(codigos, antes, depois, leitor) {
+    function porCodigo(ctx) { var m = {}; ctx.linhas.forEach(function (l) { m[l.codigo] = l; }); return m; }
+    var era = porCodigo(antes), ficou = porCodigo(depois), grupos = {}, ordem = [];
+    codigos.forEach(function (c) {
+      var chave = (ficou[c] && ficou[c].compra) || (era[c] && era[c].compra) || c;
+      if (!grupos[chave]) { grupos[chave] = {}; ordem.push(chave); }
+      grupos[chave][c] = true;
+    });
+    var pares = ordem.map(function (k) { return { a: somar(antes, k, grupos[k]), d: somar(depois, k, grupos[k]) }; });
+    // Apagou e lançou de novo com o mesmo nome: foi uma correção, e não duas coisas.
+    pares.forEach(function (novo) {
+      if (novo.a || !novo.d) return;
+      var iguais = pares.filter(function (p) { return p.a && !p.d && p.a.tipo === novo.d.tipo && p.a.nome.toLowerCase() === novo.d.nome.toLowerCase(); });
+      var par = iguais.filter(function (p) { return p.a.c === novo.d.c; })[0] || iguais[0];
+      if (par) { novo.a = par.a; par.a = null; }
+    });
+    return pares.map(function (p) {
+      var a = p.a, d = p.d, antesMexia = mexeCom(a, leitor);
+      if (!antesMexia && !mexeCom(d, leitor)) return null;
+      if (!d) return { v: 'apagou', a: a, d: null };
+      if (!a) return { v: foiConfirmado(depois, d) ? 'pagou' : 'lançou', a: null, d: d };
+      if (antesMexia && !d._ehCartao && a.situacao === 'previsto' && d.situacao === 'efetivado') return { v: 'pagou', a: a, d: d };
+      if (!mudou(a, d)) return null;
+      // Para quem lê, o que não era da conta dela e passou a ser é novidade.
+      return { v: antesMexia ? 'mudou' : 'lançou', a: a, d: d };
+    }).filter(Boolean);
+  }
+
+  // O mês de uma recorrência que já existia foi confirmado. Se a recorrência nasceu junto,
+  // a pessoa estava lançando.
+  function foiConfirmado(ctx, d) {
+    var rec = d.recorrencia && ctx.recsPorCodigo[d.recorrencia];
+    return !!rec && String((rec._bruta || rec).criadoEm || '') !== String(d.criadoEm || '');
+  }
+
+  /* ----------------------------------------------------- um lançamento só */
+
+  function tituloDeUm(autor, m) {
+    // O ajuste pode ser para mais ou para menos, e o sinal faz falta.
+    var x = m.d || m.a, quanto = ', ' + dinheiro(x.tipo === 'ajuste' ? x.c : Math.abs(x.c)), nome = cortar(x.nome || x.tipo, 40), v = m.v;
+    if (x.tipo === 'pagamento de fatura') {
+      return autor + (v === 'apagou' ? ' apagou o pagamento da fatura ' : v === 'mudou' ? ' mudou o pagamento da fatura ' : ' pagou a fatura ') + cortar(x.destino, 30) + quanto;
+    }
+    if (x.tipo === 'despesa' && x.c < 0) nome = 'o estorno de ' + nome;
+    if (v === 'pagou') {
+      v = x.tipo === 'receita' ? (x._dono === autor ? 'recebeu' : 'confirmou') : x._dono === autor ? 'pagou' : 'confirmou o pagamento de';
+      // Dinheiro entre contas não é conta paga.
+      if (!ehGasto(x)) v = 'confirmou';
+    }
+    return autor + ' ' + v + ' ' + nome + quanto;
+  }
+
+  function lugar(x) { return x._ehCartao ? 'no seu cartão' : 'na sua conta'; }
+  // "Conta Inter" depois de "na sua conta" diria conta duas vezes.
+  function soNome(conta) { return String(conta || '').replace(/^(conta|cartão)\s+/i, ''); }
+
+  // "e repete todo mês", ou até quando, no lançamento que inaugura uma recorrência.
+  function repeticao(rec) {
+    if (Regras.ehData(rec.fim)) return 'e repete até ' + Regras.mesCurto(Regras.mesDe(rec.fim));
+    return rec.frequencia === 'anual' ? 'e repete todo ano' : 'e repete todo mês';
+  }
+
+  // De quem é e quanto toca a quem lê: "Do casal, sua parte é R$ 100,00."
+  function deQuem(autor, leitor, x, rec) {
+    var entra = x.tipo === 'receita', parte = parteDe(x, leitor), onde = x._dono === leitor ? lugar(x) : '';
+    var vezes = x.n > 1 ? 'em ' + x.n + 'x' : '';
+    if (x.deQuem === Regras.CASAL) {
+      var comeco = [vezes, entra ? 'entrada do casal' : 'do casal', onde, rec ? repeticao(rec) : ''].filter(Boolean);
+      var sua = parte ? 'sua parte é ' + dinheiro(Math.abs(parte)) + '.' : 'e a sua parte é zero.';
+      return comeco.length === 1 ? maiuscula(comeco[0]) + ', ' + sua : maiuscula(comeco.join(', ')) + '. ' + maiuscula(sua.replace(/^e a /, 'a '));
+    }
+    var dono = x.deQuem === leitor ? (entra ? 'sua' : 'seu') : DELE[autor];
+    return maiuscula([vezes, onde, (vezes || onde ? 'e ' : '') + (entra ? 'a entrada é só ' : 'o gasto é só ') + dono, rec ? repeticao(rec) : ''].filter(Boolean).join(', ')) + '.';
+  }
+
+  function entreContas(leitor, x) {
+    if (x.tipo === 'pagamento de fatura') return 'Saiu da sua conta ' + soNome(x.conta) + '.';
+    if (x.tipo === 'transferência') return 'Da sua conta ' + soNome(x.conta) + ' para ' + x.destino + '.';
+    return maiuscula(lugar(x)) + ' ' + soNome(x.conta) + '.';
+  }
+
+  function oQueMudou(autor, leitor, a, d) {
+    var f = [], antes = parteDe(a, leitor), agora = parteDe(d, leitor);
+    if (a.tipo !== d.tipo) f.push(d.tipo === 'receita' ? 'Agora é uma entrada.' : 'Agora é um gasto.');
+    if (a.c !== d.c) f.push('Era ' + dinheiro(Math.abs(a.c)) + '.');
+    if (a.conta !== d.conta) {
+      f.push(d._dono === leitor ? 'Agora é ' + lugar(d) + ' ' + soNome(d.conta) + '.' : a._dono === leitor ? 'Não é mais ' + lugar(a) + ' ' + soNome(a.conta) + '.'
+        : 'Agora é ' + (d._ehCartao ? 'no cartão ' : 'na conta ') + soNome(d.conta) + '.');
+    }
+    if (!ehGasto(d)) return f.join(' ');
+    if (a.deQuem !== d.deQuem) {
+      f.push(d.deQuem === Regras.CASAL ? 'Agora é do casal, e a sua parte é ' + dinheiro(Math.abs(agora)) + '.'
+        : 'Agora é só ' + (d.deQuem === leitor ? 'seu.' : DELE[autor] + '.') + (antes ? ' A sua parte era ' + dinheiro(Math.abs(antes)) + '.' : ''));
+    } else if (antes !== agora) {
+      f.push(a.c !== d.c ? 'Sua parte passou a ' + dinheiro(Math.abs(agora)) + '.' : 'Sua parte era ' + dinheiro(Math.abs(antes)) + ' e agora é ' + dinheiro(Math.abs(agora)) + '.');
+    }
+    return f.join(' ');
+  }
+
+  function oQueSaiu(leitor, a, depois) {
+    var f = [], rec = a.recorrencia && depois.recsPorCodigo[a.recorrencia], parte = ehGasto(a) ? parteDe(a, leitor) : 0;
+    if (rec && rec._conta && !a._ehCartao) {
+      var p = Regras.periodo(rec, a.data), de = p.length === 4 ? p + '-01-01' : p + '-01', ate = p.length === 4 ? p + '-12-31' : Regras.ultimoDiaDoMes(p);
+      if (Regras.ocorrenciasVirtuais(depois, de, ate, function (r) { return r === rec; }).some(function (o) { return o.situacao === 'previsto'; })) f.push('O mês voltou a esperar confirmação.');
+    }
+    if (parte) f.push('Sua parte era ' + dinheiro(Math.abs(parte)) + '.');
+    else if (a._dono === leitor) f.push('Estava ' + lugar(a) + ' ' + soNome(a.conta) + '.');
+    return f.join(' ');
+  }
+
+  function textoDeUm(autor, leitor, m, depois) {
+    if (m.v === 'apagou') return oQueSaiu(leitor, m.a, depois);
+    if (m.v === 'mudou') return oQueMudou(autor, leitor, m.a, m.d);
+    var d = m.d, rec = d.recorrencia && depois.recsPorCodigo[d.recorrencia];
+    var f = [ehGasto(d) ? deQuem(autor, leitor, d, m.v === 'lançou' ? rec : null) : entreContas(leitor, d)];
+    if (Regras.statusDoItem(d, depois.hoje) === 'previsto') f.push('Previsto para ' + Regras.dataCurta(d.data) + '.');
+    return f.join(' ');
+  }
+
+  /* ------------------------------------------------------ vários de uma vez */
+
+  function soma(ms, qual) { return ms.reduce(function (s, m) { return s + qual(m.d || m.a); }, 0); }
+  function nomes(ms) { return ms.map(function (m) { return (m.d || m.a).nome || (m.d || m.a).tipo; }); }
+
+  function varios(autor, leitor, ms) {
+    var n = ms.length, verbos = {};
+    ms.forEach(function (m) { verbos[m.v] = true; });
+    var quais = Object.keys(verbos), novos = !verbos.mudou && !verbos.apagou;
+    var soGastos = ms.every(function (m) { var x = m.d || m.a; return x.tipo === 'despesa' && x.c > 0; });
+    var total = ', ' + dinheiro(soma(ms, function (x) { return x.c; })), parte = soma(ms, function (x) { return ehGasto(x) ? parteDe(x, leitor) : 0; });
+    if (!novos && quais.length > 1) {
+      var partes = [['Lançou ', ['lançou', 'pagou']], ['Mudou ', ['mudou']], ['Apagou ', ['apagou']]].map(function (p) {
+        var destes = ms.filter(function (m) { return p[1].indexOf(m.v) >= 0; });
+        return destes.length ? p[0] + lista(nomes(destes), 2) + '.' : '';
+      });
+      return { titulo: autor + ' mexeu em ' + n + ' lançamentos', texto: partes.filter(Boolean).join(' '), verbo: 'mexeu' };
+    }
+    var texto = lista(nomes(ms)) + '.';
+    if (verbos.mudou) return { titulo: autor + ' mudou ' + n + ' lançamentos', texto: texto, verbo: 'mudou' };
+    if (verbos.apagou) return { titulo: autor + ' apagou ' + n + ' lançamentos' + (soGastos ? total : ''), texto: texto + (soGastos && parte ? ' Sua parte era ' + dinheiro(parte) + '.' : ''), verbo: 'apagou' };
+    if (!soGastos) return { titulo: autor + ' fez ' + n + ' lançamentos', texto: texto, verbo: 'fez' };
+    var pagos = quais.length === 1 && verbos.pagou, dele = ms.every(function (m) { return m.d._dono === autor; });
+    var lugares = ms.map(function (m) { return m.d._dono === leitor ? lugar(m.d) : ''; }), noMesmo = lugares.every(function (l) { return l === lugares[0]; });
+    return {
+      titulo: autor + (pagos ? (dele ? ' pagou ' + n + ' contas' : ' confirmou ' + n + ' pagamentos') : ' lançou ' + n + ' gastos') + total,
+      texto: texto + (parte ? ' Sua parte é ' + dinheiro(parte) + '.' : noMesmo && lugares[0] ? ' São só ' + DELE[autor] + ', ' + lugares[0] + '.' : ''),
+      verbo: pagos ? (dele ? 'pagou' : 'confirmou') : 'lancou'
+    };
+  }
+
+  /* ---------------------------------------------------------------- o aviso */
+
+  // O aviso para uma pessoa sobre tudo o que a outra fez desde o último. É null quando,
+  // no fim das contas, nada mudou para quem lê.
+  function doOutro(autor, codigos, antes, depois) {
+    var leitor = outraPessoa(autor), ms = mudancas(codigos, antes, depois, leitor);
+    if (!ms.length) return null;
+    var um = ms.length === 1 ? { titulo: tituloDeUm(autor, ms[0]), texto: textoDeUm(autor, leitor, ms[0], depois), verbo: '' } : varios(autor, leitor, ms);
+    var abrir = ms.filter(function (m) { return m.d; }).map(function (m) { return m.d.codigo; }).slice(0, 120);
+    return {
+      titulo: um.titulo,
+      texto: [um.texto, saldo(Regras.divida(antes).total, Regras.divida(depois).total, leitor)].filter(Boolean).join(' '),
+      // O que foi apagado não abre: o toque mostra como ficou quem deve a quem.
+      rota: abrir.length ? 'aviso/' + abrir.map(encodeURIComponent).join('.') + (ms.length > 1 ? '/' + um.verbo : '') : 'divida'
+    };
+  }
+
+  /* -------------------------------------------------------- contas a pagar */
+
+  // O que a pessoa tem de pagar até hoje: o mesmo que está em Falta pagar, no Início,
+  // saindo de conta ou de cartão dela. O que entra sozinho não está lá.
+  function contasParaPagar(ctx, pessoa) {
+    var hoje = ctx.hoje, mes = Regras.mesDe(hoje);
+    var itens = Regras.faltaPagarReceber(ctx, mes).filter(function (it) { return it.tipo !== 'receita' && it._dono === pessoa && it.data <= hoje; }).map(function (it) {
+      return { nome: it.nome || it.tipo, valor: it._c, data: it.data, conta: it.conta, destino: it.destino, ehCartao: it._ehCartao, cerca: !!it.estimado, planejado: !!it.planejado, tipo: it.tipo,
+        rota: 'pagar/' + encodeURIComponent(it.codigo) };
+    });
+    // Quem paga a fatura é o dono da conta de onde ela sai, mesmo que o cartão seja do outro.
+    var faturas = Regras.faturasAPagar(ctx, mes).filter(function (f) { return (ctx.contas[f.cartao.contaPaga] || f.cartao).dono === pessoa && f.estado === 'fechada' && f.vencimento <= hoje; }).map(function (f) {
+      return { nome: 'Fatura ' + f.cartao.nome, valor: f.restante, data: f.vencimento, conta: f.cartao.contaPaga, destino: '', ehCartao: false, cerca: false, planejado: false, tipo: 'fatura',
+        rota: 'pagar/' + encodeURIComponent(f.cartao.nome) + '/' + f.mes };
+    });
+    return itens.concat(faturas).sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
+  }
+
+  // O lembrete da manhã. Volta todo dia enquanto a conta não for marcada como paga.
+  function lembrete(contas, hoje) {
+    if (!contas.length) return null;
+    var de = contas.filter(function (c) { return c.data === hoje; }), atrasadas = contas.filter(function (c) { return c.data < hoje; });
+    var total = contas.reduce(function (s, c) { return s + c.valor; }, 0), cerca = contas.some(function (c) { return c.cerca; }) ? 'cerca de ' : '';
+    if (contas.length > 1) {
+      var fim = ' Toque para ver e marcar as pagas.', n = contas.length + ' contas', nomesDe = function (cs) { return lista(cs.map(function (c) { return c.nome; })); };
+      if (!atrasadas.length) return { titulo: 'Hoje vencem ' + n + ', ' + cerca + dinheiro(total), texto: nomesDe(de) + '.' + fim, rota: 'pagar' };
+      if (!de.length) return { titulo: n + ' já venceram, ' + cerca + dinheiro(total), texto: nomesDe(atrasadas) + '.' + fim, rota: 'pagar' };
+      return { titulo: n + ' para pagar, ' + cerca + dinheiro(total), rota: 'pagar',
+        texto: (de.length > 1 ? 'Hoje vencem ' : 'Hoje vence ') + nomesDe(de) + (atrasadas.length > 1 ? '. Já venceram ' : '. Já venceu ') + nomesDe(atrasadas) + '.' + fim };
+    }
+    var c = contas[0], quanto = ', ' + cerca + dinheiro(c.valor), nome = cortar(c.nome, 40), passou = c.data < hoje;
+    var dia = !passou ? 'hoje' : Regras.difDias(c.data, hoje) === 1 ? 'ontem' : 'em ' + Regras.dataCurta(c.data);
+    var sai = c.conta ? 'Sai ' + (c.ehCartao ? 'do seu cartão ' : 'da sua conta ') + soNome(c.conta) + '. ' : '';
+    if (c.planejado) return { titulo: nome + ', planejado para ' + dia.replace(/^em /, '') + quanto, texto: sai + 'Se já comprou, toque aqui para confirmar.', rota: c.rota };
+    if (c.tipo === 'transferência' || c.tipo === 'acerto') {
+      return { titulo: passou ? nome + ' era para ' + dia.replace(/^em /, '') + quanto : 'Hoje tem ' + nome + quanto,
+        texto: 'Da sua conta ' + soNome(c.conta) + ' para ' + c.destino + '. Depois de fazer, toque aqui para confirmar.', rota: c.rota };
+    }
+    return passou ? { titulo: nome + ' venceu ' + dia + quanto, texto: sai + 'Se já pagou, toque aqui para marcar como paga.', rota: c.rota }
+      : { titulo: 'Hoje vence ' + nome + quanto, texto: sai + 'Depois de pagar, toque aqui para marcar como paga.', rota: c.rota };
+  }
+
+  function boasVindas(pessoa) {
+    var outro = outraPessoa(pessoa);
+    return { titulo: 'Avisos ligados', texto: 'Você vai saber quando ' + (outro === 'Geovana' ? 'a ' : 'o ') + outro + ' lançar algo que mexe com você.', rota: 'inicio' };
+  }
+
+  return {
+    outraPessoa: outraPessoa, dinheiro: dinheiro, cortar: cortar, lista: lista, saldo: saldo, mexeCom: mexeCom,
+    doOutro: doOutro, contasParaPagar: contasParaPagar, lembrete: lembrete, boasVindas: boasVindas
+  };
+})();
+
+if (typeof module !== 'undefined' && module.exports) { module.exports = Frases; }
+
+
+/*
+  Avisos no celular.
+
+  Como anda:
+  - o celular que ligou os avisos manda o endereço e as chaves dele, que ficam nas
+    propriedades do script, fora da planilha (pedidoDeAvisos);
+  - cada gravação do app anota como o lançamento estava antes e marca um gatilho para
+    dois minutos depois (anotarParaAviso);
+  - o gatilho compara o que foi anotado com o que está na planilha naquela hora, escreve
+    um aviso só e manda para os celulares da outra pessoa (enviarAvisos);
+  - de manhã, quem tem conta para pagar recebe um lembrete (rotinaDaManha).
+
+  Para outra rotina mandar um aviso, a porta é avisar(pessoa, aviso).
+
+  Nada daqui pode atrapalhar uma gravação: todo erro vai para a aba registro, e o resto
+  do script segue. A chave que assina os envios nasce em prepararAvisos e nunca sai das
+  propriedades do script.
+*/
+
+var ESPERA_DO_AVISO = 120000;       // dois minutos depois do último lançamento
+var TETO_DA_ESPERA = 600000;        // quem lança sem parar não segura o aviso por mais de dez
+var FOLGA_DO_AVISO = 15000;         // faltando menos que isto, não vale marcar outro gatilho
+var GATILHO_PERDIDO = 180000;       // gatilho três minutos atrasado não vem mais
+var VALIDADE_DO_AVISO = 172800;     // dois dias, em segundos: celular desligado recebe quando ligar
+
+/* ------------------------------------------------------ deixar tudo pronto */
+
+// Rode esta função uma vez no editor, depois de colar o script. O Google pede a
+// autorização para o script falar com os servidores de aviso, e ela cria a chave, ensaia
+// um envio e instala os gatilhos. Pode rodar de novo: a chave que já existe continua.
+function prepararAvisos() {
+  // Se alguma caixa da autorização ficou sem marcar, o Google pergunta de novo aqui.
+  if (ScriptApp.requireAllScopes) ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
+  criarChaveDosAvisos();
+  instalarGatilhos(SpreadsheetApp.getActiveSpreadsheet());
+  PropertiesService.getScriptProperties().setProperty('GATILHOS', GATILHOS_VERSAO);
+  console.log('Pronto, os avisos estão autorizados. Agora publique a versão nova: Implantar, Gerenciar implantações, o lápis, Nova versão, Implantar.');
+}
+
+// A chave só fica depois de um ensaio com o servidor de avisos do Google: enquanto falta
+// autorização, ela não existe, e o app nem oferece os avisos.
+function criarChaveDosAvisos() {
+  var props = PropertiesService.getScriptProperties(), nova = !props.getProperty('AVISOS_CHAVES'), par = sortearPar();
+  if (nova) props.setProperty('AVISOS_CHAVES', JSON.stringify({ privada: Cifra.paraB64(par.privada), publica: Cifra.paraB64(par.publica) }));
+  // O celular do ensaio não existe. O servidor confere a assinatura e só então diz que não
+  // conhece o endereço, e é essa a resposta certa.
+  var origem = 'https://fcm.googleapis.com', cel = { endereco: origem + '/fcm/send/ensaio', chave: Cifra.paraB64(par.publica), segredo: Cifra.paraB64(sortear(16)), app: 'https://example.com/' };
+  var r = mandarPara(cel, { titulo: 'Ensaio', texto: 'Ensaio' }, 1);
+  CacheService.getScriptCache().remove('CARTAO ' + origem);
+  if (r.ok || r.sumiu || r.codigo === 429 || r.codigo >= 500) return;
+  if (nova) props.deleteProperty('AVISOS_CHAVES');
+  throw new Error('O ensaio dos avisos não passou. ' + r.motivo);
+}
+
+// Na primeira conversa com um celular depois de colar o script, e uma vez por dia
+// enquanto faltar: se a autorização já foi dada, os avisos ficam prontos sozinhos.
+function tentarPrepararAvisos(props) {
+  if (props.getProperty('AVISOS_CHAVES') || props.getProperty('AVISOS_TENTOU') === hojeSP()) return;
+  props.setProperty('AVISOS_TENTOU', hojeSP());
+  try { criarChaveDosAvisos(); } catch (e) { registrar('avisos: rode prepararAvisos no editor', e, 'automático'); }
+}
+
+// A chave pública, que o celular usa para ligar os avisos. Vazia enquanto não dá para avisar.
+function chaveDosAvisos(todas) {
+  var s = todas ? todas.AVISOS_CHAVES : PropertiesService.getScriptProperties().getProperty('AVISOS_CHAVES');
+  return s ? JSON.parse(s).publica : '';
+}
+
+// O Apps Script não tem um sorteio próprio para chave. O getUuid tem: 122 bits sorteados
+// pelo Google em cada um. Três deles, embaralhados, dão 32 bytes de sobra.
+function sortear(n) {
+  var b = [];
+  while (b.length < n) b = b.concat(Cifra.sha256(Cifra.utf8([Utilities.getUuid(), Utilities.getUuid(), Utilities.getUuid()].join('|'))));
+  return b.slice(0, n);
+}
+
+function sortearPar() {
+  var par = null;
+  while (!par) par = Cifra.parDeChaves(sortear(32));
+  return par;
+}
+
+/* ---------------------------------------- propriedades maiores que o limite */
+
+// Cada propriedade guarda até 9 KB. O que pode passar disso vai em pedaços, e só com
+// letras simples, para o tamanho em bytes ser o que se conta aqui.
+var PEDACO = 8000;
+
+function guardarGrande(props, nome, obj) {
+  var velhos = +(props.getProperty(nome) || 0), n = 0;
+  if (obj) {
+    var texto = JSON.stringify(obj).replace(/[\u007f-\uffff]/g, function (c) { return '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4); });
+    for (; n * PEDACO < texto.length; n++) props.setProperty(nome + '_' + n, texto.substr(n * PEDACO, PEDACO));
+    props.setProperty(nome, String(n));
+  } else {
+    props.deleteProperty(nome);
+  }
+  for (var i = n; i < velhos; i++) props.deleteProperty(nome + '_' + i);
+}
+
+function lerGrande(todas, nome) {
+  var n = +(todas[nome] || 0), texto = '';
+  for (var i = 0; i < n; i++) texto += todas[nome + '_' + i] || '';
+  try { return texto ? JSON.parse(texto) : null; } catch (e) { return null; }
+}
+
+/* ------------------------------------------------------------- os celulares */
+
+// Os celulares de uma pessoa com os avisos ligados. Lista vazia: ela não ligou, ou desligou.
+function celularesDe(pessoa, todas) {
+  todas = todas || PropertiesService.getScriptProperties().getProperties();
+  return Object.keys(todas).filter(function (k) { return k.indexOf('CELULAR_') === 0; }).map(function (k) {
+    try { return Object.assign(JSON.parse(todas[k]), { id: k.slice(8) }); } catch (e) { return {}; }
+  }).filter(function (c) { return c.quem === pessoa && c.endereco; });
+}
+
+// O pedido que vem do app: ligar, conferir (o endereço mudou, ou o celular mudou de
+// pessoa) ou desligar. Ao ligar, o primeiro aviso sai na hora, e a resposta diz se chegou
+// ao servidor de avisos.
+function pedidoDeAvisos(req) {
+  var a = req.aparelho || {}, id = String(a.id || ''), props = PropertiesService.getScriptProperties();
+  if (!/^[A-Z0-9]{6,20}$/.test(id)) return { ok: false, erro: 'aparelho', mensagem: 'Celular sem identificação.' };
+  if (req.fazer === 'desligar') { props.deleteProperty('CELULAR_' + id); return { ok: true }; }
+  if (!chaveDosAvisos()) return { ok: false, erro: 'aparelho', mensagem: 'Os avisos ainda não foram preparados no script.' };
+  if (Regras.PESSOAS.indexOf(req.quem) < 0 || !/^https:\/\/[^\s\/]+\/\S+$/.test(a.endereco) || a.endereco.length > 2000 || !/^https?:\/\/\S+\/$/.test(a.app) || a.app.length > 300) {
+    return { ok: false, erro: 'aparelho', mensagem: 'O celular não mandou os dados dos avisos.' };
+  }
+  try {
+    Cifra.pontoDeBytes(Cifra.deB64(a.chave));
+    if (Cifra.deB64(a.segredo).length !== 16) throw new Error('Segredo do celular em formato desconhecido.');
+  } catch (e) {
+    return { ok: false, erro: 'aparelho', mensagem: String(e.message || e) };
+  }
+  // O mesmo endereço com outra identificação é o mesmo celular, que perdeu a memória.
+  var todas = props.getProperties();
+  Regras.PESSOAS.forEach(function (p) {
+    celularesDe(p, todas).forEach(function (c) { if (c.endereco === a.endereco && c.id !== id) props.deleteProperty('CELULAR_' + c.id); });
+  });
+  var cel = { quem: req.quem, endereco: a.endereco, chave: a.chave, segredo: a.segredo, app: a.app, desde: agoraSP() };
+  props.setProperty('CELULAR_' + id, JSON.stringify(cel));
+  if (req.fazer !== 'ligar') return { ok: true };
+  var r = mandarPara(Object.assign({ id: id }, cel), Frases.boasVindas(req.quem));
+  if (!r.ok) registrar('avisos: o primeiro não saiu', r.motivo, req.quem);
+  return { ok: true, chegou: r.ok, motivo: r.motivo };
+}
+
+/* ------------------------------------------------------------------- enviar */
+
+// Manda um aviso para os celulares de uma pessoa. É a porta para qualquer rotina.
+//   pessoa: 'Eduardo' ou 'Geovana'
+//   aviso: {
+//     titulo, texto: o que aparece no celular;
+//     rota: a tela que abre no toque, como no endereço do app ('inicio', 'divida', 'aviso/L123');
+//     topico: até 32 letras, sem espaço nem acento. O aviso novo toma o lugar do que tem o
+//       mesmo tópico: do que ainda não chegou e, no Android, do que está na tela;
+//     validade: por quantos segundos ele ainda serve, se o celular estiver desligado.
+//   }
+// Devolve para quantos celulares saiu. Quem desligou os avisos não recebe, e dá zero.
+function avisar(pessoa, aviso) {
+  var saiu = 0;
+  celularesDe(pessoa).forEach(function (cel) {
+    var r = mandarPara(cel, aviso);
+    if (r.ok) { saiu++; return; }
+    if (r.sumiu) PropertiesService.getScriptProperties().deleteProperty('CELULAR_' + cel.id);
+    registrar(r.sumiu ? 'avisos: um celular saiu da lista' : 'avisos: não saiu', { message: r.motivo, detalhe: aviso.titulo }, pessoa);
+  });
+  return saiu;
+}
+
+// Um celular, um aviso. Servidor fora do ar ou ocupado: tenta de novo duas vezes. Devolve
+// se saiu, a resposta do servidor (0 quando ele nem respondeu) e o motivo de não ter saído.
+function mandarPara(cel, aviso, vezes) {
+  var motivo = '', codigo = 0;
+  try {
+    var corpo = lacrarPara(cel, aviso), origem = /^https:\/\/[^\/]+/.exec(cel.endereco)[0], renovou = false;
+    for (var vez = 0; vez < (vezes || 3); vez++) {
+      if (vez) Utilities.sleep(vez * 2500);
+      var r;
+      try {
+        r = UrlFetchApp.fetch(cel.endereco, {
+          method: 'post', contentType: 'application/octet-stream', muteHttpExceptions: true, payload: corpo,
+          headers: cabecalhos(origem, cel.app, aviso)
+        });
+      } catch (e) {
+        codigo = 0;
+        motivo = String((e && e.message) || e);
+        continue;
+      }
+      codigo = r.getResponseCode();
+      if (codigo >= 200 && codigo < 300) return { ok: true, codigo: codigo, motivo: '' };
+      motivo = 'resposta ' + codigo + ' de ' + origem + ': ' + String(r.getContentText() || '').slice(0, 200);
+      // O endereço não vale mais: a pessoa tirou o app da tela ou bloqueou os avisos.
+      if (codigo === 404 || codigo === 410) return { ok: false, sumiu: true, codigo: codigo, motivo: motivo };
+      if (codigo === 401 || codigo === 403) {
+        if (renovou) break;
+        renovou = true;
+        CacheService.getScriptCache().remove('CARTAO ' + origem);
+      } else if (codigo !== 429 && codigo < 500) break;
+    }
+  } catch (e) {
+    motivo = String((e && e.message) || e);
+  }
+  return { ok: false, sumiu: false, codigo: codigo, motivo: motivo };
+}
+
+// O formato é o do aviso declarativo: o iPhone novo mostra sozinho e abre "navigate" no
+// toque. Nos outros, quem lê o mesmo texto e mostra é o sw.js.
+function lacrarPara(cel, aviso) {
+  var n = { title: aviso.titulo, body: aviso.texto, navigate: cel.app + '#/' + (aviso.rota || 'inicio'), lang: 'pt-BR', dir: 'ltr' };
+  if (aviso.topico) n.tag = aviso.topico;
+  var corpo = Cifra.lacrar(JSON.stringify({ web_push: 8030, notification: n }), Cifra.deB64(cel.chave), Cifra.deB64(cel.segredo), sortearPar(), sortear(16));
+  // O Google conta bytes de -128 a 127, e o blob garante que eles vão como bytes, sem virar texto.
+  return Utilities.newBlob(corpo.map(function (b) { return b > 127 ? b - 256 : b; })).getBytes();
+}
+
+function cabecalhos(origem, contato, aviso) {
+  var h = { TTL: String(aviso.validade || VALIDADE_DO_AVISO), Urgency: 'high', 'Content-Encoding': 'aes128gcm', Authorization: cartaoDeEnvio(origem, contato) };
+  if (aviso.topico) h.Topic = aviso.topico;
+  return h;
+}
+
+// A assinatura vale doze horas e é guardada por seis: a Apple não gosta de uma nova a cada envio.
+function cartaoDeEnvio(origem, contato) {
+  var cache = CacheService.getScriptCache(), pronto = cache.get('CARTAO ' + origem);
+  if (pronto) return pronto;
+  var c = JSON.parse(PropertiesService.getScriptProperties().getProperty('AVISOS_CHAVES'));
+  var chaves = { privada: Cifra.deB64(c.privada) };
+  pronto = 'vapid t=' + Cifra.cartao(origem, contato, Math.floor(agoraReal().getTime() / 1000) + 43200, chaves) + ', k=' + c.publica;
+  cache.put('CARTAO ' + origem, pronto, 21600);
+  return pronto;
+}
+
+/* --------------------------------------------------- anotar o que foi mexido */
+
+// O que o aviso precisa saber de como o lançamento era. Vai em ordem, sem os nomes dos
+// campos, para caber.
+var CAMPOS_DA_FOTO = ['codigo', 'data', 'tipo', 'nome', 'categoria', 'valor', 'conta', 'destino', 'fatura', 'deQuem', 'parteE', 'parteG', 'situacao', 'parcela', 'compra', 'recorrencia', 'criadoEm'];
+var CAMPOS_QUE_AVISAM = ['tipo', 'valor', 'conta', 'destino', 'deQuem', 'parteE', 'parteG', 'situacao', 'compra'];
+
+function tirarFoto(l) { return CAMPOS_DA_FOTO.map(function (c) { return l[c] === undefined ? '' : l[c]; }); }
+function revelarFoto(f) { var l = {}; CAMPOS_DA_FOTO.forEach(function (c, i) { l[c] = f[i]; }); return l; }
+
+// Chamada no fim de cada gravação. "antes" tem, por código, como cada lançamento tocado
+// estava (null se não existia), e "t" é a planilha já gravada. Vale a primeira anotação
+// de cada lançamento: o aviso compara o começo com o fim, e o que foi e voltou não conta.
+function anotarParaAviso(quem, antes, t) {
+  try {
+    var codigos = Object.keys(antes);
+    if (!codigos.length || Regras.PESSOAS.indexOf(quem) < 0) return;
+    var props = PropertiesService.getScriptProperties(), todas = props.getProperties(), outro = Frases.outraPessoa(quem);
+    if (!celularesDe(outro, todas).length) return;
+    var donos = mapaContas(t).donos, depois = {}, anotado = {}, mexeu = false;
+    t.lancamentos.linhas.forEach(function (l) { depois[l.codigo] = l; });
+    var fila = lerGrande(todas, 'AVISOS_FILA') || { itens: [] };
+    fila.itens.forEach(function (i) { anotado[i[0] + ' ' + i[1]] = true; });
+    function mexeCom(l) { return !!l && Frases.mexeCom({ tipo: l.tipo, deQuem: l.deQuem, _dono: donos[l.conta], _destDono: donos[l.destino] }, outro); }
+    codigos.forEach(function (c) {
+      var a = antes[c], d = depois[c] || null;
+      if (a && d && CAMPOS_QUE_AVISAM.every(function (k) { return String(a[k]) === String(d[k]); })) return;
+      if (!a && !d) return;
+      if (!anotado[quem + ' ' + c]) {
+        if (!mexeCom(a) && !mexeCom(d)) return;
+        fila.itens.push([quem, c, a ? tirarFoto(a) : null]);
+      }
+      mexeu = true;
+    });
+    if (!mexeu) return;
+    var agora = agoraReal().getTime();
+    fila.primeiro = fila.primeiro || agora;
+    fila.ultimo = agora;
+    guardarGrande(props, 'AVISOS_FILA', fila);
+    marcarEnvio(props, todas, agora, ESPERA_DO_AVISO);
+  } catch (e) {
+    registrar('anotar para o aviso', e, quem);
+  }
+}
+
+// Um gatilho por vez. O que passou da hora e não veio é trocado por outro.
+function marcarEnvio(props, todas, agora, espera) {
+  if (+(todas.AVISOS_GATILHO || 0) > agora - GATILHO_PERDIDO) return;
+  apagarGatilhosDe('enviarAvisos');
+  ScriptApp.newTrigger('enviarAvisos').timeBased().after(espera).create();
+  props.setProperty('AVISOS_GATILHO', String(agora + espera));
+}
+
+function apagarGatilhosDe(funcao) {
+  ScriptApp.getProjectTriggers().forEach(function (g) { if (g.getHandlerFunction() === funcao) ScriptApp.deleteTrigger(g); });
+}
+
+function avisoAtrasado(todas) {
+  return !!todas.AVISOS_FILA && +(todas.AVISOS_GATILHO || 0) < agoraReal().getTime() - GATILHO_PERDIDO;
+}
+
+/* --------------------------------------------------------- a hora de avisar */
+
+// Gatilho de dois minutos depois. Se alguém lançou há pouco, espera mais um tanto.
+function enviarAvisos() {
+  var lock = LockService.getScriptLock(), avisos = [];
+  if (!lock.tryLock(60000)) return;
+  try {
+    var props = PropertiesService.getScriptProperties(), todas = props.getProperties(), agora = agoraReal().getTime();
+    apagarGatilhosDe('enviarAvisos');
+    props.deleteProperty('AVISOS_GATILHO');
+    delete todas.AVISOS_GATILHO;
+    var fila = lerGrande(todas, 'AVISOS_FILA');
+    if (fila) {
+      var falta = fila.ultimo + ESPERA_DO_AVISO - agora;
+      if (falta > FOLGA_DO_AVISO && agora - fila.primeiro < TETO_DA_ESPERA) {
+        marcarEnvio(props, todas, agora, falta);
+      } else {
+        // Sai da fila antes de escrever: um erro aqui perde um aviso, e não prende os próximos.
+        guardarGrande(props, 'AVISOS_FILA', null);
+        avisos = escreverAvisos(fila, lerTodas(SpreadsheetApp.getActiveSpreadsheet()), hojeSP());
+      }
+    }
+  } catch (e) {
+    registrar('escrever o aviso', e, 'automático');
+  } finally {
+    lock.releaseLock();
+  }
+  avisos.forEach(function (a) { avisar(a.para, a.aviso); });
+}
+
+function escreverAvisos(fila, t, hoje) {
+  var abas = abasParaRegras(t), depois = Regras.criarContexto(abas, hoje), res = [];
+  Regras.PESSOAS.forEach(function (autor) {
+    var itens = fila.itens.filter(function (i) { return i[0] === autor; }), tocados = {};
+    if (!itens.length) return;
+    itens.forEach(function (i) { tocados[i[1]] = true; });
+    var linhas = t.lancamentos.linhas.filter(function (l) { return !tocados[l.codigo]; })
+      .concat(itens.filter(function (i) { return i[2]; }).map(function (i) { return revelarFoto(i[2]); }));
+    var antes = Regras.criarContexto(Object.assign({}, abas, { lancamentos: linhas }), hoje);
+    var aviso = Frases.doOutro(autor, itens.map(function (i) { return i[1]; }), antes, depois);
+    if (aviso) res.push({ para: Frases.outraPessoa(autor), aviso: aviso });
+  });
+  return res;
+}
+
+/* ---------------------------------------------------------- toda manhã */
+
+// Gatilho de todo dia, entre 9h e 10h. Outra rotina da manhã entra aqui, numa linha.
+function rotinaDaManha() {
+  try { lembrarContas(); } catch (e) { registrar('lembrete de contas', e, 'automático'); }
+}
+
+// Um lembrete por dia para cada pessoa com conta para pagar, até ela marcar como paga.
+function lembrarContas() {
+  var props = PropertiesService.getScriptProperties(), hoje = hojeSP();
+  var pessoas = Regras.PESSOAS.filter(function (p) { return celularesDe(p).length; });
+  if (!pessoas.length || props.getProperty('LEMBRETE') === hoje) return;
+  if (props.getProperty('ULTIMA_ROTINA') !== hoje) rotinaDiaria();
+  var ctx = Regras.criarContexto(abasParaRegras(lerSozinho()), hoje);
+  props.setProperty('LEMBRETE', hoje);
+  pessoas.forEach(function (p) {
+    var aviso = Frases.lembrete(Frases.contasParaPagar(ctx, p), hoje);
+    // Vale até o fim do dia: amanhã vem outro.
+    if (aviso) avisar(p, Object.assign(aviso, { topico: 'lembrete', validade: ateMeiaNoite() }));
+  });
+}
+
+function lerSozinho() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(60000);
+  try { return lerTodas(SpreadsheetApp.getActiveSpreadsheet()); } finally { lock.releaseLock(); }
+}
+
+function ateMeiaNoite() {
+  var h = agoraSP().slice(11).split(':');
+  return Math.max(600, 86400 - (+h[0] * 3600 + +h[1] * 60 + +h[2]));
+}
 
 
 /*
@@ -1644,6 +2815,8 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Regras; 
     partes quando o valor ou "de quem" muda e refaz a fatura quando a data ou
     o cartão muda;
   - uma vez por dia, cria as linhas das recorrências no cartão;
+  - avisa no celular de um o que o outro lançou e mexe com ele, e lembra as contas do
+    dia (script/avisos.js);
   - cria sozinho as abas de orçamentos e de planejados numa planilha que ainda não tem.
 */
 
@@ -1651,7 +2824,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Regras; 
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-23.1';
+var VERSAO_DO_SCRIPT = '2026-12-28.2';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -2164,7 +3337,7 @@ function doGet() {
 }
 
 function doPost(e) {
-  var resp, req;
+  var resp, req, props;
   try {
     req = JSON.parse(e.postData.contents);
     var ok = chaveConfere(req.chave);
@@ -2173,8 +3346,12 @@ function doPost(e) {
     } else if (req.acao === 'registrar') {
       registrar('celular: ' + String(req.onde || '').slice(0, 60), { message: req.mensagem, detalhe: req.detalhe }, req.quem);
       resp = { ok: true };
-    } else if (req.acao === 'ler' && req.versaoDados && semMudancaDesde(req.versaoDados)) {
-      resp = { ok: true, hoje: hojeSP(), agora: agoraSP(), versao: VERSAO_DO_SCRIPT, versaoDados: req.versaoDados, semMudanca: true };
+    } else if (req.acao === 'avisos') {
+      resp = pedidoDeAvisos(req);
+    } else if (req.acao === 'ler' && req.versaoDados && (props = semMudancaDesde(req.versaoDados))) {
+      resp = { ok: true, hoje: hojeSP(), agora: agoraSP(), versao: VERSAO_DO_SCRIPT, versaoDados: req.versaoDados, semMudanca: true, avisos: chaveDosAvisos(props) };
+      // O gatilho do aviso se perdeu: sai agora, que é quando há tempo sobrando.
+      if (avisoAtrasado(props)) enviarAvisos();
     } else {
       var lock = LockService.getScriptLock();
       if (!lock.tryLock(28000)) {
@@ -2197,10 +3374,11 @@ function doPost(e) {
 }
 
 // Caminho rápido: nada mudou desde a última vez que o celular olhou, e a rotina
-// do dia já rodou. Não abre a planilha nem espera a vez.
+// do dia já rodou. Não abre a planilha nem espera a vez. Devolve as propriedades do
+// script, já lidas, ou null quando é preciso olhar a planilha.
 function semMudancaDesde(versao) {
   var props = PropertiesService.getScriptProperties().getProperties();
-  return !!props.VERSAO_DADOS && props.VERSAO_DADOS === String(versao) && props.ULTIMA_ROTINA === hojeSP();
+  return props.VERSAO_DADOS && props.VERSAO_DADOS === String(versao) && props.ULTIMA_ROTINA === hojeSP() ? props : null;
 }
 
 function ler(req) {
@@ -2218,13 +3396,13 @@ function ler(req) {
     props.setProperty('ULTIMA_ROTINA', hoje);
   }
   if (mudou) { SpreadsheetApp.flush(); versao = marcarMudanca(); t = lerTodas(ss); destacarProblemas(ss, t); }
-  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, abas: montarDiferenca(t, req.grupos) };
+  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, avisos: chaveDosAvisos(), abas: montarDiferenca(t, req.grupos) };
 }
 
 // Depois de colar um script novo: instala o gatilho que faltar, cria a coluna
 // nova e completa listas e configurações, sem precisar rodar nada no menu. Cada
 // parte roda uma vez por versão.
-var GATILHOS_VERSAO = '2';
+var GATILHOS_VERSAO = '3';
 var CADASTROS_VERSAO = '1';
 function manterAtualizado(ss) {
   var props = PropertiesService.getScriptProperties();
@@ -2246,6 +3424,7 @@ function manterAtualizado(ss) {
       registrar('completar os cadastros', e);
     }
   }
+  tentarPrepararAvisos(props);
 }
 
 // Põe de novo as listas fixas de uma aba, quando uma versão nova traz uma opção
@@ -2388,6 +3567,8 @@ function gravar(req) {
   });
   var conflitos = [], aplicados = [], insercoes = {}, alteracoes = {}, remocoes = {}, renomes = [];
   var mexeuRec = false, mexeuListas = false;
+  // Como cada lançamento tocado estava antes deste pedido, para o aviso do outro celular.
+  var antes = {};
 
   ordem.forEach(function (g) {
     var ops = porGrupo[g], prob = [];
@@ -2420,6 +3601,7 @@ function gravar(req) {
     ops.forEach(function (op) {
       var atual = idx[op.aba][op.chave];
       if (atual && atual._removida) atual = null;
+      if (op.aba === 'lancamentos' && antes[op.chave] === undefined) antes[op.chave] = atual ? semInternos(atual) : null;
       if (op.tipo === 'inserir') {
         if (atual) return;
         var nova = completarLinha(op.aba, op.dados || {}, quem, agora, null, t);
@@ -2477,7 +3659,8 @@ function gravar(req) {
   var versao = aplicados.length ? marcarMudanca() : versaoAntes;
   var depois = lerTodas(ss);
   if (aplicados.length) destacarProblemas(ss, depois);
-  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, aplicados: aplicados, conflitos: conflitos, abas: montarDiferenca(depois, req.grupos) };
+  anotarParaAviso(quem, antes, depois);
+  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, avisos: chaveDosAvisos(), aplicados: aplicados, conflitos: conflitos, abas: montarDiferenca(depois, req.grupos) };
 }
 
 /* ------------------------------------------------- edição feita à mão */
@@ -2803,11 +3986,12 @@ function tirarRegraDeCorAntiga(sh) {
 function instalarGatilhos(ss) {
   ScriptApp.getProjectTriggers().forEach(function (g) {
     var f = g.getHandlerFunction();
-    if (f === 'aoEditar' || f === 'rotinaDiaria' || f === 'aoMudar') ScriptApp.deleteTrigger(g);
+    if (f === 'aoEditar' || f === 'rotinaDiaria' || f === 'aoMudar' || f === 'rotinaDaManha') ScriptApp.deleteTrigger(g);
   });
   ScriptApp.newTrigger('aoEditar').forSpreadsheet(ss).onEdit().create();
   ScriptApp.newTrigger('aoMudar').forSpreadsheet(ss).onChange().create();
   ScriptApp.newTrigger('rotinaDiaria').timeBased().everyDays(1).atHour(4).inTimezone(FUSO).create();
+  ScriptApp.newTrigger('rotinaDaManha').timeBased().everyDays(1).atHour(9).inTimezone(FUSO).create();
 }
 
 function definirChave() {
@@ -2860,6 +4044,7 @@ function apagarDadosDeTeste() {
     });
     escreverCampos(t, mud);
     PropertiesService.getScriptProperties().deleteProperty('ULTIMA_ROTINA');
+    guardarGrande(PropertiesService.getScriptProperties(), 'AVISOS_FILA', null);
     destacarProblemas(ss);
     marcarMudanca();
   } finally {

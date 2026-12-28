@@ -8,6 +8,7 @@ import { mesAMes, deslizar } from '../meses.js';
 import { blocoVR, comerVR } from '../vr.js';
 import { vezDoItem } from '../repeticao.js';
 import * as Acoes from '../acoes.js';
+import * as Avisos from '../avisos.js';
 import * as Dados from '../dados.js';
 import * as DoMes from './recorrentes-do-mes.js';
 
@@ -89,6 +90,19 @@ function acertoQueChegou(app) {
       <div class="meio"><p class="forte">${esc(maiuscula(comArtigo(l._destDono)))} recebeu os <span class="num">${moeda(l._c)}</span></p>
         <p class="lbl">${esc((deQue(l) ? deQue(l) + ', ' : '') + 'confirmado em ' + CONFIRMOU.exec(l.obs)[1])}</p></div>
       <button class="botao-borda pilula" data-acao="soube" data-codigo="${esc(l.codigo)}">Ok</button></section>`).join('');
+}
+
+/* ------------------------------------------------------ avisos no celular */
+
+// O convite para ligar, uma vez em cada celular. Depois, fica em Mais, Configurações.
+function convite(app) {
+  if (!Avisos.convida()) return '';
+  const botao = Avisos.ligando() ? '<button class="botao medio" disabled aria-busy="true"><span class="girador" aria-hidden="true"></span><span class="oculto">Ligando</span></button>'
+    : '<button class="botao medio" data-acao="ativar-avisos">Ativar avisos</button>';
+  return `<section class="novidade" aria-label="Avisos no celular"><div class="meio">
+      <p class="forte">Quer um aviso quando ${comArtigo(app.outra)} lançar?</p>
+      <p class="lbl">Chega no celular quando o gasto for do casal, for seu ou sair da sua conta ou do seu cartão. De manhã, também lembra das suas contas que vencem no dia.</p>
+      <div class="fila">${botao}<button class="botao-borda pilula" data-acao="sem-avisos">Agora não</button></div></div></section>`;
 }
 
 /* ------------------------------------------------------ o mês que fechou */
@@ -321,6 +335,7 @@ export function render(app) {
       ${semCadastro ? '<button class="faixa-erro boa" data-acao="ir" data-rota="ponto"><span><strong>Falta o ponto de partida.</strong> Cadastre contas, cartões e saldos para começar.</span><span class="forte">Abrir</span></button>' : ''}
       ${faixaProblemas(app)}
       ${notaAntesDoPonto(app)}
+      ${convite(app)}
       ${acertoQueChegou(app)}
       ${mesQueFechou(app)}
       <div class="junto">${quemDeve(app)}${avisos(app, r, new Set(lista.map(x => x.chave)))}</div>
@@ -344,6 +359,12 @@ export const acoes = {
     const base = l._bruta, nota = `${app.pessoa} confirmou em ${dataBR(app.hoje)}`;
     app.salvar([Dados.op.alterar('lancamentos', l.codigo, Object.assign({}, base, { obs: base.obs ? base.obs + '. ' + nota : nota }), app.grupo(), base)],
       maiuscula(comArtigo(app.outra)) + ' vai ver que você recebeu');
+  },
+  'ativar-avisos'(app) { Avisos.ligar(app); },
+  'sem-avisos'(app) {
+    Dados.guardarPreferencia('avisos', 'nao');
+    app.render(false);
+    app.recado('Se mudar de ideia, está em Mais, Configurações', 4000);
   },
   soube(app, alvo) { Dados.guardarPreferencia('soube:' + alvo.dataset.codigo, '1'); app.render(false); },
   fechou(app, alvo) { Dados.guardarPreferencia('fechou:' + alvo.dataset.mes, '1'); app.render(false); },

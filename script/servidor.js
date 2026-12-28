@@ -15,6 +15,8 @@
     partes quando o valor ou "de quem" muda e refaz a fatura quando a data ou
     o cartão muda;
   - uma vez por dia, cria as linhas das recorrências no cartão;
+  - avisa no celular de um o que o outro lançou e mexe com ele, e lembra as contas do
+    dia (script/avisos.js);
   - cria sozinho as abas de orçamentos e de planejados numa planilha que ainda não tem.
 */
 
@@ -22,7 +24,7 @@
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-23.1';
+var VERSAO_DO_SCRIPT = '2026-12-28.2';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -535,7 +537,7 @@ function doGet() {
 }
 
 function doPost(e) {
-  var resp, req;
+  var resp, req, props;
   try {
     req = JSON.parse(e.postData.contents);
     var ok = chaveConfere(req.chave);
@@ -544,8 +546,12 @@ function doPost(e) {
     } else if (req.acao === 'registrar') {
       registrar('celular: ' + String(req.onde || '').slice(0, 60), { message: req.mensagem, detalhe: req.detalhe }, req.quem);
       resp = { ok: true };
-    } else if (req.acao === 'ler' && req.versaoDados && semMudancaDesde(req.versaoDados)) {
-      resp = { ok: true, hoje: hojeSP(), agora: agoraSP(), versao: VERSAO_DO_SCRIPT, versaoDados: req.versaoDados, semMudanca: true };
+    } else if (req.acao === 'avisos') {
+      resp = pedidoDeAvisos(req);
+    } else if (req.acao === 'ler' && req.versaoDados && (props = semMudancaDesde(req.versaoDados))) {
+      resp = { ok: true, hoje: hojeSP(), agora: agoraSP(), versao: VERSAO_DO_SCRIPT, versaoDados: req.versaoDados, semMudanca: true, avisos: chaveDosAvisos(props) };
+      // O gatilho do aviso se perdeu: sai agora, que é quando há tempo sobrando.
+      if (avisoAtrasado(props)) enviarAvisos();
     } else {
       var lock = LockService.getScriptLock();
       if (!lock.tryLock(28000)) {
@@ -568,10 +574,11 @@ function doPost(e) {
 }
 
 // Caminho rápido: nada mudou desde a última vez que o celular olhou, e a rotina
-// do dia já rodou. Não abre a planilha nem espera a vez.
+// do dia já rodou. Não abre a planilha nem espera a vez. Devolve as propriedades do
+// script, já lidas, ou null quando é preciso olhar a planilha.
 function semMudancaDesde(versao) {
   var props = PropertiesService.getScriptProperties().getProperties();
-  return !!props.VERSAO_DADOS && props.VERSAO_DADOS === String(versao) && props.ULTIMA_ROTINA === hojeSP();
+  return props.VERSAO_DADOS && props.VERSAO_DADOS === String(versao) && props.ULTIMA_ROTINA === hojeSP() ? props : null;
 }
 
 function ler(req) {
@@ -589,13 +596,13 @@ function ler(req) {
     props.setProperty('ULTIMA_ROTINA', hoje);
   }
   if (mudou) { SpreadsheetApp.flush(); versao = marcarMudanca(); t = lerTodas(ss); destacarProblemas(ss, t); }
-  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, abas: montarDiferenca(t, req.grupos) };
+  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, avisos: chaveDosAvisos(), abas: montarDiferenca(t, req.grupos) };
 }
 
 // Depois de colar um script novo: instala o gatilho que faltar, cria a coluna
 // nova e completa listas e configurações, sem precisar rodar nada no menu. Cada
 // parte roda uma vez por versão.
-var GATILHOS_VERSAO = '2';
+var GATILHOS_VERSAO = '3';
 var CADASTROS_VERSAO = '1';
 function manterAtualizado(ss) {
   var props = PropertiesService.getScriptProperties();
@@ -617,6 +624,7 @@ function manterAtualizado(ss) {
       registrar('completar os cadastros', e);
     }
   }
+  tentarPrepararAvisos(props);
 }
 
 // Põe de novo as listas fixas de uma aba, quando uma versão nova traz uma opção
@@ -759,6 +767,8 @@ function gravar(req) {
   });
   var conflitos = [], aplicados = [], insercoes = {}, alteracoes = {}, remocoes = {}, renomes = [];
   var mexeuRec = false, mexeuListas = false;
+  // Como cada lançamento tocado estava antes deste pedido, para o aviso do outro celular.
+  var antes = {};
 
   ordem.forEach(function (g) {
     var ops = porGrupo[g], prob = [];
@@ -791,6 +801,7 @@ function gravar(req) {
     ops.forEach(function (op) {
       var atual = idx[op.aba][op.chave];
       if (atual && atual._removida) atual = null;
+      if (op.aba === 'lancamentos' && antes[op.chave] === undefined) antes[op.chave] = atual ? semInternos(atual) : null;
       if (op.tipo === 'inserir') {
         if (atual) return;
         var nova = completarLinha(op.aba, op.dados || {}, quem, agora, null, t);
@@ -848,7 +859,8 @@ function gravar(req) {
   var versao = aplicados.length ? marcarMudanca() : versaoAntes;
   var depois = lerTodas(ss);
   if (aplicados.length) destacarProblemas(ss, depois);
-  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, aplicados: aplicados, conflitos: conflitos, abas: montarDiferenca(depois, req.grupos) };
+  anotarParaAviso(quem, antes, depois);
+  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, avisos: chaveDosAvisos(), aplicados: aplicados, conflitos: conflitos, abas: montarDiferenca(depois, req.grupos) };
 }
 
 /* ------------------------------------------------- edição feita à mão */
@@ -1174,11 +1186,12 @@ function tirarRegraDeCorAntiga(sh) {
 function instalarGatilhos(ss) {
   ScriptApp.getProjectTriggers().forEach(function (g) {
     var f = g.getHandlerFunction();
-    if (f === 'aoEditar' || f === 'rotinaDiaria' || f === 'aoMudar') ScriptApp.deleteTrigger(g);
+    if (f === 'aoEditar' || f === 'rotinaDiaria' || f === 'aoMudar' || f === 'rotinaDaManha') ScriptApp.deleteTrigger(g);
   });
   ScriptApp.newTrigger('aoEditar').forSpreadsheet(ss).onEdit().create();
   ScriptApp.newTrigger('aoMudar').forSpreadsheet(ss).onChange().create();
   ScriptApp.newTrigger('rotinaDiaria').timeBased().everyDays(1).atHour(4).inTimezone(FUSO).create();
+  ScriptApp.newTrigger('rotinaDaManha').timeBased().everyDays(1).atHour(9).inTimezone(FUSO).create();
 }
 
 function definirChave() {
@@ -1231,6 +1244,7 @@ function apagarDadosDeTeste() {
     });
     escreverCampos(t, mud);
     PropertiesService.getScriptProperties().deleteProperty('ULTIMA_ROTINA');
+    guardarGrande(PropertiesService.getScriptProperties(), 'AVISOS_FILA', null);
     destacarProblemas(ss);
     marcarMudanca();
   } finally {

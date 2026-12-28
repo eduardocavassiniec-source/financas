@@ -133,8 +133,23 @@ async function chamar(corpo, chave, quem) {
     if (resp.erro === 'ocupado') throw erro('rede', resp.mensagem);
     throw erro('servidor', resp.mensagem || 'Erro na planilha.');
   }
+  guardarChaveDosAvisos(resp.avisos);
   return resp;
 }
+
+// Vem em toda resposta do script que manda avisos ao celular, e vazia enquanto falta
+// autorizar. O script antigo não traz nada.
+function guardarChaveDosAvisos(chave) {
+  if (chave === undefined || chave === (preferencia('chaveAvisos') || '')) return;
+  guardarPreferencia('chaveAvisos', chave || null);
+  setTimeout(() => avisar({ tipo: 'dados' }), 0);
+}
+
+// Liga, confere ou desliga os avisos deste celular no script.
+export function pedirAvisos(fazer, aparelho) { return chamar({ acao: 'avisos', fazer, aparelho }); }
+
+// A conversa que já está acontecendo ou, se não há nenhuma, uma nova.
+export function esperarSincronia() { return emAndamento || sincronizar(); }
 
 export function sincronizar() {
   if (emAndamento) { deNovo = true; return emAndamento; }
@@ -212,8 +227,7 @@ export async function entrar(pessoa, chave) {
 }
 
 export async function sair() {
-  guardarPreferencia('chave', null);
-  guardarPreferencia('pessoa', null);
+  ['chave', 'pessoa', 'avisos'].forEach(k => guardarPreferencia(k, null));
   estado = S.estadoVazio();
   cacheVista = null;
   await salvar();

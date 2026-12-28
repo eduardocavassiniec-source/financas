@@ -1,11 +1,10 @@
-// Junta as Regras e o servidor num arquivo só, que é o que se cola no Apps Script.
+// Junta as Regras e as partes do servidor num arquivo só, que é o que se cola no Apps Script.
 // Rodar com: node ferramentas/montar-script.js
 const fs = require('fs');
 const path = require('path');
 
 const raiz = path.join(__dirname, '..');
-const regras = fs.readFileSync(path.join(raiz, 'js/regras.js'), 'utf8');
-const servidor = fs.readFileSync(path.join(raiz, 'script/servidor.js'), 'utf8');
+const PARTES = ['js/regras.js', 'script/cifra.js', 'script/frases.js', 'script/avisos.js', 'script/servidor.js'];
 const cabeca = [
   '/**',
   ' * @OnlyCurrentDoc',
@@ -14,12 +13,12 @@ const cabeca = [
   ' * Cole este arquivo inteiro no editor do Apps Script (Extensões > Apps Script),',
   ' * no lugar do que estiver lá, e salve.',
   ' *',
-  ' * Ele é montado a partir de js/regras.js e script/servidor.js, no repositório.',
-  ' * Para mudar alguma coisa, mude esses dois arquivos e monte de novo.',
+  ' * Ele é montado a partir de js/regras.js e dos arquivos da pasta script, no',
+  ' * repositório. Para mudar alguma coisa, mude lá e monte de novo.',
   ' */',
   '',
   ''
 ].join('\n');
 
-fs.writeFileSync(path.join(raiz, 'script/Codigo.gs'), cabeca + regras + '\n\n' + servidor);
+fs.writeFileSync(path.join(raiz, 'script/Codigo.gs'), cabeca + PARTES.map(p => fs.readFileSync(path.join(raiz, p), 'utf8')).join('\n\n'));
 console.log('script/Codigo.gs montado.');

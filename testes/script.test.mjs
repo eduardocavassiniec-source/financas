@@ -90,13 +90,13 @@ test('preparar cria as abas, os cabeçalhos, as listas e os gatilhos', () => {
   assert.equal(amb.aba('recorrências').cabecalho()[14], 'entra sozinha');
   assert.equal(amb.aba('categorias').getLastRow(), 10);
   assert.equal(amb.aba('configurações').getLastRow(), 7);
-  assert.deepEqual(amb.gatilhos.map(g => g.getHandlerFunction()).sort(), ['aoEditar', 'aoMudar', 'rotinaDiaria']);
+  assert.deepEqual(amb.gatilhos.map(g => g.getHandlerFunction()).sort(), ['aoEditar', 'aoMudar', 'rotinaDaManha', 'rotinaDiaria']);
   // O vermelho das linhas com problema é pintado pelo script, sem formatação condicional.
   assert.equal(amb.aba('lançamentos').regras.length, 0);
   // Rodar de novo não duplica nada.
   amb.contexto.preparar();
   assert.equal(amb.aba('categorias').getLastRow(), 10);
-  assert.equal(amb.gatilhos.length, 3);
+  assert.equal(amb.gatilhos.length, 4);
 });
 
 test('sem a chave do casal, o script recusa', () => {

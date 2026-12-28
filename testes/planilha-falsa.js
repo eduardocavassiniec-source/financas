@@ -3,6 +3,8 @@
 const vm = require('vm');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const { abrir, lerCartao } = require('./abre-aviso.js');
 
 const FUSO_MS = 3 * 3600 * 1000;
 const p2 = n => String(n).padStart(2, '0');
@@ -170,10 +172,38 @@ function criarAmbiente(opcoes = {}) {
     b.build = () => ({ lista: b.criterio, getBooleanCondition: () => ({ getCriteriaValues: () => [b.formula], getBackground: () => b.cor || null }) });
     return b;
   };
+  // O relógio do teste, em milissegundos: só anda quando o teste manda.
+  let agoraMs = parseDate(opcoes.agora || '2026-12-04T10:00:00', '', "yyyy-MM-dd'T'HH:mm:ss").getTime();
   const gatilho = f => {
     const g = { f, getHandlerFunction: () => f };
-    const c = { forSpreadsheet: () => c, onEdit: () => c, onChange: () => c, timeBased: () => c, everyDays: () => c, atHour: () => c, inTimezone: () => c, create: () => { gatilhos.push(g); return g; } };
+    const c = { forSpreadsheet: () => c, onEdit: () => c, onChange: () => c, timeBased: () => c, everyDays: () => c, atHour: h => { g.hora = h; return c; }, inTimezone: () => c,
+      after: ms => { g.em = agoraMs + ms; return c; },
+      create: () => {
+        if (gatilhos.length >= 20) throw new Error('This script has too many triggers.');
+        gatilhos.push(g); return g;
+      } };
     return c;
+  };
+  // A internet do Apps Script: anota cada envio e abre o aviso como o celular abriria.
+  const rede = { autorizada: opcoes.autorizada !== false, celulares: {}, avisos: [], pedidos: [], responder: null };
+  const UrlFetchApp = {
+    fetch(url, o = {}) {
+      rede.pedidos.push({ url, o });
+      if (!rede.autorizada) throw new Error('You do not have permission to call UrlFetchApp.fetch. Required permissions: https://www.googleapis.com/auth/script.external_request');
+      const resposta = (codigo, texto) => ({ getResponseCode: () => codigo, getContentText: () => texto || '' });
+      const cel = rede.celulares[url], fixa = rede.responder && rede.responder(url, o);
+      if (fixa) { if (fixa instanceof Error) throw fixa; return resposta(fixa.codigo, fixa.texto); }
+      if (!cel) return resposta(404, 'Not Found');
+      // As regras dos servidores de verdade: bytes com sinal, cabeçalhos da norma e assinatura certa.
+      if (!Array.isArray(o.payload) || o.payload.some(b => !Number.isInteger(b) || b < -128 || b > 127)) throw new Error('payload tem de ser lista de bytes com sinal');
+      const h = o.headers || {};
+      if (o.method !== 'post' || !o.muteHttpExceptions || o.contentType !== 'application/octet-stream' || h['Content-Encoding'] !== 'aes128gcm' || !/^\d+$/.test(h.TTL) || h.Urgency !== 'high' || (h.Topic !== undefined && !/^[\w-]{1,32}$/.test(h.Topic))) return resposta(400, 'cabeçalho fora da norma');
+      const quem = lerCartao(h.Authorization);
+      if (quem.corpo.aud !== new URL(url).origin || quem.corpo.exp * 1000 <= agoraMs || quem.corpo.exp * 1000 > agoraMs + 86400000) return resposta(403, 'cartão que não vale');
+      const m = JSON.parse(abrir(cel, o.payload.map(b => b & 255)));
+      rede.avisos.push({ quando: agoraMs, para: cel.nome || url, titulo: m.notification.title, texto: m.notification.body, abre: m.notification.navigate, ttl: +h.TTL, topico: h.Topic || '', bruto: m, contato: quem.corpo.sub, chave: quem.chave });
+      return resposta(201);
+    }
   };
   const ambiente = {
     console,
@@ -182,19 +212,42 @@ function criarAmbiente(opcoes = {}) {
       newDataValidation: construtor, newConditionalFormatRule: construtor
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock() {}, releaseLock() {} }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), getProperties: () => Object.assign({}, props), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: k => { delete props[k]; } }) },
-    CacheService: { getScriptCache: () => ({ get: k => (k in cache ? cache[k] : null), put: (k, v) => { cache[k] = v; } }) },
-    Utilities: { formatDate, parseDate, sleep() {} },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), getProperties: () => Object.assign({}, props), setProperty: (k, v) => {
+      if (Buffer.byteLength(String(v)) > 9216) throw new Error('Argument too large: value');
+      props[k] = String(v);
+    }, deleteProperty: k => { delete props[k]; } }) },
+    CacheService: { getScriptCache: () => ({ get: k => (k in cache ? cache[k] : null), put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; } }) },
+    Utilities: {
+      formatDate, parseDate, sleep() {}, getUuid: () => crypto.randomUUID(),
+      newBlob(bytes) {
+        if (!Array.from(bytes).every(b => Number.isInteger(b) && b >= -128 && b <= 127)) throw new Error('newBlob quer lista de bytes com sinal');
+        return { getBytes: () => Array.from(bytes) };
+      }
+    },
+    UrlFetchApp,
     ContentService: { createTextOutput: s => ({ s, setMimeType() { return this; }, getContent() { return s; } }), MimeType: { JSON: 'application/json' } },
-    ScriptApp: { getProjectTriggers: () => gatilhos.slice(), deleteTrigger: g => { gatilhos.splice(gatilhos.indexOf(g), 1); }, newTrigger: gatilho }
+    ScriptApp: { AuthMode: { FULL: 'FULL' }, requireAllScopes(modo) { if (modo !== 'FULL' || !rede.autorizada) throw new Error('Faltou marcar: https://www.googleapis.com/auth/script.external_request'); },
+      getProjectTriggers: () => gatilhos.slice(), deleteTrigger: g => { gatilhos.splice(gatilhos.indexOf(g), 1); }, newTrigger: gatilho }
   };
   const contexto = vm.createContext(ambiente);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../script/Codigo.gs'), 'utf8'), contexto, { filename: 'Codigo.gs' });
-  let agora = opcoes.agora || '2026-12-04T10:00:00';
-  contexto.agoraReal = () => parseDate(agora, '', "yyyy-MM-dd'T'HH:mm:ss");
+  contexto.agoraReal = () => new Date(agoraMs);
   return {
-    planilha, props, cache, gatilhos, ui, contexto,
-    definirAgora(a) { agora = a; },
+    planilha, props, cache, gatilhos, ui, contexto, rede,
+    definirAgora(a) { agoraMs = parseDate(a, '', "yyyy-MM-dd'T'HH:mm:ss").getTime(); },
+    // Deixa o tempo passar, em segundos, rodando na hora certa os gatilhos marcados.
+    passar(segundos) {
+      const fim = agoraMs + segundos * 1000;
+      for (let n = 0; n < 200; n++) {
+        const g = gatilhos.filter(x => x.em && !x.rodou && x.em <= fim).sort((a, b) => a.em - b.em)[0];
+        if (!g) break;
+        agoraMs = Math.max(agoraMs, g.em);
+        // Como no Google: o gatilho que já rodou continua na lista até alguém apagar.
+        g.rodou = true;
+        contexto[g.f]();
+      }
+      agoraMs = fim;
+    },
     aba(nome) { return planilha.getSheetByName(nome); },
     // Chama o app da web como o celular faria.
     pedir(corpo) { return JSON.parse(contexto.doPost({ postData: { contents: JSON.stringify(corpo) } }).getContent()); },

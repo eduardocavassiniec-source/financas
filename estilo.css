@@ -250,6 +250,7 @@ a { color: var(--verde-texto); }
 .chave-liga span { display: block; width: 26px; height: 26px; border-radius: 50%; background: var(--papel); transition: transform .15s; }
 .chave-liga[aria-checked="true"] { background: var(--verde); }
 .chave-liga[aria-checked="true"] span { transform: translateX(20px); }
+.chave-liga:disabled { opacity: .55; }
 
 /* Barras: o cheio já aconteceu, o claro é previsto. */
 .barra-dupla, .barra-mes { position: relative; display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--trilho); }
@@ -362,6 +363,10 @@ a { color: var(--verde-texto); }
 .novidade .lbl { color: var(--texto-3); }
 .novidade .botao { flex: none; width: auto; padding: 0 22px; }
 .novidade .botao-borda { flex: none; background: var(--papel); }
+
+/* Avisos no celular: o convite para ligar. */
+.novidade .fila { display: flex; gap: 10px; margin-top: 12px; }
+.novidade .fila .botao { padding: 0 20px; }
 
 /* Falta pagar: o dia, o nome, o valor e o botão. */
 .faltas { display: flex; flex-direction: column; margin-top: -6px; }
@@ -548,6 +553,8 @@ a { color: var(--verde-texto); }
 .form { display: flex; flex-direction: column; }
 .campo { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 56px; padding: 6px 0; border: 0; border-bottom: 1px solid var(--linha); background: transparent; width: 100%; text-align: left; }
 .campo > .rot { color: var(--texto-2); flex-shrink: 0; }
+/* Explicação comprida: o texto quebra, e o botão fica no lugar. */
+.campo.explicado > .rot { flex: 1 1 0; min-width: 0; }
 .campo > .val { display: flex; flex-direction: column; align-items: flex-end; text-align: right; min-width: 0; }
 .campo > .val > span:first-child { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
 .campo > .val .ajuda { font-size: 13px; color: var(--texto-2); }

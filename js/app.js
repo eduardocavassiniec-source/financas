@@ -18,6 +18,7 @@ import * as Categoria from './telas/categoria.js';
 import * as Planejados from './telas/planejados.js';
 import * as LinhaDoTempo from './telas/linha-do-tempo.js';
 import * as Acoes from './acoes.js';
+import * as Avisos from './avisos.js';
 import { semMovimento } from './meses.js';
 
 const TELAS = {
@@ -92,6 +93,14 @@ export const app = {
       this.rota = 'inicio'; this.partes = [];
       this.render(true);
       if (Dados.preferencia('chave')) Lancar.novo(this, {});
+      return;
+    }
+    // Toque num aviso do celular: abre por cima da tela em que a pessoa estava ou, com o
+    // app fechado, do Início.
+    if (Avisos.ehDeAviso(partes[0])) {
+      history.replaceState(null, '', '#/' + [this.rota, ...this.partes].map(encodeURIComponent).join('/'));
+      if (!this.tela) this.render(true);
+      Avisos.abrir(this, partes);
       return;
     }
     this.rota = TELAS[partes[0]] ? partes[0] : 'inicio';
@@ -599,7 +608,19 @@ function deslizarMeses() {
 
 /* ---------------------------------------------------------------- início */
 
+// O sw.js pede para abrir o que o aviso mostra, com o app já aberto.
+function ouvirAvisos() {
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.addEventListener('message', ev => {
+    if (!ev.data || ev.data.tipo !== 'abrir') return;
+    const rota = String(ev.data.endereco).split('#/')[1] || 'inicio', partes = rota.split('/').map(decodeURIComponent);
+    if (Avisos.ehDeAviso(partes[0])) Avisos.abrir(app, partes); else app.ir(rota);
+  });
+}
+const enderecoDeAviso = () => Avisos.ehDeAviso(location.hash.replace(/^#\/?/, '').split('/')[0]);
+
 async function comecar() {
+  ouvirAvisos();
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('sw.js').then(reg => {
       reg.update().catch(() => {});
@@ -630,7 +651,7 @@ async function comecar() {
       if (Dados.situacao.tipo === 'sincronizando') mostrarMiniCirculo(); else esconderMiniCirculo();
       const el = document.querySelector('.situacao-lugar');
       if (el) el.innerHTML = textoSituacao();
-      if (Dados.situacao.tipo === 'ok') talvezBoasVindas(app);
+      if (Dados.situacao.tipo === 'ok') { talvezBoasVindas(app); setTimeout(() => Avisos.conferir(app), 3000); }
     }
     if (ev.tipo === 'conflitos') {
       app.recado(textoDoConflito(ev.conflitos), 7000);
@@ -642,7 +663,12 @@ async function comecar() {
   document.addEventListener('click', cliqueGeral);
   document.addEventListener('input', digitacaoGeral);
   document.addEventListener('change', digitacaoGeral);
-  window.addEventListener('popstate', () => { app._profundidade = Math.max(0, app._profundidade - 1); app._entrada = 'entra-esquerda'; app.aoMudarRota(); });
+  window.addEventListener('popstate', () => {
+    if (!enderecoDeAviso()) { app._profundidade = Math.max(0, app._profundidade - 1); app._entrada = 'entra-esquerda'; }
+    app.aoMudarRota();
+  });
+  // Os iPhones mais novos abrem o aviso sozinhos, trocando o endereço do app aberto.
+  window.addEventListener('hashchange', () => { if (enderecoDeAviso()) app.aoMudarRota(); });
   window.addEventListener('online', () => Dados.sincronizar());
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
@@ -656,7 +682,7 @@ async function comecar() {
 
   if (!location.hash) history.replaceState(null, '', '#/inicio');
   app.aoMudarRota();
-  if (Dados.preferencia('chave')) Dados.sincronizar();
+  if (Dados.preferencia('chave')) Dados.esperarSincronia();
 }
 
 comecar();

@@ -10,10 +10,11 @@ A planilha guarda só fatos, uma linha para cada coisa que conta num mês. Saldo
 |---|---|
 | telas do app | este repositório, publicado pelo GitHub Pages |
 | regras de cálculo | `js/regras.js`, usado pelo app e pelo script |
-| script da planilha | `script/servidor.js` mais as regras, montados em `script/Codigo.gs` |
+| script da planilha | `servidor.js`, `avisos.js`, `frases.js` e `cifra.js`, na pasta `script`, mais as regras, montados em `script/Codigo.gs` |
 | dados | a planilha, na conta Google do Eduardo |
 | chave do casal | guardada no script (menu App financeiro, Definir a chave do casal), fora da planilha e fora deste código |
 | endereço do script | `js/config.js` |
+| celulares com avisos ligados e a chave que assina os avisos | nas propriedades do script, fora da planilha e fora deste código |
 
 ## Publicar uma atualização das telas
 
@@ -23,11 +24,13 @@ A planilha guarda só fatos, uma linha para cada coisa que conta num mês. Saldo
 
 ## Publicar uma atualização do script
 
-Só é preciso quando mudar `script/servidor.js` ou uma regra de `js/regras.js` que o script usa (problemas das linhas, partes, faturas, recorrências). Quando `js/regras.js` só ganha funções que as telas usam, como as da linha do tempo, o script não precisa ser publicado de novo, e o `script/Codigo.gs` do repositório continua sendo o que está no ar (os testes remontam o arquivo; volte-o com `git checkout script/Codigo.gs` antes de entregar).
+Só é preciso quando mudar um arquivo da pasta `script` ou uma regra de `js/regras.js` que o script usa (problemas das linhas, partes, faturas, recorrências). Quando `js/regras.js` só ganha funções que as telas usam, como as da linha do tempo, o script não precisa ser publicado de novo, e o `script/Codigo.gs` do repositório continua sendo o que está no ar (os testes remontam o arquivo; volte-o com `git checkout script/Codigo.gs` antes de entregar).
 
 1. Rode `node ferramentas/montar-script.js`, que monta `script/Codigo.gs`.
 2. Na planilha, abra Extensões, Apps Script, troque todo o código pelo de `script/Codigo.gs` e salve.
 3. Em Implantar, Gerenciar implantações, edite a implantação, escolha Nova versão e implante. O endereço continua o mesmo. Sem esse passo, o app continua falando com a versão antiga do script.
+
+Quando o script passa a usar um serviço novo do Google, ele pede autorização outra vez, e até lá os gatilhos dele podem parar. Foi o caso da versão 2026-12-28.2, a dos avisos: entre o passo 2 e o 3, escolha a função `prepararAvisos` no alto do editor, toque em Executar e autorize. Use Executar, e não Depurar.
 
 Coluna nova, aba nova, gatilho novo e configuração nova não pedem nada no menu: na primeira conversa com o app depois da troca, o script cria o que faltar (coluna que veio marcada como opcional em `DEF`, aba marcada como `nova` em `DEF`, como as de orçamentos e de planejados, gatilhos quando `GATILHOS_VERSAO` muda, linhas de configuração e a lista de tipos de conta quando `CADASTROS_VERSAO` muda, e a aba registro). O que já existe nas abas não muda.
 
@@ -40,6 +43,25 @@ Tipo de conta novo pede um cuidado: a tela antiga trata o tipo que ela não conh
 - O script guarda um valor que muda a cada mudança na planilha, venha ela do app, de uma edição à mão (gatilho de edição) ou de linha apagada ou inserida (gatilho de mudança). O celular manda o último valor que viu: se continua igual, o script responde "nada mudou" sem abrir a planilha.
 - Ao abrir o app, a primeira conversa sempre compara tudo, por segurança. Em Mais, "Trazer a planilha inteira de novo" também.
 - O vermelho das linhas com problema só faz o script olhar as cores quando há problema ou linha vermelha para limpar.
+
+## Avisos no celular
+
+Quando um lança algo que mexe com o outro, o celular do outro avisa. De manhã, quem tem conta para pagar recebe um lembrete.
+
+- Mexe com o outro o que é do Casal, o que é apontado como dele e o que sai (ou entra) numa conta ou num cartão dele. O Acerto fica fora, porque tem o aviso dele no Início. O que é mexido direto na planilha não avisa.
+- O script espera dois minutos depois do último lançamento e manda um aviso só. Quem lança sem parar não segura o aviso por mais de dez minutos. A compra parcelada conta como uma coisa só. O que foi lançado e apagado nesse tempo não aparece.
+- Mudar o valor, a divisão, a conta ou de quem é, e apagar, avisam de novo. Nome, categoria, data e observação, não.
+- O mês de uma recorrência avisa quando alguém confirma. O que entra sozinho não avisa.
+- O lembrete sai entre 9h e 10h, para o dono da conta que paga, e volta todo dia até a conta ser marcada como paga. Vale o que está em Falta pagar com data de hoje para trás.
+- Cada pessoa liga no celular dela, no quadro do Início ou em Mais, Configurações. O iPhone só recebe pelo app aberto no ícone da tela de início, com iOS 16.4 ou mais novo.
+
+Por dentro:
+
+- `script/avisos.js` guarda os celulares ligados, junta o que foi lançado, envia e faz o lembrete (`rotinaDaManha`). `script/frases.js` escreve os textos. `script/cifra.js` assina e lacra: o texto vai fechado, e só o celular abre. No app, `js/avisos.js` liga, desliga e abre o que o aviso mostra, e o `sw.js` põe o aviso na tela.
+- Outra rotina do script manda um aviso com `avisar(pessoa, { titulo, texto, rota, topico, validade })`. `rota` é a tela que abre no toque, como no endereço do app. A função devolve para quantos celulares saiu, e zero quer dizer que a pessoa não ligou os avisos. Para saber antes, `celularesDe(pessoa).length`.
+- A chave que assina os avisos nasce em `prepararAvisos` e não sai das propriedades do script. Se ela for apagada, o script cria outra, e cada celular se acerta sozinho na próxima vez que o app abrir.
+- Aviso que não sai vai para a aba registro, com o motivo que o Google ou a Apple deu. O celular que não existe mais (app apagado, avisos bloqueados) sai da lista sozinho.
+- Todo aviso que chega tem de aparecer, senão o celular tira a permissão. Por isso não existe aviso mudo.
 
 ## O que o app faz sozinho na tela
 
@@ -116,6 +138,7 @@ Tipo de conta novo pede um cuidado: a tela antiga trata o tipo que ela não conh
 - Quarta rodada (barra contra as receitas, "entra sozinha" nas mudanças de recorrência, ajustes de fatura e de saldo, virada do mês, telas de 360 pontos): `python3 testes/rodada4.py`, com o servidor local rodando.
 - Segunda etapa, parte 1 (orçamento por dono, média dos três meses, script antigo imitado, cópia antiga no celular): `python3 testes/rodada6.py`, com o servidor local rodando. O servidor local imita um script antigo com `__teste/script-antigo`: sem `sem`, o anterior às duas abas novas; com `{"sem": ["planejados"]}`, o da parte 1.
 - Pacote 2 (entra e sai em cascata: quadro do Início sem mudança, legenda, linha do saldo, mês tocado com entra e sai, entra menos sai fechando com o saldo em todo mês e nas três visões, a geometria da cascata, a viagem desligada, 360 escuro): `python3 testes/rodada9.py`, com o servidor local rodando.
+- Pacote 15 (avisos no celular: o convite no Início, a recusa, o iPhone fora do ícone, ligar e desligar em Configurações, trocar de pessoa, o aviso de um e o de vários, com o app aberto e fechado, a conta que abre pronta para marcar como paga, sem internet, script antigo, telas de 320 a 412 de largura): `VAZIO=1 AGORA=2026-12-28T09:00:00 PORTA=8799 node testes/servidor-local.js` e `CHROME_INTEIRO=/caminho/do/chrome python3 testes/rodada20.py`. `PARTE=um` roda só uma parte. Precisa do Chrome inteiro, porque o que não tem janela não mostra notificação. O que o script decide, escreve e envia está em `testes/avisos.test.mjs`, em que o aviso é aberto com as chaves do celular (`testes/abre-aviso.js`), e a conta da assinatura e do lacre, conferida com os exemplos das normas, em `testes/cifra.test.mjs`.
 - Pacote 14 (o que dá para fazer ao editar: Repete todo mês no cartão e na conta, a pergunta quando o gasto já foi lançado à mão, despesa que era receita, a fatura da compra à vista, a conta do pagamento de fatura, da folha do mês à recorrência completa, apagar e desfazer, o centavo da divisão, a parcelada que volta a 1x, a mensal com fim que vira anual, sem internet, telas de 320 a 412 de largura): `VAZIO=1 AGORA=2026-12-28T09:00:00 PORTA=8798 node testes/servidor-local.js` e `python3 testes/rodada19.py`. `PARTE=caso` roda só uma parte. A conta da divisão tem teste próprio, com sorteio, em `testes/divisao.test.mjs`.
 - Pacote 13 (recorrências do mês: o que falta, o que foi confirmado e o que entra sozinho, Paguei num toque e Desfazer, a que aparece em dobro, os meses para trás e os que vêm, os dois celulares confirmando a mesma, sem internet, telas de 320 a 412 de largura): `VAZIO=1 AGORA=2026-12-24T09:00:00 PORTA=8798 node testes/servidor-local.js` e `python3 testes/rodada18.py`. `PARTE=dobro` roda só uma parte. As contas têm teste próprio, com sorteio, em `testes/recorrentes.test.mjs`.
 - Pacote 8 (repetição com número de vezes: Lançar e Recorrências com "Até quando", a que já tinha começado, a que entra sozinha, a do cartão, a contagem depois de "Mudar daqui em diante", telas de 320 a 412 de largura): `VAZIO=1 AGORA=2026-12-23T09:00:00 PORTA=8794 node testes/servidor-local.js` e `python3 testes/rodada14.py`. `PARTE=regra` roda só uma parte. A conta das vezes tem teste próprio, com sorteio, em `testes/repeticao.test.mjs`.

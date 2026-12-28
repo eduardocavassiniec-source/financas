@@ -14,6 +14,7 @@ execSync('node ferramentas/montar-script.js', { cwd: raiz });
 global.Regras = require('../js/regras.js');
 const R = global.Regras;
 const { criarAmbiente } = require('./planilha-falsa.js');
+const { celularCom } = require('./abre-aviso.js');
 
 const CHAVE = 'chave de teste local';
 let amb;
@@ -94,6 +95,7 @@ function comoScriptAntigo(corpo) {
   }
   const out = JSON.parse(amb.contexto.doPost({ postData: { contents: JSON.stringify(req) } }).getContent());
   if (out.abas) abasQueFaltam.forEach(a => { delete out.abas[a]; });
+  delete out.avisos;
   if (out.versao) out.versao = abasQueFaltam.includes('orcamentos') ? '2026-12-06.3' : '2026-12-06.4';
   if (out.conflitos) out.conflitos = out.conflitos.concat(conflitos);
   return JSON.stringify(out);
@@ -126,6 +128,14 @@ http.createServer((req, res) => {
         if (url.pathname === '/__teste/atraso') atrasoAtual = +o.ms;
         if (url.pathname === '/__teste/script-antigo') { scriptAntigo = !!o.ligado; abasQueFaltam = o.sem || ['orcamentos', 'planejados']; }
         if (url.pathname === '/__teste/semear') semear();
+        // Avisos no celular: o celular do navegador, com as chaves que o teste conhece, a
+        // internet do Google (com ou sem autorização) e o tempo que passa até o envio.
+        if (url.pathname === '/__teste/celular') amb.rede.celulares[o.endereco] = Object.assign(celularCom(o.privada, o.segredo, o.endereco), { nome: o.nome });
+        if (url.pathname === '/__teste/rede') { amb.rede.autorizada = o.autorizada !== false; amb.rede.responder = o.codigo ? () => ({ codigo: o.codigo, texto: o.texto }) : null; }
+        if (url.pathname === '/__teste/passar') amb.passar(+o.segundos);
+        if (url.pathname === '/__teste/manha') amb.contexto.rotinaDaManha();
+        if (url.pathname === '/__teste/preparar') amb.contexto.prepararAvisos();
+        if (url.pathname === '/__teste/avisos') { out.avisos = amb.rede.avisos.splice(0); out.celulares = Object.keys(amb.props).filter(k => /^CELULAR_/.test(k)).map(k => JSON.parse(amb.props[k])); }
         if (url.pathname === '/__teste/editar') {
           const aba = amb.aba(o.aba);
           const linha = o.codigo ? aba.dados.findIndex(r => r[0] === o.codigo) + 1 : o.linha;
