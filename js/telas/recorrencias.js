@@ -5,7 +5,7 @@ import { R, esc, moeda, dataBR, dataCurta, lerNumero, ICONE, iconeDaCategoria } 
 import { campoValor, paraCampo } from '../valor.js';
 import { apagarRecorrencia } from '../acoes.js';
 import { fimDaRegra, quantasFaltam, camposDoFim, resumoDoFim, fimDoForm, erroDoFim, mostrarAte, mudarAte, mudarVezes, lerVezes } from '../repeticao.js';
-import { aindaAcontece, opcoesDeInicio, opsDeMudanca, opsDeEncerrar, versaoAnteriorAte } from '../mudar-recorrencia.js';
+import { aindaAcontece, opcoesDeInicio, opsDeMudanca, opsDeEncerrar, versaoAnteriorAte, primeiraDepoisDoFim } from '../mudar-recorrencia.js';
 import * as DoMes from './recorrentes-do-mes.js';
 import { topoVolta, tresDeQuem, nadaAqui, opcoesSelect, listaDeContas } from './comum.js';
 
@@ -264,6 +264,11 @@ export const acoes = {
     f.erro = validar(app, f);
     if (f.erro) { app.redesenhar(); window.scrollTo(0, 0); return; }
     const velha = f.original && (f.original._bruta || f.original), nova = dadosDoForm(app, f);
+    const tarde = velha ? primeiraDepoisDoFim(app.ctx, regraDeAgora(app, f), velha, nova) : '';
+    if (tarde) {
+      f.erro = `Na ${f.frequencia}, a próxima vez seria em ${dataBR(tarde)}, depois do fim, em ${dataBR(nova.fim)}. Mude o fim ou escolha Sem fim.`;
+      app.redesenhar(); window.scrollTo(0, 0); return;
+    }
     const inicios = velha ? opcoesDeInicio(app.ctx, regraDeAgora(app, f), velha, nova) : null;
     if (inicios) perguntarInicio(app, f, nova, inicios);
     else gravarForm(app, f, nova, {});

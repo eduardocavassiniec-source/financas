@@ -6,7 +6,8 @@ import { campoValor, textoDeCentavos } from './valor.js';
 import * as Lancar from './telas/lancar.js';
 import { listaDeContas, opcoesSelect, bolaDoItem, valorComSinal, itemLista, nadaAqui } from './telas/comum.js';
 import * as Dados from './dados.js';
-import { opsDeEncerrar } from './mudar-recorrencia.js';
+import { opsDeEncerrar, versaoDeHoje } from './mudar-recorrencia.js';
+import { partesNoValor } from './divisao.js';
 import { vezDoItem } from './repeticao.js';
 
 export function itemPorCodigo(app, codigo) {
@@ -23,6 +24,35 @@ export function itemPorCodigo(app, codigo) {
     return R.ocorrenciasVirtuais(ctx, data, data, r => r.codigo === rec)[0] || null;
   }
   return ctx.linhas.find(l => l.codigo === codigo) || ctx.comProblema.find(l => l.codigo === codigo) || null;
+}
+
+// Parcela de uma compra. Compra que voltou a 1x numa versão antiga do app guardou o código
+// de compra, mas é uma linha só.
+export const ehParcela = (app, l) => !!l.parcela || (!!l.compra && app.ctx.todas.some(x => x.compra === l.compra && x.codigo !== l.codigo));
+
+// O que acontece ao apagar o lançamento de um mês de recorrência. Na conta, o mês volta
+// como previsto; no cartão e na que entra sozinha, o que a rotina já lançou não volta. É
+// null no que não vem de recorrência.
+export function oQueApagarFaz(app, it) {
+  const { ctx } = app, rec = it && it.recorrencia && !it.motivos && ctx.recsPorCodigo[it.recorrencia];
+  if (!rec || !R.ehData(it.data)) return null;
+  const sem = linhas => Object.assign({}, linhas, { [rec.codigo]: (linhas[rec.codigo] || []).filter(l => l.codigo !== it.codigo) });
+  const depois = Object.assign({}, ctx, { _estimado: {}, porRecTodas: sem(ctx.porRecTodas), porRecValidas: sem(ctx.porRecValidas) });
+  const per = R.periodo(rec, it.data), [de, ate] = per.length === 4 ? [per + '-01-01', per + '-12-31'] : [per + '-01', R.ultimoDiaDoMes(per)];
+  const volta = R.ocorrenciasVirtuais(depois, de, ate, r => r.codigo === rec.codigo)[0];
+  if (!volta) return { rotulo: 'Apagar este mês', titulo: 'Apagar só este mês?', explica: 'Este mês sai e não volta. Os outros meses continuam.', botao: 'Apagar' };
+  if (volta.situacao === 'previsto' && it.situacao === 'efetivado' && !it._ehCartao) {
+    return { rotulo: 'Desfazer a confirmação deste mês', titulo: 'Desfazer a confirmação?', explica: 'O mês volta a esperar confirmação, com ' + moeda(volta._c) + ' em ' + dataBR(volta.data) + '.', botao: 'Desfazer', recado: 'Voltou a esperar confirmação' };
+  }
+  return { rotulo: 'Desfazer a mudança deste mês', titulo: 'Desfazer a mudança?', explica: 'O mês volta ao que está na recorrência, com ' + moeda(volta._c) + ' em ' + dataBR(volta.data) + '.', botao: 'Desfazer', recado: 'Voltou ao que está na recorrência' };
+}
+
+// O formulário inteiro da recorrência, com o dia, o fim e o "Entra sozinha". Num mês de
+// uma versão que outra já substituiu, abre a que vale hoje.
+function abrirRecorrencia(app, rec) {
+  app.fecharFolha();
+  app.formRec = null;
+  app.ir('recorrencia/' + versaoDeHoje(app.ctx, rec).codigo);
 }
 
 // O alto da folha de um lançamento: o desenho do tipo, o nome, quando e onde e o
@@ -59,16 +89,16 @@ export function folhaDoItem(app, codigo) {
   if (contaPrevista && !it.motivos) html += botao('confirmar', oQueConfirma(app, it).titulo, 'botao medio');
   const estorna = it.tipo === 'despesa' && R.cent(it.valor) > 0 && !it.motivos, b = [];
   if (it.virtual) {
-    b.push(opcao('mudar-mes', 'Mudar só este mês'), opcao('mudar-adiante', 'Mudar daqui em diante'),
+    b.push(opcao('mudar-mes', 'Mudar só este mês'), opcao('mudar-adiante', 'Mudar daqui em diante'), opcao('ver-regra', 'Abrir a recorrência completa'),
       opcao('encerrar', 'Encerrar a recorrência a partir daqui'), opcao('apagar-rec', 'Apagar a recorrência'));
-  } else if (it.compra) {
+  } else if (it.compra && ehParcela(app, it)) {
     b.push(opcao('editar-linha', 'Editar só esta parcela'), opcao('editar-compra', 'Editar a compra inteira'));
     if (it.tipo === 'despesa' && R.cent(it.valor) > 0) b.push(opcao('estornar', 'Estornar'));
     b.push(opcao('apagar-linha', 'Apagar só esta parcela'), opcao('apagar-compra', 'Apagar a compra inteira'));
   } else if (rec && !it.motivos) {
-    b.push(opcao('editar-linha', 'Editar só este mês'), opcao('mudar-adiante', 'Mudar a recorrência daqui em diante'));
+    b.push(opcao('editar-linha', 'Editar só este mês'), opcao('mudar-adiante', 'Mudar a recorrência daqui em diante'), opcao('ver-regra', 'Abrir a recorrência completa'));
     if (estorna && !contaPrevista) b.push(opcao('estornar', 'Estornar'));
-    b.push(opcao('apagar-linha', contaPrevista ? 'Apagar este mês' : 'Desfazer a confirmação deste mês'));
+    b.push(opcao('apagar-linha', (oQueApagarFaz(app, it) || {}).rotulo || 'Apagar este mês'));
   } else {
     b.push(opcao('editar-linha', it.motivos ? 'Corrigir' : 'Editar'));
     if (estorna && !contaPrevista) b.push(opcao('estornar', 'Estornar'));
@@ -84,25 +114,27 @@ export function folhaDoItem(app, codigo) {
       confirmar: () => confirmar(app, it),
       'mudar-mes': () => { app.fecharFolha(); Lancar.ocorrencia(app, it, 'mes'); },
       'mudar-adiante': () => { app.fecharFolha(); Lancar.ocorrencia(app, it, 'adiante'); },
+      'ver-regra': () => abrirRecorrencia(app, it._rec || rec),
       encerrar: () => encerrar(app, it),
       'apagar-rec': () => apagarRecorrencia(app, it._rec),
       'editar-linha': () => { app.fecharFolha(); Lancar.editar(app, it.codigo, 'linha'); },
       'editar-compra': () => { app.fecharFolha(); Lancar.editar(app, it.codigo, 'compra'); },
       estornar: () => { app.fecharFolha(); Lancar.novo(app, { estornoDe: it.codigo }); },
-      'apagar-linha': () => apagar(app, [it], it.compra ? 'esta parcela' : 'este lançamento'),
+      'apagar-linha': () => apagar(app, [it], it.compra && ehParcela(app, it) ? 'esta parcela' : 'este lançamento', oQueApagarFaz(app, it)),
       'apagar-compra': () => apagar(app, app.ctx.todas.filter(l => l.compra === it.compra), 'a compra inteira, com ' + app.ctx.todas.filter(l => l.compra === it.compra).length + ' parcelas')
     }
   });
 }
 
-function apagar(app, linhas, oque) {
+function apagar(app, linhas, oque, mes) {
+  const { titulo, explica, botao: fazer, recado } = mes || { titulo: 'Apagar ' + oque + '?', explica: 'A linha sai da planilha.', botao: 'Apagar' };
   app.abrirFolha({
-    html: `<h2>Apagar ${esc(oque)}?</h2><p class="explica">A linha sai da planilha. Logo depois, dá para desfazer por alguns segundos.</p>
-      <div class="botoes"><button class="botao-borda" data-acao="fechar-folha">Cancelar</button><button class="botao medio perigo" data-acao="sim">Apagar</button></div>`,
+    html: `<h2>${esc(titulo)}</h2><p class="explica">${esc(explica)} Logo depois, dá para ${recado ? 'voltar atrás' : 'desfazer'} por alguns segundos.</p>
+      <div class="botoes"><button class="botao-borda" data-acao="fechar-folha">Cancelar</button><button class="botao medio perigo" data-acao="sim">${fazer}</button></div>`,
     acoes: {
       sim: () => {
         app.fecharFolha();
-        app.apagarComDesfazer(linhas);
+        app.apagarComDesfazer(linhas, [], recado);
       }
     }
   });
@@ -282,13 +314,13 @@ export function opsDeConfirmacao(app, it, valorCent, data) {
     const p = R.dividir(valorCent, rec._fracE, pagador);
     return [{ aba: 'lancamentos', tipo: 'inserir', chave: '', grupo: g, dados: linha({
       codigo: codigoDoMes(app, rec, it.data), data: quando, tipo: it.tipo, nome: it.nome, categoria: it.categoria, valor: R.real(valorCent),
-      conta: it.conta, deQuem: it.deQuem, parteE: R.real(p.e), parteG: R.real(p.g), situacao: 'efetivado', recorrencia: rec.codigo,
+      conta: it.conta, deQuem: it.deQuem, parteE: R.real(p.e), parteG: R.real(p.g), situacao: 'efetivado', recorrencia: rec.codigo, obs: it.obs,
       fatura: it._ehCartao ? it.fatura : ''
     }) }].map(o => Object.assign(o, { chave: o.dados.codigo }));
   }
-  const p = R.partesProporcionais(R.real(valorCent), it.parteE, it.parteG, it.deQuem, app.ctx.config.divisaoPadrao, pagador);
+  const p = partesNoValor(valorCent, it, app.ctx.config.divisaoPadrao, pagador);
   const dados = Object.assign({}, it._bruta, { valor: R.real(valorCent), situacao: 'efetivado', data: quando });
-  if (it.tipo === 'despesa' || it.tipo === 'receita') { dados.parteE = p.parteE; dados.parteG = p.parteG; }
+  if (it.tipo === 'despesa' || it.tipo === 'receita') { dados.parteE = R.real(p.e); dados.parteG = R.real(p.g); }
   return [{ aba: 'lancamentos', tipo: 'alterar', chave: it.codigo, dados: linha(dados), base: it._bruta, fp: it._bruta._fp || '', grupo: g }];
 }
 

@@ -4,7 +4,7 @@
 import { R } from './formato.js';
 import { opsDeEncerrar } from './mudar-recorrencia.js';
 
-const semAcento = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
+export const semAcento = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
 const regraDe = (ctx, codigo) => ctx.todasRecs.find(r => r.codigo === codigo) || null;
 // Não espera ninguém: a do cartão e a da conta marcada para entrar sozinha. O mês que ficou
 // previsto antes de ela ser marcada ainda espera.
@@ -39,7 +39,7 @@ export function mesesSemConfirmar(ctx, quem) {
 // O mesmo nome em duas recorrências no mesmo mês, para a mesma pessoa. "Salário" de um e
 // "Salário" do outro são duas coisas; "Internet" do Casal e "Internet" de um dos dois,
 // quase nunca.
-const mesmaPessoa = (a, b) => a.deQuem === b.deQuem || a.deQuem === R.CASAL || b.deQuem === R.CASAL;
+export const mesmaPessoa = (a, b) => a.deQuem === b.deQuem || a.deQuem === R.CASAL || b.deQuem === R.CASAL;
 function emDobro(itens) {
   const nomes = {};
   itens.forEach(it => { const k = it.tipo + '|' + semAcento(it.nome); (nomes[k] = nomes[k] || []).push(it); });

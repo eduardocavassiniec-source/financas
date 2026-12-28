@@ -200,7 +200,7 @@ export const app = {
   },
 
   // Apaga lançamentos (e recorrências) com a chance de voltar atrás por alguns segundos.
-  apagarComDesfazer(linhas, recorrencias = []) {
+  apagarComDesfazer(linhas, recorrencias = [], recado = '') {
     const g = this.grupo();
     // A linha como está na tela, com a mudança que ainda não saiu do celular.
     const bruta = (aba, l) => Object.assign({}, l._bruta || Dados.linhaDoServidor(aba, l.codigo) || l);
@@ -208,7 +208,7 @@ export const app = {
     const copias = tudo.map(([aba, l]) => [aba, bruta(aba, l)]);
     Dados.gravar(tudo.map(([aba, l]) => ({ aba, tipo: 'apagar', chave: l.codigo, base: l._bruta, fp: (l._bruta && l._bruta._fp) || '', grupo: g })));
     const um = tudo.length === 1;
-    this.recado(recorrencias.length ? 'Recorrência apagada' : um ? 'Apagado' : linhas.length + ' lançamentos apagados', 6000, {
+    this.recado(recado || (recorrencias.length ? 'Recorrência apagada' : um ? 'Apagado' : linhas.length + ' lançamentos apagados'), 6000, {
       rotulo: 'Desfazer',
       fazer: () => {
         const gv = this.grupo();

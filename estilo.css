@@ -457,6 +457,7 @@ a { color: var(--verde-texto); }
 .barra-topo { display: flex; align-items: center; gap: 2px; margin: -3px 0 0 -10px; }
 .barra-topo h1 { font-size: 18px; font-weight: 700; letter-spacing: 0; }
 .tipos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; margin-top: 8px; padding: 3px; border-radius: 999px; background: var(--caixa); }
+.tipos.dois { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .tipos button { min-width: 0; height: 44px; padding: 0 2px; border: 0; border-radius: 999px; background: transparent; font-size: 14px; font-weight: 700; color: var(--texto-2); }
 .tipos button[aria-pressed="true"] { background: var(--tipo); color: var(--sobre-tipo); }
 @media (max-width: 340px) { .tipos button { font-size: 13px; } }

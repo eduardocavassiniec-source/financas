@@ -2,6 +2,7 @@
 // formulário da recorrência e o "Mudar daqui em diante" usam as contas daqui.
 
 import { R } from './formato.js';
+import { partesNoValor } from './divisao.js';
 
 const igual = (a, b) => String(a === undefined || a === null ? '' : a).trim() === String(b === undefined || b === null ? '' : b).trim();
 
@@ -15,6 +16,25 @@ function entraSozinha(ctx, r) { return !!ctx.cartoes[r.conta] || (r.automatica =
 // Ainda vai acontecer de novo? A regra trocada por outra, ou com a data de fim antes
 // da próxima vez, já acabou, mesmo que o fim ainda não tenha chegado.
 export function aindaAcontece(ctx, r) { return !R.ehData(r.fim) || R.ocorrencias(r, ctx.hoje, r.fim).length > 0; }
+
+// A versão que vale hoje: a própria regra ou, na que já acabou, a que veio no lugar dela.
+export function versaoDeHoje(ctx, rec) {
+  let r = rec;
+  for (let i = 0; i < 50 && !aindaAcontece(ctx, r); i++) {
+    const depois = ctx.todasRecs.find(x => x.anterior === r.codigo && x !== r);
+    if (!depois) return rec;
+    r = depois;
+  }
+  return r;
+}
+
+// A mensal com data de fim que vira anual (ou o contrário) pode ter a próxima vez só depois
+// do fim: ela acabaria sem ninguém querer. Devolve essa data, ou '' quando não acontece.
+export function primeiraDepoisDoFim(ctx, rec, velha, nova) {
+  if (velha.frequencia === nova.frequencia || !R.ehData(nova.fim) || !aindaAcontece(ctx, velha)) return '';
+  const livre = proximaLivre(ctx, Object.assign({}, nova, { fim: '' }), linhasDa(ctx, rec.codigo), ctx.hoje);
+  return livre > nova.fim ? livre : '';
+}
 
 // O dia da regra no mês (no ano, na anual) de uma data.
 export function dataNoPeriodo(r, data) {
@@ -32,7 +52,8 @@ function oQueMudou(ctx, velha, nova) {
     valor: R.cent(velha.valor) !== R.cent(nova.valor),
     frequencia: velha.frequencia !== nova.frequencia,
     dia: velha.frequencia === nova.frequencia && dia(velha) !== dia(nova),
-    fim: !igual(velha.fim, nova.fim)
+    fim: !igual(velha.fim, nova.fim),
+    obs: !igual(velha.obs, nova.obs)
   };
 }
 
@@ -43,6 +64,8 @@ function linhaMudada(ctx, l, velha, nova, m, tocada) {
   const b = l._bruta, d = Object.assign({}, b);
   if (m.nome && (tocada || igual(b.nome, velha.nome))) d.nome = nova.nome;
   if (m.categoria && (tocada || (igual(b.tipo, velha.tipo) && igual(b.categoria, velha.categoria)))) { d.tipo = nova.tipo; d.categoria = nova.categoria; }
+  // A observação vai para o mês tocado. A que alguém escreveu só naquele mês continua.
+  if (m.obs && tocada && (igual(b.obs, '') || igual(b.obs, velha.obs))) d.obs = nova.obs;
   const mudaConta = m.conta && (tocada || igual(b.conta, velha.conta));
   if (mudaConta) d.conta = nova.conta;
   // A data de quem confirmou o pagamento é a de verdade e fica. A que o app escolheu acompanha o dia novo.
@@ -67,8 +90,7 @@ function linhaMudada(ctx, l, velha, nova, m, tocada) {
     d.deQuem = nova.deQuem;
     p = R.dividir(R.cent(d.valor), fracaoE(ctx, nova), dono(d.conta));
   } else if (mudaValor) {
-    const x = R.partesProporcionais(d.valor, b.parteE, b.parteG, b.deQuem, ctx.config.divisaoPadrao, dono(d.conta));
-    p = { e: R.cent(x.parteE), g: R.cent(x.parteG) };
+    p = partesNoValor(R.cent(d.valor), b, ctx.config.divisaoPadrao, dono(d.conta));
   } else if (mudaConta && dono(b.conta) !== dono(d.conta) && seguiaDivisao()) {
     p = R.dividir(R.cent(d.valor), fracaoE(ctx, velha), dono(d.conta));
   }
@@ -127,7 +149,7 @@ function lancamentoDoMes(ctx, regra, codigo, data) {
   return {
     codigo: R.novoCodigo('L'), data, tipo: regra.tipo, nome: regra.nome, categoria: regra.categoria, valor: regra.valor, conta: regra.conta, destino: '',
     fatura: ctx.cartoes[regra.conta] ? R.faturaDaData(ctx.cartoes[regra.conta], data) : '', deQuem: regra.deQuem, parteE: R.real(p.e), parteG: R.real(p.g),
-    situacao: entraSozinha(ctx, regra) ? 'efetivado' : 'previsto', parcela: '', compra: '', recorrencia: codigo, obs: ''
+    situacao: entraSozinha(ctx, regra) ? 'efetivado' : 'previsto', parcela: '', compra: '', recorrencia: codigo, obs: regra.obs || ''
   };
 }
 

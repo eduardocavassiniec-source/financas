@@ -896,6 +896,11 @@ test('sem internet: duas mudanças seguidas no mesmo cartão guardam as duas', a
   assert.deepEqual([c.limite, c.vencimento], [20000, 7]);
 });
 
+function regraDe(o) {
+  return Object.assign({ codigo: 'RT', nome: 'Academia', tipo: 'despesa', categoria: 'Saúde', conta: 'Nubank Eduardo', deQuem: 'Casal', pctE: 50, frequencia: 'mensal', inicio: '2026-12-02', fim: '',
+    valor: 100, valorE: 'fixo', anterior: '', lancadaAte: '2026-12-04', automatica: 'não', obs: '' }, o);
+}
+
 function compraAVista(edu, o) {
   const dados = Object.assign({ codigo: 'LV', data: '2026-12-02', tipo: 'despesa', nome: 'Geladeira', categoria: 'Compras', valor: 1000, conta: 'Nubank Eduardo',
     fatura: '2027-01', deQuem: 'Casal', parteE: 600, parteG: 400, situacao: 'efetivado', obs: 'loja da esquina' }, o);
@@ -962,6 +967,7 @@ test('sem mexer nas parcelas, editar a compra à vista continua gravando uma lin
 test('parcela, recorrência, conta corrente e estorno não ganham o campo de parcelas na edição', () => {
   const { edu } = montar();
   const app = telas(edu, '2026-12-04');
+  edu.fazer([S.opInserir('recorrencias', regraDe({ codigo: 'R1' }), R.novoCodigo('G'))]);
   const casos = { LP: { parcela: '2/5', compra: 'C1' }, LR: { recorrencia: 'R1' }, LC: { conta: 'Inter Eduardo', fatura: '' }, LE: { valor: -50, parteE: -25, parteG: -25 } };
   Object.keys(casos).forEach(codigo => compraAVista(edu, Object.assign({ codigo }, casos[codigo])));
   Object.keys(casos).forEach(codigo => {
@@ -1298,4 +1304,358 @@ test('Recebi de volta do casal com a parte já mandada: o acerto da parte do out
   const a = geo.vista().lancamentos.find(l => l.tipo === 'acerto');
   assert.deepEqual([a.data, a.valor, a.conta, a.destino], ['2026-12-02', 32.4, 'Inter Eduardo', 'Nubank Geovana']);
   assert.deepEqual([R.divida(geo.ctx('2026-12-04')).total, geo.ctx('2026-12-04').problemas.length], [0, 0]);
+});
+
+/* ------------------------------------------------- pacote 14 (28/12/2026) */
+
+const rotinaDoDia = (amb, cel, dia) => { amb.definirAgora(dia + 'T10:00:00'); cel.ler(); };
+const lancamento = (edu, o) => compraAVista(edu, Object.assign({ codigo: 'LA', nome: 'Academia', categoria: 'Saúde', valor: 99.9, parteE: 49.95, parteG: 49.95, obs: '' }, o));
+const doNome = (cel, nome) => cel.vista().lancamentos.filter(l => l.nome === nome).sort((a, b) => (a.data < b.data ? -1 : 1));
+// A folha que sobe com uma pergunta: guarda o que veio e deixa tocar.
+function comFolha(app) { app.abrirFolha = f => { app.folha = f; }; app.fecharFolha = () => {}; return app; }
+
+test('Repete todo mês ao editar uma compra do cartão: ela é o primeiro mês e os seguintes entram uma vez só', () => {
+  const { amb, edu, geo } = montar();
+  lancamento(edu, {});
+  rotinaDoDia(amb, edu, '2027-02-10');
+  const app = comFolha(telas(edu, '2027-02-10'));
+  Lancar.editar(app, 'LA', 'linha');
+  assert.ok(Lancar.render(app).includes('data-acao="repete"'), 'a edição tem o Repete');
+  Lancar.acoes.repete(app);
+  assert.match(Lancar.render(app), /os 2 meses depois deste entram sozinhos/);
+  Lancar.acoes.salvar(app);
+  assert.deepEqual(app.ops.map(o => [o.aba, o.tipo]), [['recorrencias', 'inserir'], ['lancamentos', 'alterar']]);
+  assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  edu.ler(); edu.ler(); geo.ler();
+  const ls = doNome(geo, 'Academia'), rec = geo.vista().recorrencias[0];
+  assert.deepEqual(ls.map(l => [l.data, l.fatura, l.valor, l.parteE, l.recorrencia === rec.codigo]), [['2026-12-02', '2027-01', 99.9, 49.95, true], ['2027-01-02', '2027-02', 99.9, 49.95, true], ['2027-02-02', '2027-03', 99.9, 49.95, true]]);
+  assert.equal(ls[0].codigo, 'LA');
+  assert.deepEqual([rec.inicio, rec.fim, rec.pctE, rec.valor, geo.ctx('2027-02-10').problemas.length], ['2026-12-02', '', 50, 99.9, 0]);
+});
+
+test('Repete todo mês na conta: os meses que passaram esperam confirmação, e a que entra sozinha entra', () => {
+  for (const sozinha of [false, true]) {
+    const { amb, edu } = montar();
+    lancamento(edu, { conta: 'Inter Eduardo', fatura: '' });
+    rotinaDoDia(amb, edu, '2027-02-10');
+    const app = comFolha(telas(edu, '2027-02-10'));
+    Lancar.editar(app, 'LA', 'linha');
+    Lancar.acoes.repete(app);
+    if (sozinha) Lancar.acoes.automatica(app);
+    assert.match(Lancar.render(app), sozinha ? /entram sozinhos/ : /os 2 meses depois deste vão pedir confirmação/);
+    Lancar.acoes.salvar(app);
+    assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+    edu.ler();
+    const ctx = edu.ctx('2027-02-10');
+    assert.deepEqual(doNome(edu, 'Academia').map(l => l.data), sozinha ? ['2026-12-02', '2027-01-02', '2027-02-02'] : ['2026-12-02']);
+    assert.deepEqual(R.pendentes(ctx, '0000-01-01', '2027-02-10').map(l => l.data), sozinha ? [] : ['2027-01-02', '2027-02-02']);
+    assert.equal(ctx.problemas.length, 0);
+  }
+});
+
+test('Repete com número de vezes: a contagem começa no lançamento editado', () => {
+  const { edu } = montar();
+  lancamento(edu, {});
+  const app = comFolha(telas(edu, '2026-12-04'));
+  Lancar.editar(app, 'LA', 'linha');
+  Lancar.acoes.repete(app);
+  globalThis.document = globalThis.document || { getElementById: () => null, querySelectorAll: () => [] };
+  Object.assign(app.form, { ate: 'vezes', vezes: 6 });
+  Lancar.acoes.salvar(app);
+  gravarDaTela(app, edu); edu.ler();
+  assert.equal(edu.vista().recorrencias[0].fim, '2027-05-02');
+  assert.deepEqual(R.ocorrenciasVirtuais(edu.ctx('2026-12-04'), '2026-12-01', '2028-12-31').map(o => o.data), ['2027-01-02', '2027-02-02', '2027-03-02', '2027-04-02', '2027-05-02']);
+});
+
+test('o mesmo nome já lançado à mão nos meses seguintes: com o Sim entra na recorrência, com o Não fica fora', () => {
+  for (const sim of [true, false]) {
+    const { amb, edu } = montar();
+    lancamento(edu, {});
+    lancamento(edu, { codigo: 'LB', data: '2027-01-05', nome: 'academia ', valor: 105, parteE: 52.5, parteG: 52.5, fatura: '2027-02' });
+    lancamento(edu, { codigo: 'LC', data: '2027-01-20', valor: 300, parteE: 150, parteG: 150, fatura: '2027-02' });
+    lancamento(edu, { codigo: 'LG', data: '2027-02-03', conta: 'C6 Geovana', deQuem: 'Geovana', parteE: 0, parteG: 99.9, fatura: '2027-02' });
+    rotinaDoDia(amb, edu, '2027-02-10');
+    const app = comFolha(telas(edu, '2027-02-10'));
+    Lancar.editar(app, 'LA', 'linha');
+    app.form.deQuem = 'Eduardo';
+    Lancar.acoes.repete(app);
+    Lancar.acoes.salvar(app);
+    assert.equal(app.ops, null, 'pergunta antes de gravar');
+    assert.match(app.folha.html, /Este também faz parte\?/);
+    assert.match(app.folha.html, /05\/01\/2027/);
+    assert.doesNotMatch(app.folha.html, /20\/01\/2027|03\/02\/2027/);
+    app.folha.acoes[sim ? 'sim' : 'nao']();
+    assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+    edu.ler(); edu.ler();
+    const rec = edu.vista().recorrencias[0], b = edu.linha('lancamentos', 'LB');
+    const dela = edu.vista().lancamentos.filter(l => l.recorrencia === rec.codigo).map(l => l.data).sort();
+    assert.deepEqual(dela, sim ? ['2026-12-02', '2027-01-05', '2027-02-02'] : ['2026-12-02', '2027-01-02', '2027-02-02']);
+    assert.deepEqual([b.valor, b.recorrencia, edu.linha('lancamentos', 'LC').recorrencia], [105, sim ? rec.codigo : '', '']);
+    assert.equal(edu.ctx('2027-02-10').problemas.length, 0);
+  }
+});
+
+test('lançamento que sobrou de uma recorrência apagada também pode se repetir', () => {
+  const { edu } = montar();
+  lancamento(edu, { recorrencia: 'RSUMIU' });
+  const app = comFolha(telas(edu, '2026-12-04'));
+  Lancar.editar(app, 'LA', 'linha');
+  assert.ok(Lancar.render(app).includes('data-acao="repete"'));
+  Lancar.acoes.repete(app);
+  Lancar.acoes.salvar(app);
+  gravarDaTela(app, edu);
+  assert.equal(edu.linha('lancamentos', 'LA').recorrencia, edu.vista().recorrencias[0].codigo);
+});
+
+test('editar e salvar não passa centavo de um para o outro, nem no Estornar', () => {
+  const { edu } = montar();
+  lancamento(edu, { conta: 'Inter Eduardo', fatura: '', valor: 77.77, parteE: 38.89, parteG: 38.88 });
+  lancamento(edu, { codigo: 'LT', conta: 'Inter Eduardo', fatura: '', valor: 77.77, parteE: 38.88, parteG: 38.89 });
+  const app = comFolha(telas(edu, '2026-12-04')), partes = c => { const l = edu.linha('lancamentos', c); return [l.parteE, l.parteG]; };
+  for (let k = 0; k < 4; k++) {
+    for (const cod of ['LA', 'LT']) {
+      Lancar.editar(app, cod, 'linha');
+      assert.match(Lancar.render(app), /Metade para cada/);
+      app.form.nome = 'Academia ' + k;
+      Lancar.acoes.salvar(app);
+      gravarDaTela(app, edu);
+    }
+  }
+  assert.deepEqual([partes('LA'), partes('LT')], [[38.89, 38.88], [38.88, 38.89]]);
+  // Valor novo segue meio a meio.
+  Lancar.editar(app, 'LA', 'linha');
+  app.form.valorCent = 10000;
+  Lancar.acoes.salvar(app); gravarDaTela(app, edu);
+  assert.deepEqual(partes('LA'), [50, 50]);
+  Lancar.novo(app, { estornoDe: 'LT' });
+  app.form.mandou = false;
+  Lancar.acoes.salvar(app); gravarDaTela(app, edu);
+  const e = edu.vista().lancamentos.find(l => l.valor < 0);
+  assert.deepEqual([e.valor, e.parteE, e.parteG], [-77.77, -38.88, -38.89]);
+});
+
+test('despesa vira receita e volta, sem perder o que estava em cada uma', () => {
+  const { edu, geo } = montar();
+  lancamento(edu, {});
+  const app = comFolha(telas(edu, '2026-12-04'));
+  Lancar.editar(app, 'LA', 'linha');
+  const tipo = v => Lancar.acoes.tipo(app, { dataset: { valor: v } });
+  tipo('receita');
+  assert.deepEqual([app.form.conta, app.form.categoria, app.form.deQuem], ['Inter Eduardo', '', 'Eduardo']);
+  tipo('despesa');
+  assert.deepEqual([app.form.conta, app.form.categoria, app.form.deQuem], ['Nubank Eduardo', 'Saúde', 'Casal']);
+  tipo('receita');
+  Lancar.acoes.salvar(app);
+  assert.equal(app.form.erroCampo, 'categoria');
+  app.form.categoria = 'Salário';
+  Lancar.acoes.salvar(app);
+  assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  geo.ler();
+  const l = geo.linha('lancamentos', 'LA');
+  assert.deepEqual([l.tipo, l.categoria, l.conta, l.fatura, l.deQuem, l.parteE, l.parteG, l.situacao], ['receita', 'Salário', 'Inter Eduardo', '', 'Eduardo', 99.9, 0, 'efetivado']);
+  assert.equal(geo.ctx('2026-12-04').problemas.length, 0);
+});
+
+test('a fatura da compra à vista: aparece a que está gravada e dá para trocar', () => {
+  const { edu } = montar();
+  lancamento(edu, { fatura: '2027-02' });
+  const app = comFolha(telas(edu, '2026-12-04')), fatura = () => (Lancar.render(app).match(/<span class="rot">Fatura<\/span><span class="val"><span>([^<]+)<\/span><span class="ajuda">([^<]+)</) || []).slice(1);
+  const escolher = m => Lancar.aoDigitar(app, { dataset: { campo: 'fat1' }, value: m }, { type: 'change' }), gravada = () => { Lancar.acoes.salvar(app); gravarDaTela(app, edu); return edu.linha('lancamentos', 'LA').fatura; };
+  Lancar.editar(app, 'LA', 'linha');
+  assert.deepEqual(fatura(), ['fev/2027', 'pela data seria jan/2027']);
+  assert.equal(gravada(), '2027-02', 'sem mexer, fica');
+  Lancar.editar(app, 'LA', 'linha'); escolher('2027-01');
+  assert.deepEqual(fatura(), ['jan/2027', 'pela data da compra']);
+  assert.equal(gravada(), '2027-01');
+  Lancar.editar(app, 'LA', 'linha'); escolher('2027-03');
+  assert.equal(gravada(), '2027-03');
+  // Data nova sem escolher fatura: vai para a que a data indica.
+  Lancar.editar(app, 'LA', 'linha');
+  Lancar.aoDigitar(app, { dataset: { campo: 'data' }, value: '2026-12-03' }, { type: 'change' });
+  assert.equal(gravada(), '2027-01');
+});
+
+test('a parcela e o estorno mostram a fatura em que estão, e não a da data', () => {
+  const { edu } = montar();
+  lancamento(edu, { codigo: 'LP', parcela: '1/2', compra: 'CP', fatura: '2027-03' });
+  lancamento(edu, { codigo: 'LE', valor: -50, parteE: -25, parteG: -25, fatura: '2027-04' });
+  const app = comFolha(telas(edu, '2026-12-04'));
+  Lancar.editar(app, 'LP', 'linha');
+  assert.match(Lancar.render(app), /na fatura de mar\/2027/);
+  Lancar.editar(app, 'LE', 'linha');
+  assert.match(Lancar.render(app), /na fatura de abr\/2027/);
+});
+
+test('trocar a conta de onde saiu o pagamento da fatura: só as do dono do cartão', () => {
+  const { edu } = montar();
+  edu.fazer([S.opInserir('contas', { nome: 'Outra Eduardo', tipo: 'conta corrente', dono: 'Eduardo', saldoInicial: 900, dataSaldo: '2026-12-01', ativa: 'sim' }, 'g'),
+    S.opInserir('lancamentos', { codigo: 'LF', data: '2026-12-03', tipo: 'pagamento de fatura', nome: 'Pagamento da fatura', valor: 500, conta: 'Inter Eduardo', destino: 'Nubank Eduardo', fatura: '2026-12', situacao: 'efetivado' }, 'g')]);
+  edu.enviar();
+  const app = comFolha(telas(edu, '2026-12-04'));
+  Lancar.editar(app, 'LF', 'linha');
+  const contas = Lancar.render(app).match(/data-campo="conta"[^>]*>(.*?)<\/select>/s)[1];
+  assert.ok(contas.includes('Outra Eduardo') && !contas.includes('Geovana') && !contas.includes('value="Nubank Eduardo"'));
+  Lancar.aoDigitar(app, { dataset: { campo: 'conta' }, value: 'Outra Eduardo' }, { type: 'change' });
+  Lancar.acoes.salvar(app); gravarDaTela(app, edu);
+  const ctx = edu.ctx('2026-12-04');
+  assert.deepEqual([R.saldoDaConta(ctx, 'Inter Eduardo', '2026-12-04'), R.saldoDaConta(ctx, 'Outra Eduardo', '2026-12-04'), ctx.problemas.length], [500000, 40000, 0]);
+  assert.deepEqual([edu.linha('lancamentos', 'LF').fatura, edu.linha('lancamentos', 'LF').destino], ['2026-12', 'Nubank Eduardo']);
+});
+
+test('compra parcelada que volta a 1x deixa de ser parcelada, e o planejado continua ligado a ela', () => {
+  const { edu } = montar();
+  edu.fazer(R.gerarParcelas({ data: '2026-12-02', valor: 300, n: 3, cartao: { fechamento: 28, vencimento: 5 }, fracE: 0.5, pagador: 'Eduardo' }).map((p, k) =>
+    S.opInserir('lancamentos', Object.assign({ codigo: 'Q' + k, tipo: 'despesa', nome: 'Sofá', categoria: 'Compras', conta: 'Nubank Eduardo', deQuem: 'Casal', situacao: 'efetivado', compra: 'CQ' }, p), 'g')));
+  edu.fazer([S.opInserir('planejados', { codigo: 'P1', nome: 'Sofá', categoria: 'Compras', valor: 300, data: '2026-12-02', conta: 'Nubank Eduardo', parcelas: 3, deQuem: 'Casal', pctE: '', obs: '', ligado: 'sim', lancamento: 'CQ' }, 'g')]);
+  assert.deepEqual(edu.enviar().conflitos, []);
+  const app = comFolha(telas(edu, '2026-12-04'));
+  Lancar.editar(app, 'Q0', 'compra');
+  Lancar.acoes.parcelas(app, { dataset: { delta: '-1' } }); Lancar.acoes.parcelas(app, { dataset: { delta: '-1' } });
+  Lancar.acoes.salvar(app);
+  assert.deepEqual(gravarDaTela(app, edu).conflitos, []);
+  const ls = doNome(edu, 'Sofá'), ctx = edu.ctx('2026-12-04');
+  assert.deepEqual(ls.map(l => [l.valor, l.parcela, l.compra, l.parteE]), [[300, '', '', 150]]);
+  assert.deepEqual([ctx.planejados[0].lancamento, ctx.planejados[0]._lancado], [ls[0].codigo, true]);
+  app.abrirFolha = f => { app.folha = f; };
+  Acoes.folhaDoItem(app, ls[0].codigo);
+  assert.doesNotMatch(app.folha.html, /parcela|compra inteira/);
+});
+
+test('linha que guardou o código de compra numa versão antiga é tratada como compra à vista', () => {
+  const { edu } = montar();
+  lancamento(edu, { compra: 'CVELHO' });
+  const app = comFolha(telas(edu, '2026-12-04'));
+  Acoes.folhaDoItem(app, 'LA');
+  assert.doesNotMatch(app.folha.html, /Editar só esta parcela/);
+  Lancar.editar(app, 'LA', 'linha');
+  assert.ok(Lancar.render(app).includes('data-acao="repete"'));
+  Lancar.acoes.salvar(app); gravarDaTela(app, edu);
+  assert.equal(edu.linha('lancamentos', 'LA').compra, '');
+});
+
+/* O que dá para escolher ao lançar tem de dar para escolher ao editar. Foi por falta desta
+   comparação que o Repete todo mês ficou só no lançamento novo até 28/12/2026. */
+const controles = html => new Set([...html.matchAll(/data-campo="([^"]+)"|data-acao="([^"]+)"(?: data-valor="([^"]*)")?/g)].map(m => m[1] || m[2] + (m[3] !== undefined ? ':' + m[3] : '')));
+const SO_NO_LANCAR = { // e por quê
+  'tipo:transferência': 'tem outros campos', 'tipo:acerto': 'tem outros campos', 'volta:': 'estorno nasce do Estornar', 'volta:1': 'estorno nasce do Estornar'
+};
+const SO_NO_EDITAR = { apagar: 'o lançamento já existe', fat1: 'o banco já mostrou em que fatura caiu' };
+
+test('Lançar e Editar têm os mesmos campos, em cada tipo e com cada chave ligada', () => {
+  const { edu } = montar();
+  edu.fazer([S.opInserir('contas', { nome: 'Outra Eduardo', tipo: 'conta corrente', dono: 'Eduardo', saldoInicial: 900, dataSaldo: '2026-12-01', ativa: 'sim' }, 'g')]); edu.enviar();
+  const cartao = { conta: 'Nubank Eduardo', fatura: '2027-01' }, conta = { conta: 'Inter Eduardo', fatura: '' }, sem = { deQuem: '', parteE: '', parteG: '', categoria: '', fatura: '' };
+  const TIPOS = {
+    'despesa no cartão': cartao, 'despesa na conta': conta, receita: Object.assign({ tipo: 'receita', categoria: 'Salário', deQuem: 'Eduardo', parteE: 99.9, parteG: 0 }, conta),
+    transferência: Object.assign({ tipo: 'transferência', conta: 'Inter Eduardo', destino: 'Outra Eduardo' }, sem), acerto: Object.assign({ tipo: 'acerto', conta: 'Inter Eduardo', destino: 'Nubank Geovana' }, sem)
+  };
+  const JEITOS = { 'como abre': {}, 'em 3 vezes': { parcelas: 3 }, repetindo: { repete: true }, 'repetindo 6 vezes': { repete: true, ate: 'vezes', vezes: 6 },
+    'repetindo até uma data': { repete: true, ate: 'data', fim: '2027-06-02' }, 'repetindo com valor que varia': { repete: true, estimado: true }, 'só de um': { deQuem: 'Eduardo' } };
+  const app = comFolha(telas(edu, '2026-12-04')), faltas = [];
+  Object.entries(TIPOS).forEach(([nome, o], k) => {
+    lancamento(edu, Object.assign({ codigo: 'T' + k }, o));
+    const gasto = !sem.isPrototypeOf(o) && (!o.tipo || o.tipo === 'receita');
+    Object.entries(JEITOS).filter(([j, x]) => (gasto || !Object.keys(x).length) && !(x.parcelas && nome !== 'despesa no cartão')).forEach(([jeito, x]) => {
+      Lancar.novo(app, {});
+      Object.assign(app.form, { tipo: o.tipo || 'despesa', conta: o.conta, destino: o.destino || '', data: '2026-12-02', valorCent: 9990, nome: 'Academia', categoria: o.categoria === undefined ? 'Saúde' : o.categoria, deQuem: o.deQuem || 'Casal' }, x);
+      const novo = controles(Lancar.render(app));
+      Lancar.editar(app, 'T' + k, 'linha');
+      Object.assign(app.form, x);
+      const edita = controles(Lancar.render(app));
+      novo.forEach(c => { if (!edita.has(c) && !SO_NO_LANCAR[c] && !(c.startsWith('tipo:') && !gasto)) faltas.push(`${nome}, ${jeito}: falta "${c}" ao editar`); });
+      edita.forEach(c => { if (!novo.has(c) && !SO_NO_EDITAR[c]) faltas.push(`${nome}, ${jeito}: falta "${c}" ao lançar`); });
+    });
+  });
+  assert.deepEqual(faltas, []);
+});
+
+test('o mês de uma recorrência leva ao formulário inteiro dela, que tem os mesmos campos do Repete', async () => {
+  const Recorrencias = await import('../js/telas/recorrencias.js');
+  const { edu } = montar();
+  edu.fazer([S.opInserir('recorrencias', regraDe({}), 'g')]);
+  lancamento(edu, { recorrencia: 'RT' });
+  const app = comFolha(telas(edu, '2026-12-04'));
+  let rota = '';
+  app.ir = r => { rota = r; };
+  for (const cod of ['LA', '~RT~2027-01-02']) {
+    rota = '';
+    Acoes.folhaDoItem(app, cod);
+    assert.match(app.folha.html, /Abrir a recorrência completa/);
+    app.folha.acoes['ver-regra']();
+    assert.equal(rota, 'recorrencia/RT');
+  }
+  Object.assign(app, { rota: 'recorrencia', partes: ['RT'], formRec: null });
+  Recorrencias.render(app);
+  Object.assign(app.formRec, { conta: 'Inter Eduardo' });
+  const dela = controles(Recorrencias.render(app));
+  ['tipo:despesa', 'tipo:receita', 'valor', 'nome', 'categoria', 'conta', 'dequem:Casal', 'inicio', 'ate:', 'ate:vezes', 'ate:data', 'estimado', 'automatica', 'obs'].forEach(c => assert.ok(dela.has(c), c));
+});
+
+test('apagar o mês diz o que vai acontecer, e é o que acontece', () => {
+  const { amb, edu } = montar();
+  edu.fazer([
+    S.opInserir('recorrencias', regraDe({ codigo: 'RK' }), 'g'), S.opInserir('recorrencias', regraDe({ codigo: 'RC', conta: 'Inter Eduardo', lancadaAte: '' }), 'g'),
+    S.opInserir('recorrencias', regraDe({ codigo: 'RS', conta: 'Inter Eduardo', automatica: 'sim' }), 'g'), S.opInserir('recorrencias', regraDe({ codigo: 'RF', conta: 'Inter Eduardo', inicio: '2026-12-20', lancadaAte: '' }), 'g')
+  ]);
+  const conta = { conta: 'Inter Eduardo', fatura: '' };
+  lancamento(edu, { codigo: 'LK', recorrencia: 'RK' });
+  // Mês que ainda vem, mudado à mão no cartão: a rotina não passou por ele.
+  lancamento(edu, { codigo: 'LJ', recorrencia: 'RK', data: '2027-01-02', fatura: '2027-02', valor: 150, parteE: 75, parteG: 75 });
+  lancamento(edu, Object.assign({ codigo: 'LC', recorrencia: 'RC' }, conta));
+  lancamento(edu, Object.assign({ codigo: 'LS', recorrencia: 'RS' }, conta));
+  lancamento(edu, Object.assign({ codigo: 'LF', recorrencia: 'RF', data: '2026-12-20', situacao: 'previsto', valor: 80, parteE: 40, parteG: 40 }, conta));
+  const app = comFolha(telas(edu, '2026-12-04'));
+  const espera = { LK: ['Apagar este mês', 0], LJ: ['Desfazer a mudança deste mês', 1], LC: ['Desfazer a confirmação deste mês', 1], LS: ['Apagar este mês', 0], LF: ['Desfazer a mudança deste mês', 1] };
+  Object.keys(espera).forEach(cod => {
+    const it = Acoes.itemPorCodigo(app, cod), [rotulo, voltam] = espera[cod], mes = R.mesDe(it.data);
+    Acoes.folhaDoItem(app, cod);
+    assert.ok(app.folha.html.includes(rotulo), cod + ' na folha');
+    Lancar.editar(app, cod, 'linha');
+    assert.ok(Lancar.render(app).includes(rotulo), cod + ' no formulário');
+    let recado = null;
+    app.apagarComDesfazer = (linhas, recs, r) => { recado = r; edu.fazer(linhas.map(l => S.opApagar(edu.estado, 'lancamentos', l.codigo, R.novoCodigo('G'), l._bruta))); };
+    Lancar.acoes.apagar(app);
+    assert.deepEqual(edu.enviar().conflitos, []);
+    edu.ler(); amb.definirAgora('2026-12-05T10:00:00'); edu.ler();
+    const v = R.ocorrenciasVirtuais(edu.ctx('2026-12-05'), mes + '-01', R.ultimoDiaDoMes(mes), r => r.codigo === it.recorrencia);
+    const linhas = edu.vista().lancamentos.filter(l => l.recorrencia === it.recorrencia && R.mesDe(l.data) === mes);
+    assert.deepEqual([v.length, linhas.length, !!recado], [voltam, 0, !!voltam], cod);
+  });
+});
+
+test('Mudar daqui em diante: a observação vai também para o mês tocado, e a que era só dele fica', () => {
+  const { edu } = montar();
+  edu.fazer([S.opInserir('recorrencias', regraDe({ conta: 'Inter Eduardo', lancadaAte: '' }), 'g')]);
+  lancamento(edu, { conta: 'Inter Eduardo', fatura: '', recorrencia: 'RT' });
+  const app = comFolha(telas(edu, '2026-12-04')), mudar = obs => { Lancar.ocorrencia(app, Acoes.itemPorCodigo(app, 'LA'), 'adiante'); app.form.obs = obs; Lancar.acoes.salvar(app); gravarDaTela(app, edu); };
+  mudar('plano novo');
+  assert.deepEqual([edu.linha('lancamentos', 'LA').obs, edu.linha('recorrencias', 'RT').obs], ['plano novo', 'plano novo']);
+  const l = edu.linha('lancamentos', 'LA');
+  edu.fazer([S.opAlterar(edu.estado, 'lancamentos', 'LA', Object.assign({}, l, { obs: 'paguei atrasado' }), 'g2', l)]); edu.enviar();
+  mudar('outro plano');
+  assert.deepEqual([edu.linha('lancamentos', 'LA').obs, edu.linha('recorrencias', 'RT').obs], ['paguei atrasado', 'outro plano']);
+  // O previsto mostra a observação da regra, e confirmar não a perde.
+  const ops = Acoes.opsDeConfirmacao(app, Acoes.itemPorCodigo(app, '~RT~2027-01-02'), 9990, '2027-01-02');
+  assert.equal(ops[0].dados.obs, 'outro plano');
+});
+
+test('mensal com fim que vira anual: avisa quando a próxima vez só viria depois do fim', () => {
+  const dados = o => Object.assign({}, regraDe({ conta: 'Inter Eduardo', lancadaAte: '', fim: '2027-06-30' }), o);
+  const { edu } = montar();
+  edu.fazer([S.opInserir('recorrencias', dados({}), 'g')]);
+  lancamento(edu, { conta: 'Inter Eduardo', fatura: '', recorrencia: 'RT' });
+  const ctx = edu.ctx('2026-12-04'), rec = ctx.recsPorCodigo.RT, tarde = o => Mudar.primeiraDepoisDoFim(ctx, rec, rec._bruta, Object.assign({}, rec._bruta, o));
+  assert.equal(tarde({ frequencia: 'anual' }), '2027-12-02');
+  assert.equal(tarde({ frequencia: 'anual', fim: '2028-01-31' }), '');
+  assert.equal(tarde({ frequencia: 'anual', fim: '' }), '');
+  assert.equal(tarde({ valor: 10 }), '');
+});
+
+test('a parte do Eduardo em valor exato não pode passar do valor', () => {
+  const { edu } = montar();
+  const app = comFolha(telas(edu, '2026-12-04'));
+  Lancar.novo(app, {});
+  Object.assign(app.form, { valorCent: 5000, nome: 'Feira', categoria: 'Alimentação', divisao: { modo: 'valores', pct: 0, parteECent: 8000 } });
+  Lancar.acoes.salvar(app);
+  assert.deepEqual([app.ops, app.form.erroCampo], [null, 'valor']);
 });

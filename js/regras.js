@@ -1725,7 +1725,7 @@ var Regras = (function () {
     var l = melhor || melhorQualquer;
     if (!l) return null;
     var frac = (l._e + l._g) !== 0 ? l._e / (l._e + l._g) : 0.5;
-    return { nome: l.nome, tipo: l.tipo, categoria: l.categoria, conta: l.conta, deQuem: l.deQuem, fracE: frac };
+    return { nome: l.nome, tipo: l.tipo, categoria: l.categoria, conta: l.conta, deQuem: l.deQuem, fracE: frac, linha: l };
   }
 
   return {
