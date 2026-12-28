@@ -531,7 +531,7 @@ function textoDoConflito(conflitos) {
 
 /* ---------------------------------------------- deslizar para trocar o mês */
 
-const TELAS_DO_MES = ['inicio', 'lancamentos'];
+const TELAS_DO_MES = ['inicio', 'lancamentos', 'recorrencias'];
 
 // Pedaço da tela que já rola para os lados (os filtros), ou campo de digitar:
 // ali o dedo é dele, e não da troca de mês.
@@ -560,7 +560,7 @@ function deslizarMeses() {
   window.addEventListener('touchstart', ev => {
     if (valendo) soltar();
     x0 = null;
-    if (ev.touches.length !== 1 || app.folhaAberta || app._atualizando || !TELAS_DO_MES.includes(app.rota) || app.tela !== TELAS[app.rota]) return;
+    if (ev.touches.length !== 1 || app.folhaAberta || app._atualizando || !TELAS_DO_MES.includes(app.rota) || app.partes[0] === 'todas' || app.tela !== TELAS[app.rota]) return;
     const x = ev.touches[0].clientX;
     if (x < BORDA || x > window.innerWidth - BORDA || rolaParaOsLados(ev.target)) return;
     x0 = x; y0 = ev.touches[0].clientY; dx = 0; t0 = Date.now(); valendo = false;

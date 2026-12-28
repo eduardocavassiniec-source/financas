@@ -192,7 +192,7 @@ def salvar_regra(p, desde='proximos', foto_nome=None):
     salvar_e_esperar(p)
 
 def abrir_regra(p, nome):
-    ir(p, 'recorrencias'); p.click(f'.lista .item:has-text("{nome}")'); p.wait_for_timeout(450)
+    ir(p, 'recorrencias/todas'); p.click(f'.lista .item:has-text("{nome}")'); p.wait_for_timeout(450)
 
 def valores(ls, *campos):
     return [tuple(l[c] for c in campos) for l in ls]
@@ -231,7 +231,7 @@ def vez_na_lista(p, mes, nome):
     return t[0] if t else ''
 
 def na_lista_de_regras(p, nome):
-    ir(p, 'recorrencias'); return T(p, f'.lista .item:has-text("{nome}")')
+    ir(p, 'recorrencias/todas'); return T(p, f'.lista .item:has-text("{nome}")')
 
 # 1. O caso da Geovana: 24 vezes, fora do cartão.
 def parte_lancar(nav):
@@ -274,7 +274,7 @@ def parte_comecou(nav):
     ok(not lancs('Consórcio') and rec('Consórcio')['inicio'] == '2026-08-10', f"nada foi lançado em agosto, fora do que o app cuida ({valores(lancs('Consórcio'), 'data')})")
     ir(p, 'inicio'); t = T(p, '.faltam')
     ok('4/24' in t and '5/24' in t and '6/24' not in t, 'no Falta pagar, novembro é a 4/24 e dezembro é a 5/24')
-    p.click('.falta:has-text("5/24") [data-acao="confirmar"]'); p.wait_for_timeout(400); p.click('.folha .botao:not(.perigo)'); salvar_e_esperar(p)
+    p.click('.falta:has-text("5/24") [data-acao="confirmar"]'); salvar_e_esperar(p)
     l = lancs('Consórcio')
     ok(len(l) == 1 and l[0]['data'][:7] == '2026-12' and vez_na_lista(p, '2026-12', 'Consórcio') == '5/24', f"paga, continua sendo a 5/24 ({valores(l, 'data', 'valor')})")
     ok('faltam 20 de 24' in na_lista_de_regras(p, 'Consórcio'), 'em Recorrências, faltam 20 de 24: as 19 que vêm e a de novembro, que ninguém confirmou')
@@ -360,7 +360,7 @@ def parte_regra(nav):
     ok(any(r['fim'] == '2029-04-05' for r in recs('Aluguel')) and vez_na_lista(p, '2029-04', 'Aluguel') == '30/30' and vez_na_lista(p, '2029-05', 'Aluguel') is None, 'e continuam sendo 30')
     abrir_regra(p, 'Aluguel'); ate(p, ''); salvar_regra(p)
     ok(all(r['fim'] == '' or r['fim'] < '2027' for r in recs('Aluguel')) and vez_na_lista(p, '2027-01', 'Aluguel') == '', 'Sem fim tira a data e a contagem')
-    ir(p, 'recorrencias'); p.click('[data-acao="nova"]'); p.wait_for_timeout(400); p.fill('[data-campo="nome"]', 'Aparelho'); tocar(p, VAL); p.keyboard.type('25000')
+    ir(p, 'recorrencias/todas'); p.click('[data-acao="nova"]'); p.wait_for_timeout(400); p.fill('[data-campo="nome"]', 'Aparelho'); tocar(p, VAL); p.keyboard.type('25000')
     escolher(p, 'categoria', 'Saúde'); escolher(p, 'conta', CG); ate(p, 'vezes'); tocar(p, '[data-campo="vezes"]'); p.keyboard.type('18'); p.wait_for_timeout(100)
     ok('R$ 4.500,00' in resumo(p), 'recorrência nova em Mais também conta e soma'); salvar_regra(p); ok(rec('Aparelho')['fim'] == '2028-05-23', f"e salva o fim ({rec('Aparelho')['fim']})")
     c.close()
@@ -372,7 +372,7 @@ def parte_meio(nav):
     gravar(a, do_mes(a, '2026-11-17'), do_mes(a, '2026-12-17'), b, do_mes(b, '2026-11-18'), do_mes(b, '2026-12-18')); atualizar(p)
     abrir_lanc(p, '2027-03', 'Curso', 'mudar-adiante'); tocar(p, VAL); p.keyboard.type('33000'); p.click('[data-acao="salvar"]'); salvar_e_esperar(p)
     ok(len(recs('Curso')) == 2 and [vez_na_lista(p, m, 'Curso') for m in ('2026-12', '2027-02', '2027-03', '2028-10')] == ['2/24', '4/24', '5/24', '24/24'], 'valor novo a partir de março: março é a 5/24, e a última continua a 24/24')
-    ir(p, 'recorrencias'); velha, nova = [p.query_selector_all('.lista .item:has-text("Curso")')[i] for i in (0, 1)]
+    ir(p, 'recorrencias/todas'); velha, nova = [p.query_selector_all('.lista .item:has-text("Curso")')[i] for i in (0, 1)]
     ok('faltam' in velha.inner_text() or 'faltam' in nova.inner_text(), 'a lista diz quantas faltam')
     viva = next(r for r in recs('Curso') if r['valor'] == 330); p.evaluate(f"location.hash = '#/recorrencia/{viva['codigo']}'"); p.wait_for_timeout(450)
     ok(p.input_value('[data-campo="vezes"]') == '24' and 'No total' not in resumo(p), 'a versão nova abre em 24 vezes ao todo, sem somar um total com o valor errado')
@@ -407,7 +407,7 @@ def parte_largura(nav):
         ok(min(altos) >= 44, f'{larg}: os botões têm pelo menos 44 de altura ({min(altos)})')
         p.evaluate("document.querySelector('.ate-quando').scrollIntoView({ block: 'center' })"); foto(p, f'largura-{larg}'); ate(p, 'data'); foto(p, f'largura-{larg}-data')
         ok(p.evaluate('document.documentElement.scrollWidth') <= larg, f'{larg}: com a data também'); p.click('[data-acao="fechar"]'); p.wait_for_timeout(300)
-        gravar(regra('Plano odontológico da família', '25', 1234.56, CG, fim='2028-10-25')); atualizar(p); ir(p, 'recorrencias')
+        gravar(regra('Plano odontológico da família', '25', 1234.56, CG, fim='2028-10-25')); atualizar(p); ir(p, 'recorrencias/todas')
         ok(p.evaluate('document.documentElement.scrollWidth') <= larg and 'faltam 24 de 24' in T(p, '#app'), f'{larg}: a lista de recorrências cabe'); foto(p, f'lista-{larg}')
         c.close(); urllib.request.urlopen(urllib.request.Request(RAIZ + '/__teste/semear', data=b'{}', method='POST')); semear()
 
@@ -416,7 +416,7 @@ def parte_textos(nav):
     c, p = celular(nav)
     lancar(p, 'Texto', '1000', CE); repetir(p, 24); vistos = {'lançar': T(p, '#app')}
     ate(p, 'data'); vistos['data'] = T(p, '#app'); p.click('[data-acao="fechar"]'); p.wait_for_timeout(300)
-    abrir_regra(p, 'Aluguel'); vistos['regra'] = T(p, '#app'); ir(p, 'recorrencias'); vistos['lista'] = T(p, '#app'); ir(p, 'mais'); vistos['mais'] = T(p, '#app')
+    abrir_regra(p, 'Aluguel'); vistos['regra'] = T(p, '#app'); ir(p, 'recorrencias/todas'); vistos['lista'] = T(p, '#app'); ir(p, 'mais'); vistos['mais'] = T(p, '#app')
     ruins = [k for k, t in vistos.items() if re.search('[\u2013\u2014\u2015]|--', t)]
     ok(not ruins, f'nenhuma tela com travessão ({ruins})')
     ok(re.search(r"VERSAO = '([^']+)'", open(os.path.join(os.path.dirname(__file__), '../js/config.js'), encoding='utf-8').read()).group(1) in vistos['mais'], 'Mais mostra a versão nova')

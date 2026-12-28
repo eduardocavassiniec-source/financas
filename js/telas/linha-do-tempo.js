@@ -70,6 +70,7 @@ function cartaoGrafico(app, lt) {
   const escolhido = lt.meses.find(x => x.mes === app.ltMes) || lt.meses[lt.meses.length - 1];
   const guardam = !lt.meses.some(x => x.guarda) ? '' : app.quemVe ? ' e com o que você guarda' : ' e com o que vocês guardam';
   const nota = 'Cada mês começa no saldo do anterior, sobe com o que entra e desce com o que sai' + guardam + '. O gráfico vai até o último gasto já lançado que não é recorrência. A compra no cartão conta no mês em que a fatura é paga, por isso os números não batem com os de Entrou e saiu, no Início.' +
+    (lt.meses.some(x => !x.passado && R.saidaPelaMedia(app.ctx, x.mes, app.quemVe)) ? ' Do mês atual em diante, o que sai já conta o ' + R.PELA_MEDIA.join(' e ') + ' previsto pela média, menos o que costuma ser pago com VR.' : '') +
     (app.quemVe ? ' Na visão Eu, do mês atual em diante, o que um deve ao outro entra como acertado.' : '');
   return `<section class="cartao" aria-label="Saldo mês a mês">
     <div class="lt-cab"><p class="lbl">fim de ${esc(mesCurto(escolhido.mes))}${escolhido.passado ? '' : ', previsto'}</p><p class="num lt-valor${escolhido.saldo < 0 ? ' negativo' : ''}">${moeda(escolhido.saldo)}</p>

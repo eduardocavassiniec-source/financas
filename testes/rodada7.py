@@ -114,9 +114,9 @@ with sync_playwright() as pw:
     # Início: aviso, falta pagar, categorias e saldo do fim do mês.
     ir(edu, 'inicio')
     gel, sofa = falta_de(edu, 'Geladeira'), falta_de(edu, 'Sofá')
-    ok(gel.startswith('dia 6 Geladeira') and 'R$ 3.000,00 · planejado para daqui a 2 dias · Inter Eduardo' in gel, f'falta pagar: a geladeira, perto da data, na conta ({gel!r})')
+    ok(gel.startswith('dia 6 Geladeira') and 'R$ 3.000,00 planejado para daqui a 2 dias Inter Eduardo' in gel, f'falta pagar: a geladeira, perto da data, na conta ({gel!r})')
     ok('Geladeira' not in (T(edu, '[aria-label="Avisos"]') if edu.query_selector('[aria-label="Avisos"]') else ''), 'Início: o que está em falta pagar não se repete nos avisos')
-    ok(sofa.startswith('dia 20 Sofá') and 'planejado' in sofa and 'R$ 4.500,00 · Nubank Eduardo, em 6x' in sofa, f'falta pagar: o sofá inteiro, com as parcelas ({sofa!r})')
+    ok(sofa.startswith('dia 20 Sofá') and 'planejado' in sofa and 'R$ 4.500,00 Nubank Eduardo, em 6x' in sofa, f'falta pagar: o sofá inteiro, com as parcelas ({sofa!r})')
     ok('R$ 4.050,00' in T(edu, '.cat-bloco[data-nome="Compras"]'), 'categorias: Compras soma a geladeira e a primeira parcela do sofá')
     fim_com = fim_do_mes(edu)
     edu.screenshot(path=f'{SAIDA}/02-inicio.png', full_page=True)

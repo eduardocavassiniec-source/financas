@@ -16,6 +16,9 @@ var Regras = (function () {
   var DONOS_ORCAMENTO = ['Casal', 'Eduardo', 'Geovana'];
   // O orçamento avisa quando o gasto chega a 80% do limite.
   var AVISO_ORCAMENTO = 80;
+  // Categorias que se repetem todo mês sem data nem valor certo: o app prevê o gasto
+  // delas pela média dos meses completos, até este número de meses.
+  var PELA_MEDIA = ['Mercado'], MESES_DA_MEDIA = 12;
   // Até onde a linha do tempo pode ir, contando do mês atual.
   var MESES_A_FRENTE = 60;
   var TIPOS = ['despesa', 'receita', 'transferência', 'acerto', 'pagamento de fatura', 'ajuste'];
@@ -821,6 +824,15 @@ var Regras = (function () {
         if (it._ehVR) somar(r.creditosVR, st, v);
       }
     });
+    // O que falta para a média entra como previsto, por inteiro, saia do VR ou não.
+    PELA_MEDIA.forEach(function (nome) {
+      var p = previsaoPelaMedia(ctx, nome, mes, visao);
+      if (!p || !p.falta) return;
+      var c = cats[nome] = cats[nome] || { nome: nome, efetivado: 0, previsto: 0, total: 0, nomes: {} };
+      somar(c, 'previsto', p.falta);
+      somar(r.gastos, 'previsto', p.falta);
+      somar(r.gastosVR, 'previsto', p.falta - p.doSaldo);
+    });
     // Receitas contam o crédito do VR, porque os gastos pagos com ele contam em
     // Gastos. A sobra continua sem o VR dos dois lados, para a linha do tempo.
     ['efetivado', 'previsto', 'total'].forEach(function (k) {
@@ -952,6 +964,71 @@ var Regras = (function () {
     return Math.round((atual - media) / media * 100);
   }
 
+  /* ------------------------------------------------- previsão pela média */
+
+  // Os meses completos que entram na média da categoria: até 12, do mais antigo ao
+  // mais novo, a partir do primeiro com gasto nela. O mês em andamento fica fora.
+  // Junto vai como esse gasto se divide: a parte de cada pessoa e o que ele tira do
+  // saldo de cada uma. O que a conta ou o cartão pagam tira de cada um a parte dele; o
+  // que o VR de um paga não sai de conta nenhuma, mas a parte do outro volta para ele
+  // no acerto. Sem nenhum mês completo com gasto: null.
+  function mediaDaCategoria(ctx, nome) {
+    ctx._mediaDaCategoria = ctx._mediaDaCategoria || {};
+    if (ctx._mediaDaCategoria[nome] !== undefined) return ctx._mediaDaCategoria[nome];
+    var primeiro = primeiroMesCompleto(ctx), meses = [];
+    for (var m = somaMesesAoMes(mesDe(ctx.hoje), -1); primeiro && m >= primeiro && meses.length < MESES_DA_MEDIA; m = somaMesesAoMes(m, -1)) {
+      var x = { mes: m, total: 0, parteE: 0, saldoE: 0, saldo: 0, itens: 0 };
+      itensDoMes(ctx, m).forEach(function (it) {
+        if (it.tipo !== 'despesa' || it.categoria !== nome) return;
+        x.itens++; x.total += it._c; x.parteE += it._e;
+        if (!it._ehVR) { x.saldo += it._c; x.saldoE += it._e; }
+        else x.saldoE += it._dono === 'Eduardo' ? -it._g : it._e;
+      });
+      meses.unshift(x);
+    }
+    while (meses.length && !meses[0].itens) meses.shift();
+    var soma = { total: 0, parteE: 0, saldoE: 0, saldo: 0 };
+    meses.forEach(function (x) { Object.keys(soma).forEach(function (k) { soma[k] += x[k]; }); });
+    var res = null;
+    if (soma.total > 0) {
+      res = {
+        media: Math.round(soma.total / meses.length), meses: meses.map(function (x) { return { mes: x.mes, total: x.total }; }),
+        parteE: soma.parteE / soma.total, saldoE: soma.saldoE / soma.total, saldo: Math.min(1, Math.max(0, soma.saldo / soma.total))
+      };
+    }
+    ctx._mediaDaCategoria[nome] = res;
+    return res;
+  }
+
+  // Quanto ainda deve ser gasto na categoria até o mês chegar na média: cada compra
+  // lançada desconta. "falta" é o gasto inteiro, "doSaldo" é o que dele sai das contas
+  // e dos cartões. Na visão de uma pessoa, a parte dela dos dois, para as duas somarem
+  // a do casal. Vale do mês atual em diante; sem média: null.
+  function previsaoPelaMedia(ctx, nome, mes, pessoa) {
+    var cat = ctx.categorias[nome];
+    if (PELA_MEDIA.indexOf(nome) < 0 || mes < mesDe(ctx.hoje) || !cat || !cat.ativa || cat.tipo !== 'despesa') return null;
+    var m = mediaDaCategoria(ctx, nome);
+    if (!m) return null;
+    var porDono = gastosPorDono(ctx, mes)[nome] || {}, lancado = 0;
+    Object.keys(porDono).forEach(function (d) { lancado += porDono[d].total; });
+    var falta = Math.max(0, m.media - lancado), doSaldo = Math.round(falta * m.saldo);
+    var res = { media: m.media, meses: m.meses, lancado: lancado, passou: Math.max(0, lancado - m.media), falta: falta, doSaldo: doSaldo };
+    if (PESSOAS.indexOf(pessoa) >= 0) {
+      var faltaE = Math.round(falta * m.parteE), saldoE = Math.round(falta * m.saldoE);
+      res.falta = pessoa === 'Eduardo' ? faltaE : falta - faltaE;
+      res.doSaldo = pessoa === 'Eduardo' ? saldoE : doSaldo - saldoE;
+    }
+    return res;
+  }
+
+  // O que a previsão pela média ainda tira do saldo do mês, na visão pedida.
+  function saidaPelaMedia(ctx, mes, pessoa) {
+    return PELA_MEDIA.reduce(function (s, nome) {
+      var p = previsaoPelaMedia(ctx, nome, mes, pessoa);
+      return s + (p ? p.doSaldo : 0);
+    }, 0);
+  }
+
   /* -------------------------------------------------------------- faturas */
 
   function faturaDoCartao(ctx, nome, mes) {
@@ -1041,44 +1118,63 @@ var Regras = (function () {
     return s;
   }
 
-  // VR: o último crédito confirmado menos o que foi gasto com ele desde então.
-  // Na data do crédito a sobra zera, e a sobra que some não conta como gasto.
+  // No VR, só o crédito do mês zera a sobra. É o da recorrência mensal ou, no mês em que
+  // ela não cai, o primeiro lançado à mão. Os outros (uma cesta, um vale a mais) são
+  // extras e somam ao que havia. Recebe os créditos da conta, que podem ser os que
+  // ainda vão entrar, e devolve só os que zeram, um por mês.
+  function creditosQueZeram(ctx, nome, creditos) {
+    var porMes = {};
+    creditos.forEach(function (l) {
+      var rec = ctx.recsPorCodigo[l.recorrencia], m = mesDe(l.data), c = porMes[m] = porMes[m] || {};
+      var qual = l.recorrencia && !(rec && rec.frequencia === 'anual') ? 'doMes' : 'solto';
+      if (!c[qual] || l.data < c[qual].data) c[qual] = l;
+    });
+    return Object.keys(porMes).sort().map(function (m) {
+      var caiNoMes = ctx.recs.some(function (rec) {
+        return rec.conta === nome && rec.tipo === 'receita' && rec.frequencia !== 'anual' && ocorrencias(rec, m + '-01', ultimoDiaDoMes(m)).length > 0;
+      });
+      return porMes[m].doMes || (caiNoMes ? null : porMes[m].solto);
+    }).filter(Boolean);
+  }
+
+  // VR: o que entrou desde que a sobra zerou menos o que foi gasto. A sobra que some não
+  // conta como gasto. "gastos" tem o valor de cada um, do mais antigo para o mais novo. O
+  // que volta para o cartão (estorno, ajuste) sai dos últimos gastos e, passando deles,
+  // conta como crédito: o crédito menos os gastos dá sempre o saldo.
   function saldoVR(ctx, nome, ate) {
     ate = ate || ctx.hoje;
-    var conta = ctx.contas[nome], ls = ctx.porConta[nome] || [], credito = null;
-    ls.forEach(function (l) {
-      if (l.tipo === 'receita' && l.conta === nome && linhaEfetivada(l) && l.data <= ate && l.data >= conta.dataSaldo) {
-        if (!credito || l.data > credito.data) credito = l;
+    var conta = ctx.contas[nome], credito = 0, gastos = [];
+    var ls = (ctx.porConta[nome] || []).filter(function (l) { return linhaEfetivada(l) && l.data >= conta.dataSaldo && l.data <= ate; });
+    var zerou = creditosQueZeram(ctx, nome, ls.filter(function (l) { return l.tipo === 'receita'; })).pop();
+    var desde = zerou ? zerou.data : conta.dataSaldo;
+    if (!zerou) credito = conta.saldoInicial;
+    ls.filter(function (l) { return l.data >= desde; }).sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; }).forEach(function (l) {
+      var v = efeito(l, nome);
+      if (v < 0) { gastos.push(-v); return; }
+      while (l.tipo !== 'receita' && v > 0 && gastos.length) {
+        var ultimo = gastos.pop(), tira = Math.min(ultimo, v);
+        v -= tira;
+        if (ultimo > tira) gastos.push(ultimo - tira);
       }
+      credito += v;
     });
-    var base = credito ? credito._c : conta.saldoInicial;
-    var desde = credito ? credito.data : conta.dataSaldo;
-    var s = base;
-    ls.forEach(function (l) {
-      if (l === credito || l.data < desde || l.data > ate || !linhaEfetivada(l)) return;
-      s += efeito(l, nome);
-    });
-    return { saldo: s, credito: base, dataCredito: desde };
+    return { saldo: gastos.reduce(function (s, v) { return s - v; }, credito), credito: credito, dataCredito: desde, gastos: gastos };
   }
 
-  // Quanto do VR já foi usado desde o último crédito, para a barra. O 100% é o
-  // crédito (ou o saldo do ponto de partida, antes do primeiro crédito).
+  // Quanto do VR já foi usado, para a barra. O 100% é o crédito do mês com os extras (ou
+  // o saldo do ponto de partida, antes do primeiro crédito).
   function usoVR(ctx, nome) {
-    var s = saldoVR(ctx, nome);
-    var usado = Math.max(0, s.credito - s.saldo);
+    var s = saldoVR(ctx, nome), usado = s.credito - s.saldo;
     var pct = s.credito > 0 ? Math.min(100, Math.round(usado / s.credito * 100)) : 0;
-    return { total: s.credito, usado: usado, saldo: s.saldo, pct: pct, desde: s.dataCredito, proximo: proximoCreditoVR(ctx, nome) };
+    return { total: s.credito, usado: usado, saldo: s.saldo, pct: pct, desde: s.dataCredito, gastos: s.gastos, proximo: proximoCreditoVR(ctx, nome) };
   }
 
-  // Próximo crédito do VR, que é quando a sobra zera.
+  // Próximo crédito que zera a sobra do VR.
   function proximoCreditoVR(ctx, nome) {
-    var ate = somaDias(ctx.hoje, 400), melhor = null;
-    ocorrenciasVirtuais(ctx, somaDias(ctx.hoje, 1), ate, function (rec) { return rec.conta === nome && rec.tipo === 'receita'; })
-      .forEach(function (v) { if (!melhor || v.data < melhor.data) melhor = v; });
-    (ctx.porConta[nome] || []).forEach(function (l) {
-      if (l.tipo === 'receita' && l.conta === nome && l.data > ctx.hoje && (!melhor || l.data < melhor.data)) melhor = l;
-    });
-    return melhor ? { data: melhor.data, valor: melhor._c } : null;
+    var daqui = (ctx.porConta[nome] || []).filter(function (l) { return l.tipo === 'receita' && mesDe(l.data) >= mesDe(ctx.hoje); });
+    var vem = ocorrenciasVirtuais(ctx, somaDias(ctx.hoje, 1), somaDias(ctx.hoje, 400), function (rec) { return rec.conta === nome && rec.tipo === 'receita'; });
+    var prox = creditosQueZeram(ctx, nome, daqui.concat(vem)).filter(function (l) { return l.data > ctx.hoje; })[0];
+    return prox ? { data: prox.data, valor: prox._c } : null;
   }
 
   // Lançamentos na conta esperando confirmação: linhas previstas e ocorrências
@@ -1257,14 +1353,15 @@ var Regras = (function () {
   // O que ainda deve sair da conta corrente por causa dos orçamentos ligados no
   // mês: o que falta gastar de cada um, sem a parte que costuma sair do VR.
   // Na visão de uma pessoa, a parte dela (a do orçamento dos dois pela divisão
-  // padrão), com o que o VR de um paga pelo outro acertado entre os dois.
+  // padrão), com o que o VR de um paga pelo outro acertado entre os dois. A
+  // categoria prevista pela média fica fora: a média já conta o que falta nela.
   function saidaDosOrcamentos(ctx, mes, pessoa) {
     ctx._saidaOrc = ctx._saidaOrc || {};
     var chave = (pessoa || CASAL) + '|' + mes;
     if (ctx._saidaOrc[chave] !== undefined) return ctx._saidaOrc[chave];
     var total = 0, fE = fracaoPadrao(CASAL, ctx.config.divisaoPadrao);
     orcamentosDoMes(ctx, mes).forEach(function (s) {
-      if (!s.falta) return;
+      if (!s.falta || previsaoPelaMedia(ctx, s.categoria, mes)) return;
       var vr = pagoComVR(ctx, s.categoria, s.dono);
       var daConta = Math.max(0, 1 - vr.Eduardo - vr.Geovana);
       if (!pessoa) { total += s.falta * daConta; return; }
@@ -1332,11 +1429,11 @@ var Regras = (function () {
 
   // Saldo previsto no fim de um mês, sem o VR. No mês atual e nos futuros: o
   // dinheiro das contas correntes no fim do mês (o mesmo da tela Contas) menos
-  // o que ainda deve sair por causa dos orçamentos e do que cada um guarda,
-  // deste mês até aquele. Na
-  // visão de uma pessoa, só as contas dela, com o que um deve ao outro tratado
-  // como acertado: a dívida de hoje, com cada parcela no mês dela, e a dos itens
-  // que vão acontecer até o fim do mês. Nos meses passados, o que as contas tinham. Sem conta: null.
+  // o que ainda deve sair por causa dos orçamentos, do gasto previsto pela média e
+  // do que cada um guarda, deste mês até aquele. Na visão de uma pessoa, só as
+  // contas dela, com o que um deve ao outro tratado como acertado: a dívida de hoje,
+  // com cada parcela no mês dela, e a dos itens que vão acontecer até o fim do mês.
+  // Nos meses passados, o que as contas tinham. Sem conta: null.
   function saldoPrevisto(ctx, mes, pessoa) {
     ctx._previsto = ctx._previsto || {};
     var chave = (pessoa || CASAL) + '|' + mes;
@@ -1354,7 +1451,7 @@ var Regras = (function () {
     });
     if (!alguma) { ctx._previsto[chave] = null; return null; }
     if (mes >= mesHoje) {
-      for (var m = mesHoje; m <= mes; m = somaMesesAoMes(m, 1)) s -= saidaDosOrcamentos(ctx, m, pessoa) + faltaGuardar(ctx, m, pessoa);
+      for (var m = mesHoje; m <= mes; m = somaMesesAoMes(m, 1)) s -= saidaDosOrcamentos(ctx, m, pessoa) + saidaPelaMedia(ctx, m, pessoa) + faltaGuardar(ctx, m, pessoa);
       if (pessoa) {
         var sinal = pessoa === 'Eduardo' ? 1 : -1;
         s += sinal * dividaAcertadaAte(ctx, fim);
@@ -1427,6 +1524,7 @@ var Regras = (function () {
         Object.keys(meses).forEach(function (m) { somarLado(-faturaDoCartao(ctx, c.nome, m).restante); });
       });
       somarLado(-saidaDosOrcamentos(ctx, mes, pessoa));
+      somarLado(-saidaPelaMedia(ctx, mes, pessoa));
       guarda += faltaGuardar(ctx, mes, pessoa);
     }
     var r = { entra: Math.round(entra), sai: Math.round(sai), guarda: Math.round(guarda) };
@@ -1549,13 +1647,15 @@ var Regras = (function () {
   }
 
   // O que falta pagar e receber no mês. No mês atual entram também os atrasados.
-  // A recorrência que entra sozinha não espera confirmação, então não aparece aqui.
+  // A conta que entra sozinha não espera confirmação, então não aparece aqui. O dinheiro
+  // que vai entrar aparece até o dia dele, mesmo o que entra sozinho ou já foi confirmado.
   function faltaPagarReceber(ctx, mes) {
     var de = mes === mesDe(ctx.hoje) ? '0000-01-01' : mes + '-01', ate = ultimoDiaDoMes(mes);
     // A compra planejada no cartão aparece inteira, no mês da data dela.
     var cartao = planejadosQueContam(ctx, function (p) { return p._ehCartao && p.data >= de && p.data <= ate; })
       .map(function (p) { return itemDoPlanejado(ctx, p); });
-    return pendentes(ctx, de, ate).filter(function (it) { return !it.auto; }).concat(cartao)
+    var vaiEntrar = itensDoMes(ctx, mes).filter(function (it) { return it.tipo === 'receita' && it.situacao !== 'previsto' && it.data > ctx.hoje; });
+    return pendentes(ctx, de, ate).filter(function (it) { return !it.auto; }).concat(cartao, vaiEntrar)
       .sort(function (a, b) { return a.data < b.data ? -1 : a.data > b.data ? 1 : 0; });
   }
 
@@ -1655,6 +1755,7 @@ var Regras = (function () {
     mesDaPrimeiraMedia: mesDaPrimeiraMedia, temMedia: temMedia, mediasDoMes: mediasDoMes, mediaDoDono: mediaDoDono, diferencaDaMedia: diferencaDaMedia,
     problemasDoPlanejado: problemasDoPlanejado, itensDoPlanejado: itensDoPlanejado, itemDoPlanejado: itemDoPlanejado,
     planejadosQueContam: planejadosQueContam, planejadosVirtuais: planejadosVirtuais,
+    PELA_MEDIA: PELA_MEDIA, mediaDaCategoria: mediaDaCategoria, previsaoPelaMedia: previsaoPelaMedia, saidaPelaMedia: saidaPelaMedia,
     pagoComVR: pagoComVR, saidaDosOrcamentos: saidaDosOrcamentos, itensQueVaoMexerNaDivida: itensQueVaoMexerNaDivida,
     saldoPrevisto: saldoPrevisto, entraESai: entraESai, linhaDoTempo: linhaDoTempo,
     TIPOS_CONTA: TIPOS_CONTA, contasDoSaldo: contasDoSaldo, vaiParaReserva: vaiParaReserva, faltaGuardar: faltaGuardar,

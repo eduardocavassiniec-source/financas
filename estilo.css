@@ -32,6 +32,7 @@
   /* terracota: o que sai */
   --sai: #A03A20;            /* texto e desenho; também é o fundo cheio */
   --sai-fundo: #FBECE5;
+  --sai-barra: #E0A995;      /* o pedaço já gasto de uma barra */
   --sobre-sai: #FFFFFF;
   /* aviso e erro */
   --alerta-fundo: #FFF3D6;
@@ -72,6 +73,7 @@
     --barra-mes: #28504E;
     --sai: #FFAE96;
     --sai-fundo: #33211D;
+    --sai-barra: #7A4B3C;
     --sobre-sai: #2C0F07;
     --alerta-fundo: #33290F;
     --alerta-texto: #F5DCA4;
@@ -366,11 +368,16 @@ a { color: var(--verde-texto); }
 .falta { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--linha); }
 .falta:last-child { border-bottom: 0; }
 .falta .meio { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; border: 0; padding: 0; background: transparent; text-align: left; }
-.falta .texto { flex: 1; min-width: 0; }
+.falta .texto { flex: 1; min-width: 0; overflow: hidden; }
 .falta .nome { font-weight: 600; overflow-wrap: anywhere; }
-.falta .texto .lbl { font-size: 14px; }
-.falta .quanto { display: flex; gap: 5px; overflow: hidden; white-space: nowrap; }
+/* O ponto que separa vem antes de cada parte, e o do começo da linha fica escondido fora
+   da margem. */
+.falta .quanto { display: flex; margin-left: -14px; overflow: hidden; font-size: 14px; white-space: nowrap; }
+.falta .quanto > span { position: relative; padding-left: 14px; }
+.falta .quanto > span::before { content: '\00B7'; position: absolute; left: 5px; color: var(--texto-2); }
 .falta .quanto .onde { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Dois salários ou dois VR têm o mesmo nome: na entrada, a conta aparece sempre inteira. */
+.falta.entra .quanto { flex-wrap: wrap; }
 .dia { min-width: 26px; flex: none; display: flex; flex-direction: column; line-height: 1.15; }
 .dia small { font-size: 12px; color: var(--texto-2); }
 .dia strong { font-size: 19px; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -399,13 +406,22 @@ a { color: var(--verde-texto); }
 .entrou-saiu .passa-texto strong { color: inherit; }
 .entrou-saiu small { display: block; font-size: 13px; }
 
-/* VR: a barra mostra o que ainda resta do último crédito. */
-.vrs { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
-.vr-uso { min-width: 0; padding: 14px; border: 0; border-radius: 18px; background: var(--caixa); text-align: left; display: flex; flex-direction: column; gap: 6px; }
-.vr-uso .lbl { font-size: 14px; }
-.vr-uso strong { font-size: 18px; font-weight: 800; }
-.barra-vr { display: block; height: 8px; border-radius: 4px; background: var(--trilho-2); }
-.barra-vr span { display: block; height: 100%; background: var(--verde-barra); border-radius: 4px; }
+/* VR: a barra tem o tamanho do que entrou, e o verde é o que resta, com a marca da última
+   mordida. Cada pedaço depois dele é um gasto. O <b> é o verde de antes, que os gastos
+   novos vão comendo (js/vr.js). */
+.vrs { display: flex; flex-direction: column; gap: 18px; }
+.vr-uso { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; }
+.vr-uso strong { font-size: 18px; line-height: 1.2; font-weight: 800; }
+.vr-uso strong.negativo { color: var(--erro-texto); }
+.barra-vr, .barra-vr .comido { display: flex; gap: 2px; }
+.barra-vr { position: relative; height: 14px; border-radius: 7px; overflow: hidden; }
+.barra-vr.vazia { background: var(--trilho); }
+.barra-vr .resta, .barra-vr .comido, .barra-vr i { flex: 0 1 0; min-width: 2px; }
+.barra-vr .resta { min-width: 8px; background: var(--verde-barra); }
+.barra-vr i { border-radius: 2px; background: var(--sai-barra); }
+.barra-vr .passou { background: var(--erro-barra); }
+.barra-vr b { position: absolute; inset: 0; background: var(--verde-barra); }
+.barra-vr .mordida, .barra-vr b { -webkit-mask: radial-gradient(circle at 100% 50%, transparent 5.4px, #000 6px); mask: radial-gradient(circle at 100% 50%, transparent 5.4px, #000 6px); }
 
 /* ---------------------------------------------------------------- Contas */
 
@@ -512,7 +528,7 @@ a { color: var(--verde-texto); }
 .orc-barra .barra-mes { height: 10px; border-radius: 5px; }
 .orc-barra .traco { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--texto-2); }
 .orc-valor { font-size: 24px; font-weight: 800; letter-spacing: -.6px; }
-.orc-valor span { font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--texto-2); }
+.orc-valor span { font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--texto-2); white-space: normal; }
 .lbl.passa-texto, .lbl.perto-texto { font-weight: 600; }
 .orc-desligado { padding: 4px 0; }
 
@@ -744,3 +760,27 @@ body.atualizando-tela #app > .tela { opacity: .6; pointer-events: none; transiti
   body { background: var(--fundo-fora); }
   #app { background: var(--papel); box-shadow: 0 0 0 1px var(--linha); }
 }
+
+/* ------------------------------------------------- Recorrências do mês */
+
+.rec-mes { gap: 0; }
+.rec-mes .mes-visao { margin-top: 4px; }
+.rec-mes .papel { flex: none; padding: 22px 0 0; }
+.falta .texto > .nome, .falta .texto > .lbl:not(.quanto) { display: block; }
+.falta .texto > .lbl { font-size: 14px; }
+.falta .entrou { color: var(--verde-texto); }
+/* Em tela estreita, o prazo desce inteiro em vez de sair cortado. */
+.rec-mes .quanto { flex-wrap: wrap; }
+/* A que já foi, ou que não pede nada: numa linha mais baixa, com o valor na ponta. */
+.certa { padding: 0; }
+.certa .meio { padding: 12px 0; }
+.certa .dia svg { width: 24px; height: 24px; color: var(--verde-texto); }
+.certa .texto > .lbl { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.certa .valor { flex: none; align-self: flex-start; font-weight: 700; }
+.dobro { margin-top: 0; }
+
+/* No Início, a linha que leva para as recorrências do mês. */
+.leva { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0; border: 0; background: transparent; text-align: left; font-weight: 600; }
+.leva > span:first-child { flex: 1; min-width: 0; }
+.leva .lbl { font-size: 14px; font-weight: 500; }
+.leva .chevron, .leva .chevron svg { width: 18px; height: 18px; color: var(--texto-2); }

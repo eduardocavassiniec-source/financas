@@ -509,7 +509,7 @@ def parte_guardou(nav):
     c.close()
 
 # 9. Nada passa da largura, no alto e no fim de cada tela, dos 320 aos 412 pontos.
-ROTAS = ['inicio', 'lancamentos', 'contas', 'mais', 'linha-do-tempo', 'planejados', 'recorrencias', 'recorrencia/nova', 'planejado/novo', 'configuracoes', 'cadastro', 'conta/nova', 'cartao/novo', 'categorias', 'categoria/Compras', 'divida', 'problemas', 'ponto']
+ROTAS = ['inicio', 'lancamentos', 'contas', 'mais', 'linha-do-tempo', 'planejados', 'recorrencias', 'recorrencias/todas', 'recorrencia/nova', 'planejado/novo', 'configuracoes', 'cadastro', 'conta/nova', 'cartao/novo', 'categorias', 'categoria/Compras', 'divida', 'problemas', 'ponto']
 def parte_largura(nav):
     um_de_cada(); gravar(do_dia('2026-12-23', 'Um lançamento com o nome bem comprido, para ver onde quebra', 123456.78, CE, categoria='Alimentação'), do_dia('2026-12-23', 'Acerto (Pix)', 98765.43, CG, tipo='acerto', destino=CE), quem='Geovana')
     for largura, escuro in ((320, False), (360, True), (412, False)):

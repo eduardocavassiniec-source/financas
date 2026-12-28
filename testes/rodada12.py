@@ -234,7 +234,7 @@ def salvar_regra(p, desde='proximos', foto_nome=None):
     salvar_e_esperar(p)
 
 def abrir_regra(p, nome):
-    ir(p, 'recorrencias'); p.click(f'.lista .item:has-text("{nome}")'); p.wait_for_timeout(450)
+    ir(p, 'recorrencias/todas'); p.click(f'.lista .item:has-text("{nome}")'); p.wait_for_timeout(450)
 
 def valores(ls, *campos):
     return [tuple(l[c] for c in campos) for l in ls]
@@ -283,7 +283,7 @@ def parte_versoes(nav):
     r = regra('Assinatura', '17', 189.9, CARTAO, lancadaAte='2026-12-17')
     gravar(r, do_mes(r, '2026-11-17', fatura='2026-12'), do_mes(r, '2026-12-17', fatura='2027-01')); atualizar(p)
     abrir_regra(p, 'Assinatura'); escolher(p, 'conta', CE); salvar_regra(p, 'proximos')
-    ir(p, 'recorrencias')
+    ir(p, 'recorrencias/todas')
     ativas = p.query_selector_all('.grupo')[0].inner_text()
     ok(ativas.count('Assinatura') == 1 and CE in ativas.split('Assinatura')[1], f"em Ativas, só a que vale agora ({ativas.count('Assinatura')})")
     foto(p, '02-lista', True)
@@ -593,7 +593,7 @@ def parte_acerto(nav):
 def parte_textos(nav):
     c, p = celular(nav)
     vistos = {}
-    for rota in ['recorrencias', 'recorrencia/nova', 'mais', 'cadastro', 'configuracoes']:
+    for rota in ['recorrencias', 'recorrencias/todas', 'recorrencia/nova', 'mais', 'cadastro', 'configuracoes']:
         ir(p, rota); vistos[rota] = T(p, '#app')
     abrir_regra(p, 'Aluguel'); vistos['regra'] = T(p, '#app'); escolher(p, 'conta', CARTAO); p.click('[data-acao="salvar"]'); p.wait_for_timeout(450)
     if p.query_selector('.folha'): vistos['desde'] = T(p, '.folha')

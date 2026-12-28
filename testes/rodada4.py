@@ -153,7 +153,8 @@ with sync_playwright() as pw:
     fev = linha_da_planilha('lançamentos', lambda d: str(d['data']).startswith('2027-02-02') and d['conta ou cartão'] == 'VR Eduardo')
     ok(fev is not None and fev['situação'] == 'efetivado' and fev['valor'] == 920, f'mudar só este mês: o VR de fevereiro fica efetivado ({fev and fev["situação"]})')
     edu.evaluate('location.hash = "#/inicio"'); edu.wait_for_timeout(500)
-    ok('R$ 920,00' not in edu.inner_text('[aria-label="Falta pagar e receber"]'), 'fevereiro: o VR do Eduardo não aparece em "Falta pagar e receber"')
+    linha = edu.query_selector('.falta:has-text("R$ 920,00")')
+    ok(linha is not None and 'entra sozinha' in linha.inner_text() and linha.query_selector('.pilula') is None, 'fevereiro: o VR do Eduardo aparece nas entradas, "entra sozinha" e sem botão')
     c.close()
 
     # Perto das receitas (95%): porcentagem e "livre" em amarelo, e aviso no topo.

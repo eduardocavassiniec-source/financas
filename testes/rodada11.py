@@ -235,14 +235,14 @@ def parte_valor(nav):
     ok(len(l) == 1 and [l[0]['valor'], l[0]['parteE'], l[0]['parteG']] == [45.9, 27.54, 18.36], 'planilha: R$ 45,90, divididos em 60 e 40')
 
     # Campo preenchido: o primeiro toque marca tudo; o segundo corrige o fim.
-    ir(p, 'recorrencias'); p.click('text=Academia'); p.wait_for_timeout(500)
+    ir(p, 'recorrencias/todas'); p.click('text=Academia'); p.wait_for_timeout(500)
     tocar(p, VAL, 0.9)
     ok(cursor(p, VAL)[:2] == [0, 6], f'campo com 110,00: o primeiro toque marca tudo ({cursor(p, VAL)})')
     v = digitar(p, VAL, '20121<')
     ok(v == ['0,02', '0,20', '2,01', '20,12', '201,21', '20,12'], f'digitar troca o 110,00 inteiro ({v})')
     ir(p, 'inicio'); p.wait_for_timeout(200)
     if p.query_selector('.folha [data-acao="sair"]'): p.click('.folha [data-acao="sair"]'); p.wait_for_timeout(300)
-    ir(p, 'recorrencias'); p.click('text=Academia'); p.wait_for_timeout(500)
+    ir(p, 'recorrencias/todas'); p.click('text=Academia'); p.wait_for_timeout(500)
     if p.input_value(VAL) == '110,00':
         tocar(p, VAL, 0.9); tocar(p, VAL, 0.1)
         ok(digitar(p, VAL, '<<') == ['11,00', '1,10'], 'segundo toque: apaga só os últimos números')
@@ -323,7 +323,7 @@ def parte_teclado(nav):
     ok(v[-1] == 'R$ 0,00' and entregar(VAL, '7') == ['R$ 0,07'], f'Android: apaga até o zero e recomeça ({v})')
     ir(p, 'inicio'); p.wait_for_timeout(200)
     if p.query_selector('.folha [data-acao="sair"]'): p.click('.folha [data-acao="sair"]'); p.wait_for_timeout(300)
-    ir(p, 'recorrencias'); p.click('text=Academia'); p.wait_for_timeout(500)
+    ir(p, 'recorrencias/todas'); p.click('text=Academia'); p.wait_for_timeout(500)
     tocar(p, VAL, 0.9)
     v = entregar(VAL, '20121<')
     ok(v == ['0,02', '0,20', '2,01', '20,12', '201,21', '20,12'] and fim(VAL), f'Android, campo com 110,00: digitar troca o valor inteiro ({v}, {cursor(p, VAL)})')
@@ -519,7 +519,7 @@ def parte_reserva(nav):
 def parte_recorrencia(nav):
     c, p = celular(nav)
     antes = saldo_hoje(p)
-    ir(p, 'recorrencias'); p.click('text=Academia'); p.wait_for_timeout(500)
+    ir(p, 'recorrencias/todas'); p.click('text=Academia'); p.wait_for_timeout(500)
     p.click('[data-acao="apagar-rec"]'); p.wait_for_timeout(400)
     t = T(p, '.folha')
     ok('Apagar Academia?' in t and 'Ela criou 2 lançamentos, de 12/11/2026 a 12/12/2026, somando R$ 220,00.' in t, f'a pergunta diz o que ela criou ({t!r})')
@@ -550,7 +550,7 @@ def parte_recorrencia(nav):
         dict(ins('recorrencias', dict(codigo='RMERCADO2', nome='Mercado', tipo='despesa', categoria='Alimentação', valor=3000, conta=CG, deQuem='Casal', pctE=50, frequencia='mensal', inicio='2027-01-15', fim='',
              valorE='fixo', anterior=velha['codigo'], lancadaAte='', obs='', automatica='não')), grupo='m')]})
     atualizar(p)
-    ir(p, 'recorrencias'); p.click('.item:has-text("Mercado"):has-text("3.000")'); p.wait_for_timeout(500)
+    ir(p, 'recorrencias/todas'); p.click('.item:has-text("Mercado"):has-text("3.000")'); p.wait_for_timeout(500)
     p.click('[data-acao="apagar-rec"]'); p.wait_for_timeout(400)
     ok('Ela criou 2 lançamentos' in T(p, '.folha'), 'regra mudada no meio: conta os lançamentos das duas partes')
     p.click('.folha [data-acao="tudo"]'); salvar_e_esperar(p)
@@ -558,7 +558,7 @@ def parte_recorrencia(nav):
 
     # Sem internet: apaga, desfaz e apaga de novo; ao voltar, a planilha recebe.
     c.set_offline(True)
-    ir(p, 'recorrencias'); p.click('text=Aluguel'); p.wait_for_timeout(400); p.click('[data-acao="apagar-rec"]'); p.wait_for_timeout(400); p.click('.folha [data-acao="tudo"]'); p.wait_for_timeout(500)
+    ir(p, 'recorrencias/todas'); p.click('text=Aluguel'); p.wait_for_timeout(400); p.click('[data-acao="apagar-rec"]'); p.wait_for_timeout(400); p.click('.folha [data-acao="tudo"]'); p.wait_for_timeout(500)
     p.click('.recado button'); p.wait_for_timeout(500)
     ok('Aluguel' in T(p, '#app'), 'sem internet: Desfazer funciona na hora')
     p.click('text=Aluguel'); p.wait_for_timeout(400); p.click('[data-acao="apagar-rec"]'); p.wait_for_timeout(400); p.click('.folha [data-acao="tudo"]'); p.wait_for_timeout(500)
@@ -614,7 +614,7 @@ def parte_volta(nav):
 def parte_textos(nav):
     c, p = celular(nav)
     vistos = {}
-    for rota in ['inicio', 'lancamentos', 'contas', 'mais', 'linha-do-tempo', 'planejados', 'recorrencias', 'recorrencia/nova', 'planejado/novo', 'configuracoes', 'cadastro', 'conta/nova', 'cartao/novo', 'categorias', 'categoria/Compras', 'divida', 'problemas', 'ponto']:
+    for rota in ['inicio', 'lancamentos', 'contas', 'mais', 'linha-do-tempo', 'planejados', 'recorrencias', 'recorrencias/todas', 'recorrencia/nova', 'planejado/novo', 'configuracoes', 'cadastro', 'conta/nova', 'cartao/novo', 'categorias', 'categoria/Compras', 'divida', 'problemas', 'ponto']:
         ir(p, rota); vistos[rota] = T(p, '#app')
     ir(p, 'inicio'); p.click('[data-acao="lancar"]'); p.wait_for_timeout(400); p.click('[data-acao="tipo"][data-valor="receita"]'); p.wait_for_timeout(200); p.click('[data-acao="volta"][data-valor="1"]'); p.wait_for_timeout(200)
     vistos['lancar'] = T(p, '#app')

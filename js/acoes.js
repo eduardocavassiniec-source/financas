@@ -56,7 +56,7 @@ export function folhaDoItem(app, codigo) {
   const contaPrevista = !it._ehCartao && (it.virtual || it.situacao === 'previsto');
   let html = cabecaDoItem(app, it);
   if (it.motivos) html += `<div class="faixa-erro"><span>Fica fora das contas até ser corrigido: ${esc(it.motivos.join('; '))}.</span></div>`;
-  if (contaPrevista && !it.motivos) html += botao('confirmar', it.tipo === 'receita' ? 'Confirmar que recebeu' : 'Confirmar que pagou', 'botao medio');
+  if (contaPrevista && !it.motivos) html += botao('confirmar', oQueConfirma(app, it).titulo, 'botao medio');
   const estorna = it.tipo === 'despesa' && R.cent(it.valor) > 0 && !it.motivos, b = [];
   if (it.virtual) {
     b.push(opcao('mudar-mes', 'Mudar só este mês'), opcao('mudar-adiante', 'Mudar daqui em diante'),
@@ -178,23 +178,30 @@ export function dataDaConfirmacao(app, it) {
   return app.hoje;
 }
 
+// Num mês que ainda vem ninguém recebeu nem pagou: confirmar é deixar certos o valor e o dia.
+function oQueConfirma(app, it) {
+  const recebe = it.tipo === 'receita';
+  if (dataDaConfirmacao(app, it) > app.hoje) return recebe ? { titulo: 'Confirmar a entrada', quando: 'Quando entra' } : { titulo: 'Confirmar a conta', quando: 'Quando sai' };
+  return recebe ? { titulo: 'Confirmar que recebeu', quando: 'Quando entrou' } : { titulo: 'Confirmar que pagou', quando: 'Quando saiu' };
+}
+
 export function confirmar(app, it) {
   if (it.planejado) { confirmarPlanejado(app, it._plano); return; }
   const valorInicial = textoDeCentavos(R.cent(it.valor));
   const rec = regraDoItem(app, it);
-  const recebe = it.tipo === 'receita';
+  const recebe = it.tipo === 'receita', diz = oQueConfirma(app, it);
   let data = dataDaConfirmacao(app, it);
   const quando = recebe ? (it.data < app.hoje ? 'era para ' : 'recebe ') : (it.data < app.hoje ? 'venceu ' : 'vence ');
   const ajuda = () => quando + dataCurta(it.data);
   app.abrirFolha({
     manter: true,
-    html: `<div><h2>${recebe ? 'Confirmar que recebeu' : 'Confirmar que pagou'}</h2>
+    html: `<div><h2>${diz.titulo}</h2>
       <p class="lbl">${esc(it.nome)} · ${esc(it.conta)}${it.estimado ? ' · valor estimado pela média' : ''}</p></div>
       <label class="campo-coluna"><span class="lbl">Valor de verdade</span>
       ${campoValor({ atributos: 'data-folha="valor"', valor: valorInicial })}</label>
-      <div class="form"><label class="campo"><span class="rot">${recebe ? 'Quando entrou' : 'Quando saiu'}</span>
+      <div class="form"><label class="campo"><span class="rot">${diz.quando}</span>
         <span class="val"><span data-folha="data-texto">${esc(rotuloData(data, app.hoje))}</span><span class="ajuda" data-folha="data-ajuda">${esc(ajuda())}</span></span>
-        <input class="sobre" type="date" data-folha="data" value="${esc(data)}" aria-label="${recebe ? 'Quando entrou' : 'Quando saiu'}"></label></div>
+        <input class="sobre" type="date" data-folha="data" value="${esc(data)}" aria-label="${diz.quando}"></label></div>
       <p class="erro-texto" data-folha="erro"></p>
       <button class="botao" data-acao="sim">Confirmar</button>`,
     aoMontar: el => {
@@ -226,6 +233,46 @@ export function confirmar(app, it) {
   });
 }
 
+// O Paguei e o Recebi das listas: a recorrência de valor fixo é confirmada na hora, com o
+// valor e o dia previstos, e dá para desfazer. A que varia, o planejado e o que é de um mês
+// que ainda vem abrem a folha.
+export function confirmarNoToque(app, codigo) {
+  const it = itemPorCodigo(app, codigo);
+  if (!it) { app.render(false); return; }
+  if (!it.recorrencia || it.estimado || it.planejado || R.mesDe(it.data) > R.mesDe(app.hoje)) { confirmar(app, it); return; }
+  const data = dataDaConfirmacao(app, it);
+  // A lista sobe quando a linha sai: um segundo toque no mesmo lugar pegaria a de baixo.
+  app.ignorarToques(500);
+  salvarComDesfazer(app, opsDeConfirmacao(app, it, it._c, data), it.nome + ', ' + (it.tipo === 'receita' ? 'recebido' : 'pago') + ' em ' + dataCurta(data), 'Voltou a esperar confirmação');
+}
+
+// Grava e, por alguns segundos, deixa voltar cada linha ao que era.
+export function salvarComDesfazer(app, ops, recado, volta) {
+  const feitas = ops.map(o => ({ aba: o.aba, tipo: o.tipo, chave: o.chave, antes: o.base ? Object.assign({}, o.base) : null }));
+  app.salvar(ops);
+  app.recado(recado, 6000, {
+    rotulo: 'Desfazer',
+    fazer: () => {
+      const g = app.grupo(), listas = { lancamentos: app.ctx.todas, recorrencias: app.ctx.todasRecs };
+      app.salvar(feitas.map(({ aba, tipo, chave, antes }) => {
+        const x = listas[aba].find(l => l.codigo === chave), agora = x && x._bruta;
+        if (tipo === 'apagar') return agora ? null : Dados.op.inserir(aba, antes, g);
+        if (!agora) return null;
+        return tipo === 'inserir' ? Dados.op.apagar(aba, chave, g, agora) : Dados.op.alterar(aba, chave, antes, g, agora);
+      }).filter(Boolean), volta);
+    }
+  });
+}
+
+// O código do lançamento de um mês da recorrência sai da regra e do mês: se os dois
+// confirmarem ao mesmo tempo, cada um no seu celular, a planilha recebe o mesmo
+// lançamento e fica com um só. Código que já teve uso (o lançamento foi para outro mês,
+// ou uma mudança nele ainda não saiu do celular) dá lugar a um novo.
+function codigoDoMes(app, rec, data) {
+  const c = 'L' + rec.codigo + R.periodo(rec, data).replace('-', '');
+  return app.ctx.todas.some(l => l.codigo === c) || Dados.naFila('lancamentos', c) ? R.novoCodigo('L') : c;
+}
+
 export function opsDeConfirmacao(app, it, valorCent, data) {
   const g = app.grupo();
   const pagador = it._dono;
@@ -234,7 +281,7 @@ export function opsDeConfirmacao(app, it, valorCent, data) {
     const rec = it._rec;
     const p = R.dividir(valorCent, rec._fracE, pagador);
     return [{ aba: 'lancamentos', tipo: 'inserir', chave: '', grupo: g, dados: linha({
-      codigo: R.novoCodigo('L'), data: quando, tipo: it.tipo, nome: it.nome, categoria: it.categoria, valor: R.real(valorCent),
+      codigo: codigoDoMes(app, rec, it.data), data: quando, tipo: it.tipo, nome: it.nome, categoria: it.categoria, valor: R.real(valorCent),
       conta: it.conta, deQuem: it.deQuem, parteE: R.real(p.e), parteG: R.real(p.g), situacao: 'efetivado', recorrencia: rec.codigo,
       fatura: it._ehCartao ? it.fatura : ''
     }) }].map(o => Object.assign(o, { chave: o.dados.codigo }));

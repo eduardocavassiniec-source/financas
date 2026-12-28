@@ -85,7 +85,8 @@ def foto(p, nome, inteira=False):
 def nome_do_mes(p):
     return ' '.join(p.inner_text('.mes-nav p').replace(' de ', ' ').replace('\nde ', ' ').split())
 
-# As contas de falta pagar, uma por linha: "dia 10 Fatura Inter Eduardo R$ 300,00 · venceu 10/12 Pagar".
+# As contas de falta pagar, uma por linha: "dia 10 Fatura Inter Eduardo R$ 300,00 venceu 10/12 Pagar".
+# O ponto que separa as partes é do estilo, e não vem no texto.
 def faltas(p):
     return [' '.join(e.inner_text().split()) for e in p.query_selector_all('.falta')]
 
@@ -122,12 +123,12 @@ with sync_playwright() as pw:
     # ------------------------------------------------ fatura no mês que passou
     ir(edu, 'inicio')
     dez = faltas(edu)
-    ok(dez[0] == f'nov 10 Fatura {CARTAO} R$ 900,00 · venceu 10/11 · {INTER} Pagar' and dez[1] == f'dia 10 Fatura {CARTAO} R$ 500,00 · venceu 10/12 · {INTER} Pagar', f'dezembro: as duas faturas vencidas estão em falta pagar, a mais velha primeiro, com o Pagar ({dez[:2]})')
+    ok(dez[0] == f'nov 10 Fatura {CARTAO} R$ 900,00 venceu 10/11 {INTER} Pagar' and dez[1] == f'dia 10 Fatura {CARTAO} R$ 500,00 venceu 10/12 {INTER} Pagar', f'dezembro: as duas faturas vencidas estão em falta pagar, a mais velha primeiro, com o Pagar ({dez[:2]})')
     foto(edu, '02-inicio-dezembro', True)
     edu.click('[data-acao="mes"][data-delta="-1"]'); edu.wait_for_timeout(300)
     ok(nome_do_mes(edu) == 'Novembro 2026', 'setas continuam trocando o mês')
     nov = faltas(edu)
-    ok(nov == [f'dia 10 Fatura {CARTAO} R$ 900,00 · venceu 10/11 · {INTER} Pagar'], f'novembro: só a fatura que vence em novembro ({nov})')
+    ok(nov == [f'dia 10 Fatura {CARTAO} R$ 900,00 venceu 10/11 {INTER} Pagar'], f'novembro: só a fatura que vence em novembro ({nov})')
     ok(edu.query_selector('.avisos') is None, 'novembro: a fatura está na lista e não se repete num aviso')
     gastos = T(edu, '[aria-label="Entrou e saiu"]') + T(edu, '[aria-label="Gastos por categoria"]')
     ok(gastos.count('R$ 540,00') >= 2 and 'R$ 1.440,00' not in gastos, 'novembro: a fatura não entra nos gastos do mês')
@@ -159,10 +160,10 @@ with sync_playwright() as pw:
     edu.click('.falta [data-acao="pagar-fatura"]'); edu.wait_for_timeout(300)
     edu.fill('.folha [data-folha="valor"]', '200,00'); edu.click('.folha [data-acao="sim"]'); esperar_salvar(edu)
     t = faltas(edu)
-    ok(t[0] == f'dia 10 Fatura {CARTAO} R$ 300,00 · venceu 10/12 · R$ 200,00 já pago · {INTER} Pagar', f'fatura paga em parte: mostra o que falta e quanto já foi ({t[0]})')
+    ok(t[0] == f'dia 10 Fatura {CARTAO} R$ 300,00 venceu 10/12 R$ 200,00 já pago {INTER} Pagar', f'fatura paga em parte: mostra o que falta e quanto já foi ({t[0]})')
     edu.click('[data-acao="mes"][data-delta="1"]'); edu.wait_for_timeout(300)
     t = faltas(edu)
-    ok(t == [f'dia 10 Fatura {CARTAO} R$ 900,00 · fecha 03/01 · {INTER}'], f'janeiro: a fatura aberta aparece com quando fecha, sem o Pagar ({t})')
+    ok(t == [f'dia 10 Fatura {CARTAO} R$ 900,00 fecha 03/01 {INTER}'], f'janeiro: a fatura aberta aparece com quando fecha, sem o Pagar ({t})')
     foto(edu, '05-inicio-janeiro', True)
 
     # ---------------------------------------------------- deslizar de mês

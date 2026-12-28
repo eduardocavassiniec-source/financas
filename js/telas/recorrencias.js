@@ -1,10 +1,12 @@
-// Recorrências: a lista das regras e o formulário de uma regra.
+// Recorrências: as do mês (js/telas/recorrentes-do-mes.js), a lista de todas as regras e o
+// formulário de uma regra.
 
 import { R, esc, moeda, dataBR, dataCurta, lerNumero, ICONE, iconeDaCategoria } from '../formato.js';
 import { campoValor, paraCampo } from '../valor.js';
 import { apagarRecorrencia } from '../acoes.js';
 import { fimDaRegra, quantasFaltam, camposDoFim, resumoDoFim, fimDoForm, erroDoFim, mostrarAte, mudarAte, mudarVezes, lerVezes } from '../repeticao.js';
 import { aindaAcontece, opcoesDeInicio, opsDeMudanca, opsDeEncerrar, versaoAnteriorAte } from '../mudar-recorrencia.js';
+import * as DoMes from './recorrentes-do-mes.js';
 import { topoVolta, tresDeQuem, nadaAqui, opcoesSelect, listaDeContas } from './comum.js';
 
 export const formulario = false;
@@ -125,8 +127,9 @@ export function render(app) {
     if (!app.formRec || app.formRec._para !== app.partes[0]) { abrirForm(app, app.partes[0] || 'nova'); app.formRec._para = app.partes[0]; }
     return formulario_(app);
   }
-  return `<div class="tela sem-barra">${topoVolta('Recorrências', 'mais', '<button class="botao-texto" data-acao="nova">Nova</button>')}
-    <p class="explica">Na conta, cada mês fica previsto até alguém confirmar. No cartão, entra sozinha na data. Para mudar só um mês, toque no lançamento dele.</p>
+  if (app.partes[0] !== 'todas') return DoMes.render(app);
+  return `<div class="tela sem-barra">${topoVolta('Todas as recorrências', 'recorrencias', '<button class="botao-texto" data-acao="nova">Nova</button>')}
+    <p class="explica">Na conta, cada mês fica previsto até alguém confirmar. No cartão, entra sozinha na data. Para mudar só um mês, abra esse mês na tela anterior e toque nela.</p>
     ${lista(app)}</div>`;
 }
 
@@ -228,6 +231,7 @@ function validar(app, f) {
 }
 
 export const acoes = {
+  ...DoMes.acoes,
   nova(app) { app.formRec = null; app.ir('recorrencia/nova'); },
   abrir(app, alvo) { app.formRec = null; app.ir('recorrencia/' + alvo.dataset.codigo); },
   tipo(app, alvo) { if (app.formRec.tipo === alvo.dataset.valor) return; app.formRec.tipo = alvo.dataset.valor; app.formRec.categoria = ''; deQuemDaReceita(app, app.formRec); app.redesenhar(); },

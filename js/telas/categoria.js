@@ -1,9 +1,10 @@
 // Tela da categoria: o total do mês com a média, o orçamento de cada dono
-// (dos dois, o seu e o da outra pessoa) e o detalhe por nome.
+// (dos dois, o seu e o da outra pessoa) e o detalhe por nome. Em Mercado, do mês
+// atual em diante, também o que ainda deve ser gasto até a média.
 // Ligar, mudar e desligar valem a partir do mês na tela, se ele é o atual ou
 // um futuro. Num mês passado a tela só mostra: o passado fica como estava.
 
-import { R, esc, moeda, mesCurto, lerNumero } from '../formato.js';
+import { R, esc, moeda, mesCurto, maiuscula, lerNumero } from '../formato.js';
 import { campoValor, textoDeCentavos } from '../valor.js';
 import { topoVolta, linhaMesVisao, textoDaMedia, nomeDoOrcamento, barraOrcamento, barraDupla } from './comum.js';
 import * as Dados from '../dados.js';
@@ -21,7 +22,8 @@ function totalDoMes(app, nome, c) {
   const medias = R.mediasDoMes(app.ctx, app.mes, app.visaoRegras), primeira = R.mesDaPrimeiraMedia(app.ctx);
   const sub = [];
   if (c.efetivado && c.previsto) sub.push(moeda(c.efetivado) + ' efetivado e ' + moeda(c.previsto) + ' previsto');
-  if (medias) sub.push(textoDaMedia(c.total, medias[nome] || 0));
+  if (R.previsaoPelaMedia(app.ctx, nome, app.mes, app.quemVe)) { if (!c.efetivado && c.previsto) sub.push('Tudo previsto'); }
+  else if (medias) sub.push(textoDaMedia(c.total, medias[nome] || 0));
   else if (app.mes <= app.hoje.slice(0, 7) && primeira && app.mes < primeira) sub.push('A média aparece a partir de ' + mesCurto(primeira) + ', com três meses completos.');
   return `${linhaMesVisao(app)}
     <section class="resumo" aria-label="Total da categoria"><p class="rotulo">Total no mês${app.quemVe ? ', a sua parte' : ''}</p><p class="numero medio">${moeda(c.total)}</p>${sub.map(t => `<p class="sub">${esc(t)}</p>`).join('')}</section>`;
@@ -50,6 +52,33 @@ function cartaoLigado(app, nome, s, mexe) {
     ${resta}
     ${ficamFora(app, nome, s.dono)}
     ${mexe ? `<div class="botoes"><button class="botao-borda" data-acao="mudar-limite" data-dono="${esc(s.dono)}">Mudar limite</button><button class="botao-borda" data-acao="desligar" data-dono="${esc(s.dono)}">Desligar</button></div>` : ''}
+  </section>`;
+}
+
+// De onde sai a média: os meses completos que entram nela.
+function deQuaisMeses(app, meses) {
+  const n = meses.length, ultimo = meses[n - 1], dosDois = app.quemVe ? 'a média dos dois' : 'a média', nome = m => mesCurto(m.mes);
+  if (n === 1) return `Por enquanto, ${dosDois} é o gasto de ${R.nomeDoMes(ultimo.mes).split(' de ')[0]}, o único mês completo.`;
+  if (n === 2) return `${maiuscula(dosDois)} é de ${nome(meses[0])} (${moeda(meses[0].total)}) e ${nome(ultimo)} (${moeda(ultimo.total)}).`;
+  return `${maiuscula(dosDois)} é de ${n} meses, de ${nome(meses[0])} a ${nome(ultimo)}.`;
+}
+
+// Quanto ainda deve ser gasto até a média, a média e o que ela tira do saldo.
+function cartaoPelaMedia(app, nome, c) {
+  const p = R.previsaoPelaMedia(app.ctx, nome, app.mes, app.quemVe);
+  if (!p) return '';
+  const eu = !!app.quemVe, ja = c.total - p.falta, escala = Math.max(ja + p.falta, 1), pct = v => (Math.max(0, v) / escala * 100).toFixed(2) + '%';
+  const mes = R.nomeDoMes(app.mes).split(' de ')[0];
+  const alto = p.falta ? `<p class="num orc-valor">${moeda(p.falta)} <span>${eu ? 'é a sua parte do que falta' : 'ainda a gastar em ' + esc(mes)}</span></p>`
+    : p.passou && !eu ? `<p class="num orc-valor">${moeda(p.passou)} <span>acima da média</span></p>` : `<p>${p.lancado < p.media ? 'Do que falta para a média, nada costuma ser seu.' : 'Vocês já ' + (p.passou ? 'passaram da' : 'chegaram na') + ' média.'}</p>`;
+  const barra = `<span class="barra-mes alta" role="img" aria-label="${esc(moeda(ja) + ' já lançado e ' + moeda(p.falta) + ' previsto pela média')}"><span class="ef" style="width:${pct(ja)}"></span><span class="pr" style="width:${pct(p.falta)}"></span></span>`;
+  const saldo = !p.falta || p.falta === p.doSaldo ? '' : eu ? ' O que costuma sair do VR não diminui o seu saldo previsto.'
+    : p.doSaldo ? ` Do saldo previsto, saem ${moeda(p.doSaldo)}: o resto costuma ser pago com VR.` : ' O saldo previsto não diminui, porque esse gasto costuma ser pago com VR.';
+  // Sem compra no mês, o total no alto já é a média: basta dizer de onde ela vem.
+  return `<section class="cartao" aria-label="Previsto pela média">
+    <h2>Previsto pela média</h2>
+    ${p.lancado ? alto + barra + `<div class="linha"><p class="lbl">${moeda(ja)} já ${c.previsto === p.falta ? 'gastos' : 'lançados'}</p><p class="lbl">${eu ? 'média dos dois' : 'média'} ${moeda(p.media)}</p></div>` : ''}
+    <p class="lbl">${esc(deQuaisMeses(app, p.meses) + ' Cada mês que termina entra na conta sozinho.' + saldo)}</p>
   </section>`;
 }
 
@@ -84,7 +113,7 @@ function cartaoOrcamentos(app, nome) {
 
 function cartaoPorNome(app, c) {
   const nomes = (c.nomes || []).filter(n => n.total);
-  if (!nomes.length) return `<section class="cartao"><h2>Por nome</h2><p class="vazio">Nenhum gasto nesta categoria no mês.</p></section>`;
+  if (!nomes.length) return `<section class="cartao"><h2>Por nome</h2><p class="vazio">Nenhum gasto ${c.total ? 'lançado nesta categoria ainda' : 'nesta categoria no mês'}.</p></section>`;
   const maximo = Math.max(1, ...nomes.map(n => n.total));
   return `<section class="cartao justo" aria-label="Por nome"><h2>Por nome</h2>
     ${nomes.map(n => `<button class="cat" data-acao="nome" data-nome="${esc(n.nome)}"><span>${esc(n.nome)}</span>${barraDupla(n.efetivado, n.previsto, maximo)}<span class="num">${moeda(n.total)}</span></button>`).join('')}
@@ -100,6 +129,7 @@ export function render(app) {
   return `<div class="tela sem-barra">
     ${topoVolta(nome, 'inicio', '', totalDoMes(app, nome, c))}
     ${app.linhaSituacao()}
+    ${cartaoPelaMedia(app, nome, c)}
     ${cat.tipo === 'despesa' ? cartaoOrcamentos(app, nome) : ''}
     ${cartaoPorNome(app, c)}
   </div>`;

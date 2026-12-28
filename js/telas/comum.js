@@ -1,6 +1,6 @@
 // Pedaços de tela usados em mais de um lugar.
 
-import { R, esc, moeda, ICONE, iconeDaCategoria, nomeMes, mesCurto, rotuloDeQuem, dataCurta, dataBR } from '../formato.js';
+import { R, esc, moeda, ICONE, iconeDaCategoria, nomeMes, mesCurto, rotuloDeQuem, dataBR } from '../formato.js';
 import { vezDoItem } from '../repeticao.js';
 
 export function seletorVisao(app, mini = false) {
@@ -181,7 +181,7 @@ export function opcoesSelect(lista, atual, vazio) {
 // O que a conta é, em uma palavra: conta, cartão ou VR.
 export function tipoDaConta(c) { return c.ehCartao ? 'cartão' : c.ehVR ? 'VR' : c.ehReserva ? 'reserva' : 'conta'; }
 export function doDono(dono) { return dono === 'Geovana' ? 'da Geovana' : 'do ' + dono; }
-const nomeDiz = (c, palavra) => c.nome.toLowerCase().split(/\s+/).includes(palavra.toLowerCase());
+export const nomeDiz = (c, palavra) => c.nome.toLowerCase().split(/\s+/).includes(palavra.toLowerCase());
 // Só o que o nome ainda não diz: "conta do Eduardo", "da Geovana", ou nada.
 export function complementoDaConta(c) {
   if (!c) return '';
@@ -201,18 +201,4 @@ export function listaDeContas(app, filtro, comReserva = false) {
 
 export function falhaSeVazio(lista, texto) {
   return lista.length ? lista : `<p class="vazio">${esc(texto)}</p>`;
-}
-
-// O VR de cada um, com a data do próximo crédito no título quando é a mesma: a
-// barra mostra o que resta do último, que é o que some quando o novo entra.
-// "acao" diz o que o toque faz (abrir a conta ou ir para a tela Contas).
-export function blocoVR(app, contas, acao) {
-  if (!contas.length) return '';
-  const usos = contas.map(c => ({ c, u: R.usoVR(app.ctx, c.nome) }));
-  const datas = usos.map(x => (x.u.proximo ? x.u.proximo.data : '')), juntas = datas[0] && datas.every(d => d === datas[0]);
-  return `<section class="cartao" aria-label="VR"><h2>VR${juntas ? ' até ' + dataCurta(datas[0]) : ''}</h2>
-    <div class="vrs">${usos.map(({ c, u }) => `<button class="vr-uso" ${acao(c)}>
-      <span class="lbl">${esc(contas.length > 1 && !nomeDiz(c, c.dono) ? c.nome + ' ' + doDono(c.dono) : c.nome)}</span><strong class="num">${moeda(u.saldo)}</strong>
-      <span class="barra-vr" role="img" aria-label="${u.pct}% usado"><span style="width:${u.total ? 100 - u.pct : 0}%"></span></span>
-      <span class="lbl">de ${moeda(u.total)}${!juntas && u.proximo ? ', até ' + dataCurta(u.proximo.data) : ''}</span></button>`).join('')}</div></section>`;
 }

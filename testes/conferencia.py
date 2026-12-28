@@ -186,7 +186,7 @@ with sync_playwright() as pw:
     # Confirmar o previsto atrasado (Internet) e pagar a fatura do Nubank.
     atualizar(edu)
     ir(edu, 'inicio')
-    edu.click('.falta:has-text("Internet") [data-acao="confirmar"]')
+    edu.click('.falta:has-text("Internet") .meio'); edu.click('.folha [data-acao="confirmar"]')
     edu.wait_for_selector('.folha [data-folha="valor"]')
     edu.fill('.folha [data-folha="valor"]', '119,90')
     edu.click('.folha [data-acao="sim"]')

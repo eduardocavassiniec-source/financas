@@ -409,6 +409,110 @@ test('VR em barra: o 100% é o último crédito, e o crédito conta em Receitas'
   assert.equal(reais(r.gastos.total), 135);
 });
 
+// Os créditos e os gastos de um VR em dezembro e janeiro, para os testes dos extras.
+function vrDaGeovana(abas, o = {}) {
+  const r = rec(abas, Object.assign({ nome: 'VR', tipo: 'receita', categoria: 'VR', conta: 'VR Geovana', deQuem: 'Geovana', inicio: '2026-12-01', valor: 900 }, o));
+  const entra = (data, valor, nome = 'VR', recorrencia = r.codigo) => lanc(abas, { data, tipo: 'receita', valor, conta: 'VR Geovana', nome, categoria: 'VR', deQuem: 'Geovana', recorrencia });
+  const gasta = (data, valor, nome = 'Mercado') => lanc(abas, { data, valor, conta: 'VR Geovana', nome, categoria: 'Alimentação', deQuem: 'Geovana' });
+  const uso = hoje => { const u = R.usoVR(ctx(abas, hoje), 'VR Geovana'); return { total: reais(u.total), usado: reais(u.usado), saldo: reais(u.saldo), pct: u.pct, desde: u.desde, gastos: u.gastos.map(reais), proximo: u.proximo && u.proximo.data }; };
+  return { r, entra, gasta, uso };
+}
+
+test('VR com extra: a cesta soma ao que havia, e só o VR do mês seguinte zera a sobra', () => {
+  const abas = abasBase('2026-12-01'), { r, entra, gasta, uso } = vrDaGeovana(abas);
+  entra('2026-12-01', 900);
+  entra('2026-12-01', 150, 'Vale', '');
+  gasta('2026-12-03', 200);
+  assert.deepEqual(uso('2026-12-10'), { total: 1050, usado: 200, saldo: 850, pct: 19, desde: '2026-12-01', gastos: [200], proximo: '2027-01-01' });
+  entra('2026-12-14', 350, 'Cesta', '');
+  gasta('2026-12-15', 300);
+  assert.deepEqual(uso('2026-12-20'), { total: 1400, usado: 500, saldo: 900, pct: 36, desde: '2026-12-01', gastos: [200, 300], proximo: '2027-01-01' });
+  // O saldo no passado usa a mesma regra.
+  assert.equal(reais(R.saldoDaConta(ctx(abas, '2026-12-20'), 'VR Geovana', '2026-12-14')), 1200);
+  entra('2027-01-01', 900);
+  assert.deepEqual(uso('2027-01-02'), { total: 900, usado: 0, saldo: 900, pct: 0, desde: '2027-01-01', gastos: [], proximo: '2027-02-01' });
+  // Uma regra nova ("Mudar daqui em diante") é o VR do mês do mesmo jeito.
+  r.fim = '2027-01-31';
+  const nova = rec(abas, { nome: 'VR', tipo: 'receita', categoria: 'VR', conta: 'VR Geovana', deQuem: 'Geovana', inicio: '2027-02-01', valor: 1000, anterior: r.codigo });
+  entra('2027-02-01', 1000, 'VR', nova.codigo);
+  assert.equal(uso('2027-02-03').saldo, 1000);
+});
+
+test('VR com extra antes do crédito do mês: soma à sobra, que zera só no dia do VR', () => {
+  const abas = abasBase('2026-12-01'), { entra, gasta, uso } = vrDaGeovana(abas, { inicio: '2026-12-05' });
+  entra('2026-12-05', 900); gasta('2026-12-10', 700);
+  entra('2027-01-02', 100, 'Vale', '');
+  let u = uso('2027-01-03');
+  assert.deepEqual([u.total, u.saldo, u.desde, u.proximo], [1000, 300, '2026-12-05', '2027-01-05']);
+  entra('2027-01-05', 900);
+  u = uso('2027-01-05');
+  assert.deepEqual([u.total, u.saldo, u.desde], [900, 900, '2027-01-05']);
+  // Um extra lançado com data à frente não é o próximo crédito.
+  entra('2027-01-20', 80, 'Vale', '');
+  assert.equal(uso('2027-01-06').proximo, '2027-02-05');
+  // O que se repete uma vez por ano também é extra, mesmo caindo antes do VR.
+  const cesta = rec(abas, { nome: 'Cesta', tipo: 'receita', categoria: 'VR', conta: 'VR Geovana', deQuem: 'Geovana', frequencia: 'anual', inicio: '2027-02-02', valor: 350 });
+  assert.equal(uso('2027-01-31').proximo, '2027-02-05');
+  entra('2027-02-02', 350, 'Cesta', cesta.codigo);
+  assert.deepEqual([uso('2027-02-03').saldo, uso('2027-02-03').desde], [900 + 80 + 350, '2027-01-05']);
+});
+
+test('VR lançado à mão, sem recorrência: o primeiro crédito de cada mês zera, e o outro soma', () => {
+  const abas = abasBase('2026-12-01');
+  const entra = (data, valor) => lanc(abas, { data, tipo: 'receita', valor, conta: 'VR Eduardo', nome: 'VR', categoria: 'VR', deQuem: 'Eduardo' });
+  const saldo = hoje => reais(R.saldoVR(ctx(abas, hoje), 'VR Eduardo').saldo);
+  assert.equal(saldo('2026-12-02'), 150);
+  entra('2026-12-03', 600); entra('2026-12-20', 200);
+  lanc(abas, { data: '2026-12-10', valor: 90, conta: 'VR Eduardo', nome: 'Mercado', categoria: 'Alimentação', deQuem: 'Eduardo' });
+  assert.equal(saldo('2026-12-31'), 710);
+  entra('2027-01-04', 600);
+  assert.equal(saldo('2027-01-04'), 600);
+  // O crédito já lançado para fevereiro é o próximo.
+  entra('2027-02-03', 600);
+  assert.equal(R.proximoCreditoVR(ctx(abas, '2027-01-04'), 'VR Eduardo').data, '2027-02-03');
+});
+
+test('gastos do VR para a barra: um pedaço por gasto, e o estorno desconta do último', () => {
+  const abas = abasBase('2026-12-01'), { entra, gasta, uso } = vrDaGeovana(abas);
+  entra('2026-12-01', 900);
+  gasta('2026-12-09', 40); gasta('2026-12-02', 300); gasta('2026-12-05', 60.5);
+  assert.deepEqual(uso('2026-12-10').gastos, [300, 60.5, 40]);
+  gasta('2026-12-11', -70, 'Estorno');
+  let u = uso('2026-12-12');
+  assert.deepEqual([u.gastos, u.total, u.usado, u.saldo], [[300, 30.5], 900, 330.5, 569.5]);
+  // Ajuste para menos é um pedaço comido. Para mais, passando do que foi gasto, é crédito.
+  lanc(abas, { data: '2026-12-13', tipo: 'ajuste', valor: -9.5, conta: 'VR Geovana', nome: 'Ajuste' });
+  assert.deepEqual(uso('2026-12-13').gastos, [300, 30.5, 9.5]);
+  lanc(abas, { data: '2026-12-14', tipo: 'ajuste', valor: 400, conta: 'VR Geovana', nome: 'Ajuste' });
+  u = uso('2026-12-14');
+  assert.deepEqual([u.gastos, u.total, u.usado, u.saldo], [[], 960, 0, 960]);
+  // Gastou mais do que tinha: o saldo fica negativo e a conta continua fechando.
+  gasta('2026-12-15', 1000);
+  u = uso('2026-12-15');
+  assert.deepEqual([u.gastos, u.total, u.saldo, u.pct], [[1000], 960, -40, 100]);
+});
+
+test('entradas previstas: a que entra sozinha e a já confirmada aparecem até o dia delas', () => {
+  const abas = abasBase('2026-12-01');
+  rec(abas, { nome: 'Salário', tipo: 'receita', categoria: 'Salário', conta: 'Inter Eduardo', deQuem: 'Eduardo', inicio: '2027-01-05', valor: 4000 });
+  rec(abas, { nome: 'VR', tipo: 'receita', categoria: 'VR', conta: 'VR Geovana', deQuem: 'Geovana', inicio: '2027-01-02', valor: 900, automatica: 'sim' });
+  rec(abas, { nome: 'Plano de saúde', categoria: 'Saúde', conta: 'Nubank Geovana', inicio: '2027-01-08', valor: 300, automatica: 'sim' });
+  const nomes = (hoje, mes) => R.faltaPagarReceber(ctx(abas, hoje), mes).map(i => i.nome);
+  assert.deepEqual(nomes('2026-12-20', '2027-01'), ['VR', 'Salário']);
+  assert.deepEqual(nomes('2026-12-20', '2026-12'), []);
+  assert.deepEqual(nomes('2027-01-01', '2027-01'), ['VR', 'Salário']);
+  // No dia, a que entra sozinha já entrou.
+  assert.deepEqual(nomes('2027-01-02', '2027-01'), ['Salário']);
+  // Confirmada antes da hora, com a data dela: continua na lista até o dia, sem esperar ninguém.
+  const sal = abas.recorrencias[0];
+  lanc(abas, { data: '2027-01-05', tipo: 'receita', valor: 4100, conta: 'Inter Eduardo', nome: 'Salário', categoria: 'Salário', deQuem: 'Eduardo', recorrencia: sal.codigo });
+  assert.deepEqual(R.faltaPagarReceber(ctx(abas, '2027-01-03'), '2027-01').map(i => [i.nome, reais(i._c), i.situacao]), [['Salário', 4100, 'efetivado']]);
+  assert.deepEqual(nomes('2027-01-05', '2027-01'), []);
+  // A soma é a mesma do que ainda não entrou no mês.
+  const c = ctx(abas, '2026-12-20'), soma = R.faltaPagarReceber(c, '2027-01').reduce((s, i) => s + i._c, 0);
+  assert.equal(soma, R.resumoDoMes(c, '2027-01', 'casal').receitas.previsto);
+});
+
 test('recorrência que entra sozinha: sem confirmação, conta na dívida e na previsão', () => {
   const abas = abasBase('2026-12-01');
   const aluguel = rec(abas, { nome: 'Aluguel', categoria: 'Moradia', conta: 'Inter Eduardo', inicio: '2026-12-03', valor: 2000, automatica: 'sim' });
@@ -1177,5 +1281,143 @@ test('parcelada inteira: em casos sorteados, as duas visões somam a do casal e 
     confereCascata(c);
     const e = R.linhaDoTempo(c, 'Eduardo').meses, g = R.linhaDoTempo(c, 'Geovana').meses;
     R.linhaDoTempo(c, null).meses.forEach((x, i) => { if (e[i] && g[i]) assert.equal(e[i].saldo + g[i].saldo, x.saldo, x.mes); });
+  }
+});
+
+/* ---------------------------------- pacote 12: Mercado previsto pela média */
+
+function comMercado(ponto) {
+  const abas = abasBase(ponto);
+  abas.categorias.push({ nome: 'Mercado', tipo: 'despesa', ativa: 'sim' });
+  return abas;
+}
+const compra = (abas, data, valor, conta = 'Inter Eduardo', deQuem = 'Casal') => lanc(abas, { data, valor, conta, deQuem, nome: 'Supermercado', categoria: 'Mercado' });
+const previsto = (c, mes, pessoa = null) => R.previsaoPelaMedia(c, 'Mercado', mes, pessoa);
+
+test('previsão pela média: só os meses completos, e cada compra do mês desconta', () => {
+  const abas = comMercado('2026-10-01');
+  compra(abas, '2026-10-08', 900); compra(abas, '2026-11-05', 700); compra(abas, '2026-11-20', 400);
+  compra(abas, '2026-12-03', 300);
+  const c = ctx(abas, '2026-12-10');
+  // Média de 900 e 1100. Dezembro está em andamento e não entra nela.
+  assert.deepEqual(previsto(c, '2026-12').meses.map(m => [m.mes, reais(m.total)]), [['2026-10', 900], ['2026-11', 1100]]);
+  assert.deepEqual([reais(previsto(c, '2026-12').media), reais(previsto(c, '2026-12').falta), reais(previsto(c, '2027-01').falta)], [1000, 700, 1000]);
+  const dez = R.resumoDoMes(c, '2026-12', 'casal'), merc = dez.categorias.find(x => x.nome === 'Mercado');
+  assert.deepEqual([reais(merc.efetivado), reais(merc.previsto), reais(merc.total), reais(dez.gastos.total)], [300, 700, 1000, 1000]);
+  assert.equal(reais(R.resumoDoMes(c, '2027-01', 'casal').gastos.previsto), 1000);
+  // Mês que passou mostra só o que foi gasto.
+  assert.equal(previsto(c, '2026-11'), null);
+  assert.equal(reais(R.resumoDoMes(c, '2026-11', 'casal').gastos.total), 1100);
+  // Virou o mês: dezembro entra na média sozinho.
+  assert.equal(reais(previsto(ctx(abas, '2027-01-01'), '2027-01').media), 766.67);
+});
+
+test('previsão pela média: passou da média, compra já prevista e estorno', () => {
+  const abas = comMercado('2026-11-01');
+  compra(abas, '2026-11-05', 1100); compra(abas, '2026-11-06', -100);
+  rec(abas, { nome: 'Feira', categoria: 'Mercado', conta: 'Inter Eduardo', inicio: '2026-12-20', valor: 200 });
+  compra(abas, '2026-12-02', 500);
+  const c = ctx(abas, '2026-12-10');
+  // A feira que ainda vem já está prevista: não soma duas vezes.
+  assert.deepEqual([reais(previsto(c, '2026-12').media), reais(previsto(c, '2026-12').falta), reais(previsto(c, '2027-01').falta)], [1000, 300, 800]);
+  assert.equal(reais(R.resumoDoMes(c, '2027-01', 'casal').gastos.total), 1000);
+  compra(abas, '2026-12-09', 450);
+  const p = previsto(ctx(abas, '2026-12-10'), '2026-12');
+  assert.deepEqual([p.falta, p.doSaldo, reais(p.passou)], [0, 0, 150]);
+});
+
+test('previsão pela média: até 12 meses, a partir do primeiro com gasto', () => {
+  const abas = comMercado('2026-01-01');
+  for (let k = 0; k < 14; k++) compra(abas, R.somaMesesAoMes('2026-04', k) + '-10', 100 * (k + 1));
+  // Janeiro a março, sem Mercado, não puxam a média para baixo.
+  assert.deepEqual([previsto(ctx(abas, '2026-06-15'), '2026-06').meses.length, reais(previsto(ctx(abas, '2026-06-15'), '2026-06').media)], [2, 150]);
+  const p = previsto(ctx(abas, '2027-06-15'), '2027-06');
+  assert.deepEqual([p.meses.length, p.meses[0].mes, p.meses[11].mes, reais(p.media)], [12, '2026-06', '2027-05', 850]);
+  // Um mês sem Mercado no meio conta como zero.
+  const falha = comMercado('2026-09-01');
+  compra(falha, '2026-09-10', 300); compra(falha, '2026-11-10', 300);
+  assert.equal(reais(previsto(ctx(falha, '2026-12-10'), '2026-12').media), 200);
+});
+
+test('previsão pela média: sem mês completo, sem a categoria ou com ela arquivada, nada muda', () => {
+  const novo = comMercado('2026-12-01');
+  compra(novo, '2026-12-05', 300);
+  assert.equal(previsto(ctx(novo, '2026-12-10'), '2027-01'), null);
+  assert.equal(R.saidaPelaMedia(ctx(novo, '2026-12-10'), '2027-01', null), 0);
+  // O mês do ponto de partida só conta quando começa no dia 1.
+  const meio = comMercado('2026-11-15');
+  compra(meio, '2026-11-20', 300);
+  assert.equal(previsto(ctx(meio, '2026-12-10'), '2026-12'), null);
+  assert.equal(previsto(ctx(abasBase('2026-11-01'), '2026-12-10'), '2026-12'), null);
+  const guardada = comMercado('2026-11-01');
+  compra(guardada, '2026-11-20', 300);
+  guardada.categorias[guardada.categorias.length - 1].ativa = 'não';
+  assert.equal(previsto(ctx(guardada, '2026-12-10'), '2026-12'), null);
+  const outra = abasBase('2026-11-01');
+  lanc(outra, { data: '2026-11-20', valor: 300, conta: 'Inter Eduardo', categoria: 'Lazer' });
+  assert.equal(R.previsaoPelaMedia(ctx(outra, '2026-12-10'), 'Lazer', '2026-12', null), null);
+});
+
+test('previsão pela média: do saldo sai só a parte que não costuma ser paga com VR', () => {
+  const abas = comMercado('2026-11-01');
+  compra(abas, '2026-11-05', 800, 'VR Geovana'); compra(abas, '2026-11-12', 150, 'Inter Eduardo'); compra(abas, '2026-11-20', 50, 'C6 Geovana');
+  compra(abas, '2026-12-05', 400, 'VR Geovana');
+  const c = ctx(abas, '2026-12-10');
+  assert.deepEqual([reais(previsto(c, '2026-12').falta), reais(previsto(c, '2026-12').doSaldo), reais(previsto(c, '2027-01').doSaldo)], [600, 120, 200]);
+  // Nos gastos do mês, o Mercado aparece inteiro.
+  assert.equal(reais(R.resumoDoMes(c, '2027-01', 'casal').gastos.total), 1000);
+  const contas = m => R.saldoNoFimDoMes(c, 'Inter Eduardo', m) + R.saldoNoFimDoMes(c, 'Nubank Geovana', m);
+  assert.equal(R.saldoPrevisto(c, '2026-12', null), contas('2026-12') - 12000);
+  assert.equal(R.saldoPrevisto(c, '2027-01', null), contas('2027-01') - 32000);
+  // Cada um: o Eduardo paga a metade dele do que o VR dela cobre, e ela recebe essa metade.
+  assert.deepEqual(['Eduardo', 'Geovana'].map(q => reais(previsto(c, '2027-01', q).falta)), [500, 500]);
+  assert.deepEqual(['Eduardo', 'Geovana'].map(q => reais(previsto(c, '2027-01', q).doSaldo)), [500, -300]);
+  confereCascata(c);
+  // Tudo no VR: o saldo não muda.
+  const so = comMercado('2026-11-01');
+  compra(so, '2026-11-05', 800, 'VR Geovana');
+  assert.equal(R.saidaPelaMedia(ctx(so, '2026-12-10'), '2027-01', null), 0);
+});
+
+test('previsão pela média: com orçamento ligado, o que falta não sai duas vezes do saldo', () => {
+  const abas = comMercado('2026-11-01');
+  compra(abas, '2026-11-05', 1000);
+  orc(abas, { categoria: 'Mercado', dono: 'Casal', limite: 1500 });
+  orc(abas, { categoria: 'Lazer', dono: 'Casal', limite: 200 });
+  const c = ctx(abas, '2026-12-10');
+  assert.deepEqual([reais(R.saidaDosOrcamentos(c, '2026-12', null)), reais(R.saidaPelaMedia(c, '2026-12', null))], [200, 1000]);
+  assert.equal(reais(R.orcamentosDoMes(c, '2026-12').find(s => s.categoria === 'Mercado').total), 0);
+  // Sem média ainda, vale o orçamento, como nas outras categorias.
+  const novo = comMercado('2026-12-01');
+  orc(novo, { categoria: 'Mercado', dono: 'Casal', limite: 1500 });
+  assert.equal(reais(R.saidaDosOrcamentos(ctx(novo, '2026-12-10'), '2026-12', null)), 1500);
+});
+
+test('previsão pela média: em casos sorteados, as duas visões somam a do casal e a cascata fecha', () => {
+  let semente = 11;
+  const sorte = n => { semente = (semente * 1103515245 + 12345) % 2147483648; return semente % n; };
+  const contas = ['Inter Eduardo', 'Nubank Geovana', 'VR Eduardo', 'VR Geovana', 'Nubank Eduardo', 'C6 Geovana'];
+  for (let k = 0; k < 150; k++) {
+    const abas = comMercado(R.somaMesesAoMes('2026-12', -sorte(16)) + '-01');
+    for (let j = 0; j < 2 + sorte(25); j++) {
+      const valor = (sorte(9) ? 1 : -1) * (5 + sorte(60000) / 100), data = R.somaMesesAoMes('2026-12', -sorte(5)) + '-' + String(1 + sorte(28)).padStart(2, '0');
+      if (data >= abas.config.ponto) compra(abas, data, valor, contas[sorte(6)], ['Casal', 'Casal', 'Eduardo', 'Geovana'][sorte(4)]);
+    }
+    if (sorte(2)) rec(abas, { nome: 'Feira', categoria: 'Mercado', conta: contas[sorte(6)], inicio: '2026-12-20', valor: 20 + sorte(200) });
+    lanc(abas, { data: '2027-05-10', valor: 100, conta: 'Inter Eduardo', situacao: 'previsto' });
+    const c = ctx(abas, '2026-12-15');
+    ['2026-12', '2027-01', '2027-04'].forEach(mes => {
+      const p = previsto(c, mes);
+      if (!p) return;
+      assert.ok(p.falta >= 0 && p.doSaldo >= 0 && p.doSaldo <= p.falta && (!p.falta || !p.passou), JSON.stringify(p));
+      const e = previsto(c, mes, 'Eduardo'), g = previsto(c, mes, 'Geovana');
+      assert.deepEqual([e.falta + g.falta, e.doSaldo + g.doSaldo], [p.falta, p.doSaldo]);
+      const total = v => (R.resumoDoMes(c, mes, v).categorias.find(x => x.nome === 'Mercado') || { total: 0 }).total;
+      assert.equal(total('casal'), Math.max(p.media, p.lancado));
+      assert.equal(total('Eduardo') + total('Geovana'), total('casal'));
+    });
+    confereCascata(c);
+    const e = R.linhaDoTempo(c, 'Eduardo').meses, g = R.linhaDoTempo(c, 'Geovana').meses;
+    R.linhaDoTempo(c, null).meses.forEach((x, i) => assert.equal(e[i].saldo + g[i].saldo, x.saldo, x.mes));
   }
 });

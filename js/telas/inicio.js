@@ -3,18 +3,21 @@
 // saiu e o VR.
 
 import { R, esc, moeda, ICONE, dataBR, dataCurta, maiuscula } from '../formato.js';
-import { linhaMesVisao, blocoVR, notaAntesDoPonto, barraDupla } from './comum.js';
+import { linhaMesVisao, notaAntesDoPonto, barraDupla } from './comum.js';
 import { mesAMes, deslizar } from '../meses.js';
+import { blocoVR, comerVR } from '../vr.js';
 import { vezDoItem } from '../repeticao.js';
 import * as Acoes from '../acoes.js';
 import * as Dados from '../dados.js';
+import * as DoMes from './recorrentes-do-mes.js';
 
 const soNome = mes => R.nomeDoMes(mes).split(' de ')[0];
 
 /* --------------------------------------------------- com quanto o mês fecha */
 
 // Quanto vocês devem fechar o mês (ou fecharam), com a conta da linha do tempo:
-// no mês atual e nos próximos, já sem o que falta gastar dos orçamentos e guardar.
+// no mês atual e nos próximos, já sem o que falta gastar dos orçamentos e do previsto
+// pela média, e sem o que falta guardar.
 // Embaixo, só no mês atual, o que há hoje nas contas; nos outros, a diferença
 // para o mês anterior. O VR não entra, porque não acumula.
 function saldoDoMes(app) {
@@ -123,6 +126,7 @@ const AVISOS_A_VISTA = 3;
 function avisos(app, r, naLista) {
   const mesHoje = app.hoje.slice(0, 7), linhas = [];
   if (app.mes !== mesHoje) return '';
+  linhas.push(...DoMes.avisosDeDobro(app));
   R.avisos(app.ctx, app.quemVe).filter(a => !naLista.has(a.item ? a.item.codigo : a.cartao + '|' + a.mes)).forEach(a => {
     // Aviso de fatura leva até o cartão dele, já na fatura do aviso.
     linhas.push(linhaAviso(`${esc(a.destaque)} ${esc(a.texto)}: ${valor(a.valor)}`, a.item ? `data-acao="abrir-item" data-codigo="${esc(a.item.codigo)}"`
@@ -160,30 +164,32 @@ function prazo(app, data, verbo) {
 
 function linhaFalta(app, x) {
   const atrasado = x.data < app.hoje;
-  return `<div class="falta"><button class="meio" ${x.abrir}>
+  return `<div class="falta${x.recebe ? ' entra' : ''}"><button class="meio" ${x.abrir}>
       <span class="dia${atrasado ? ' atrasado' : ''}"><small>${x.data.slice(0, 7) === app.mes ? 'dia' : esc(R.mesCurto(x.data.slice(0, 7)).split('/')[0])}</small><strong>${+x.data.slice(8)}</strong></span>
       <span class="texto"><span class="nome">${esc(x.nome)}${x.tag ? `<span class="tag">${esc(x.tag)}</span>` : ''}</span>
-        <span class="lbl quanto"><span class="num">${moeda(x.valor)}</span>${[prazo(app, x.data, x.verbo), x.nota ? `<span>${esc(x.nota)}</span>` : '', x.onde ? `<span class="onde">${esc(x.onde)}</span>` : ''].filter(Boolean).map(t => ' · ' + t).join('')}</span></span></button>
+        <span class="lbl quanto"><span class="num">${moeda(x.valor)}</span>${prazo(app, x.data, x.verbo)}${x.notas.map(n => `<span>${esc(n)}</span>`).join('')}${x.onde ? `<span class="onde">${esc(x.onde)}</span>` : ''}</span></span></button>
     ${x.botao ? `<button class="botao-borda pilula" ${x.fazer} aria-label="${esc(x.botao + ': ' + x.nome)}">${x.botao}</button>` : ''}</div>`;
 }
 
 // O que falta no mês da tela, na visão da tela: as contas que esperam
-// confirmação e as faturas, que entram no dia em que vencem.
+// confirmação, o que ainda vai entrar e as faturas, que entram no dia em que vencem.
 function oQueFalta(app) {
   const futuro = app.mes > app.hoje.slice(0, 7);
   const itens = R.faltaPagarReceber(app.ctx, app.mes).filter(it => !app.quemVe || it._dono === app.quemVe).map(it => {
     const recebe = it.tipo === 'receita', cod = `data-codigo="${esc(it.codigo)}"`;
     // O valor é o que sai ou entra na conta. Na visão Eu, a parte da pessoa vai junto quando é diferente.
     const parte = app.quemVe && (it.tipo === 'despesa' || recebe) ? (app.quemVe === 'Eduardo' ? it._e : it._g) : null;
+    // A entrada que não espera ninguém diz por que está sem botão.
+    const regra = app.ctx.recsPorCodigo[it.recorrencia], certa = it.situacao === 'previsto' ? '' : regra && regra._auto ? 'entra sozinha' : 'já confirmada';
     return { recebe, data: it.data, nome: it.nome, valor: it._c, verbo: it.planejado ? 'planejado para' : recebe ? 'recebe' : 'vence', chave: it.codigo,
       tag: it.planejado ? 'planejado' : [vezDe(app, it), it.estimado ? 'estimado' : ''].filter(Boolean).join(' · '), onde: it.conta + (it.inteiro ? ', em ' + it.parcelas + 'x' : ''),
-      nota: parte !== null && parte !== it._c ? 'sua parte ' + moeda(parte) : '',
-      abrir: `data-acao="abrir-item" ${cod}`, fazer: `data-acao="confirmar" ${cod}`, botao: futuro ? '' : recebe ? 'Recebi' : 'Paguei' };
+      notas: [certa, parte !== null && parte !== it._c ? 'sua parte ' + moeda(parte) : ''].filter(Boolean),
+      abrir: `data-acao="abrir-item" ${cod}`, fazer: `data-acao="confirmar" ${cod}`, botao: certa ? '' : recebe ? (futuro ? 'Confirmar' : 'Recebi') : futuro ? '' : 'Paguei' };
   });
   const faturas = R.faturasAPagar(app.ctx, app.mes).filter(f => !app.quemVe || f.cartao.dono === app.quemVe).map(f => {
     const dados = `data-cartao="${esc(f.cartao.nome)}" data-mes="${esc(f.mes)}"`;
     return { recebe: false, data: f.vencimento, nome: 'Fatura ' + f.cartao.nome, valor: f.restante, verbo: 'vence', chave: f.cartao.nome + '|' + f.mes,
-      tag: '', nota: f.pago ? moeda(f.pago) + ' já pago' : f.estado === 'aberta' ? 'fecha ' + dataCurta(f.fechamento) : '', onde: f.cartao.contaPaga || '',
+      tag: '', notas: f.pago ? [moeda(f.pago) + ' já pago'] : f.estado === 'aberta' ? ['fecha ' + dataCurta(f.fechamento)] : [], onde: f.cartao.contaPaga || '',
       abrir: `data-acao="ver-fatura" ${dados}`, fazer: `data-acao="pagar-fatura" ${dados}`, botao: f.estado === 'fechada' ? 'Pagar' : '' };
   });
   return itens.concat(faturas).sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
@@ -192,8 +198,6 @@ function oQueFalta(app) {
 const FALTAS_A_VISTA = 4;
 function falta(app, lista) {
   const passado = app.mes < app.hoje.slice(0, 7), futuro = app.mes > app.hoje.slice(0, 7), mes = soNome(app.mes);
-  // O que entra num mês que ainda vem está no total de Entrou e saiu e nos Lançamentos.
-  if (futuro) lista = lista.filter(x => !x.recebe);
   if (!lista.length) {
     return passado || futuro ? '' : `<section class="tudo-pago" aria-label="Falta pagar e receber">${ICONE.conferido}<p><strong>Tudo pago em ${esc(mes)}</strong><br>Nada esperando pagamento nem confirmação.</p></section>`;
   }
@@ -209,8 +213,17 @@ function falta(app, lista) {
       <div class="faltas">${vistas.map(x => linhaFalta(app, x)).join('')}</div>
       ${resto ? `<button class="botao-texto ver-mais" data-acao="falta-tudo" data-qual="${qual}">Ver as outras ${resto}</button>` : ''}</div>`;
   };
+  const paga = bloco(lista.filter(x => !x.recebe), futuro ? 'Contas de ' + esc(mes) : 'Falta pagar', 'Pagar');
+  const recebe = bloco(lista.filter(x => x.recebe), futuro ? 'Entradas de ' + esc(mes) : 'Falta receber', 'Receber');
+  // Num mês que ainda vem nada tem pressa, e o que entra vem antes, como em Entrou e saiu.
   return `<section class="cartao faltam" aria-label="Falta pagar e receber">
-    ${bloco(lista.filter(x => !x.recebe), futuro ? 'Contas de ' + esc(mes) : 'Falta pagar', 'Pagar')}${futuro ? '' : bloco(lista.filter(x => x.recebe), 'Falta receber', 'Receber')}</section>`;
+    ${futuro ? recebe + paga : paga + recebe}</section>`;
+}
+
+// Leva para as recorrências do mês, onde se vê também o que já foi confirmado.
+function recorrencias(app) {
+  const quantas = app.mes <= app.hoje.slice(0, 7) ? DoMes.quantasConfirmadas(app, app.mes, app.quemVe) : '';
+  return quantas ? `<button class="leva" data-acao="ir" data-rota="recorrencias"><span>Recorrências de ${esc(soNome(app.mes))}</span><span class="lbl">${quantas}</span><span class="chevron">${ICONE.chevron}</span></button>` : '';
 }
 
 /* --------------------------------------------------------- gastos do mês */
@@ -221,6 +234,15 @@ function linhaOrcamento(app, s) {
   const seu = s.dono === 'Casal' ? 'do orçamento de ' : 'do seu orçamento de ';
   if (!s.total) return `<span class="orc-linha">${s.dono === 'Casal' ? '' : 'seu '}orçamento de ${moeda(s.limite)}</span>`;
   return `<span class="orc-linha ${s.nivel}">${s.nivel === 'passou' ? `passou ${moeda(s.passou)} ` : s.pct + '% '}${seu}${moeda(s.limite)}</span>`;
+}
+
+// Embaixo da categoria prevista pela média, quanto do previsto vem dela, para não
+// parecer gasto lançado.
+function linhaPelaMedia(app, nome) {
+  const p = R.previsaoPelaMedia(app.ctx, nome, app.mes, app.quemVe);
+  if (!p || (!p.falta && !p.passou)) return '';
+  const texto = p.falta ? (p.lancado ? moeda(p.falta) + ' ' : '') + 'previsto pela média' : app.quemVe ? 'vocês já passaram da média' : moeda(p.passou) + ' acima da média';
+  return `<span class="orc-linha">${texto}</span>`;
 }
 
 function gastosDoMes(app, r) {
@@ -243,7 +265,7 @@ function gastosDoMes(app, r) {
     <div><div class="titulo-lado"><h2>Gastos do mês</h2><p class="num">${moeda(r.gastos.total)}</p></div>${legenda}</div>
     <div class="cats">${lista.map(c => `<button class="cat-bloco" data-acao="categoria" data-nome="${esc(c.nome)}">
         <span class="cat-nome"><span>${esc(c.nome)}</span><span class="num">${moeda(c.total)}</span></span>
-        ${barraDupla(c.efetivado, c.previsto, maximo)}${(porCategoria[c.nome] || []).map(s => linhaOrcamento(app, s)).join('')}</button>`).join('')}
+        ${barraDupla(c.efetivado, c.previsto, maximo)}${linhaPelaMedia(app, c.nome)}${(porCategoria[c.nome] || []).map(s => linhaOrcamento(app, s)).join('')}</button>`).join('')}
     </div></section>`;
 }
 
@@ -302,7 +324,7 @@ export function render(app) {
       ${acertoQueChegou(app)}
       ${mesQueFechou(app)}
       <div class="junto">${quemDeve(app)}${avisos(app, r, new Set(lista.map(x => x.chave)))}</div>
-      ${falta(app, lista)}
+      <div class="junto">${falta(app, lista)}${recorrencias(app)}</div>
       ${gastosDoMes(app, r)}
       ${entrouESaiu(app, r)}
       ${blocoVR(app, vrs, () => 'data-acao="ir" data-rota="contas"')}
@@ -310,15 +332,12 @@ export function render(app) {
   </div>`;
 }
 
-export function aoMontar(app, raiz) { deslizar(raiz); }
+export function aoMontar(app, raiz) { deslizar(raiz); comerVR(raiz); }
 
 export const acoes = {
   // Tocar numa categoria, ou num aviso de orçamento, abre a tela dela.
   categoria(app, alvo) { app.ir('categoria/' + encodeURIComponent(alvo.dataset.nome)); },
-  confirmar(app, alvo) {
-    const it = Acoes.itemPorCodigo(app, alvo.dataset.codigo);
-    if (it) Acoes.confirmar(app, it);
-  },
+  ...DoMes.acoes,
   recebi(app, alvo) {
     const l = app.ctx.linhas.find(x => x.codigo === alvo.closest('.chegou').dataset.codigo);
     if (!l || CONFIRMOU.test(l.obs)) return;

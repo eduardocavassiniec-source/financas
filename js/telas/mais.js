@@ -1,7 +1,8 @@
 // Mais: recorrências, planejados, categorias, cadastros, configurações e problemas da planilha.
 
-import { esc, ICONE, horaSP } from '../formato.js';
+import { R, esc, ICONE, horaSP } from '../formato.js';
 import { aindaAcontece } from '../mudar-recorrencia.js';
+import { quantasConfirmadas } from './recorrentes-do-mes.js';
 import * as Dados from '../dados.js';
 
 function opcao(rota, titulo, sub, acao = 'ir') {
@@ -11,6 +12,7 @@ function opcao(rota, titulo, sub, acao = 'ir') {
 export function render(app) {
   const ctx = app.ctx;
   const nRec = ctx.recs.filter(r => aindaAcontece(ctx, r)).length;
+  const mesHoje = app.hoje.slice(0, 7), confirmadas = quantasConfirmadas(app, mesHoje, app.quemVe);
   const nProb = ctx.problemas.length;
   const ponto = ctx.config.ponto;
   const nLig = ctx.planejados.filter(p => p._ligado && !p._lancado).length;
@@ -21,7 +23,7 @@ export function render(app) {
     <div class="papel">
       ${app.linhaSituacao()}
       <div class="lista opcoes">
-        ${opcao('recorrencias', 'Recorrências', nRec === 1 ? '1 ativa' : nRec + ' ativas')}
+        ${opcao('recorrencias', 'Recorrências', confirmadas ? confirmadas + ' em ' + R.nomeDoMes(mesHoje).split(' de ')[0] : nRec === 1 ? '1 ativa' : nRec + ' ativas', 'recorrencias')}
         ${opcao('planejados', 'Planejados', subPlan)}
         ${opcao('categorias', 'Categorias', ctx.listaCategorias.filter(c => c.ativa).length + ' em uso')}
         ${opcao('cadastro', 'Contas e cartões', 'cadastrar, mudar limite, arquivar')}
@@ -40,6 +42,8 @@ export function render(app) {
 }
 
 export const acoes = {
+  // Abre no mês de hoje, que é o da conta mostrada na linha.
+  recorrencias(app) { app.mes = app.hoje.slice(0, 7); app.ir('recorrencias'); },
   async releitura(app) {
     await app.atualizarPeloUsuario(() => Dados.releituraCompleta());
     app.recado(Dados.situacao.tipo === 'ok' ? 'Pronto, tudo igual à planilha.' : 'Não deu agora: ' + Dados.situacao.texto);

@@ -79,6 +79,7 @@ export function vista() {
 }
 export function temCopia() { return Object.keys(estado.servidor.categorias).length > 0; }
 export function quantasPendentes() { return estado.pendentes.length; }
+export function naFila(aba, chave) { return estado.pendentes.some(o => o.aba === aba && o.chave === chave); }
 export function linhaDoServidor(aba, chave) { return estado.servidor[aba][chave]; }
 // O script da planilha já tem a aba? Script antigo não tem a de orçamentos.
 export function scriptConhece(aba) { return S.scriptConhece(estado, aba); }

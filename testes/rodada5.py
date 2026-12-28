@@ -102,7 +102,7 @@ with sync_playwright() as pw:
     # 2. Confirmar antes do vencimento: a data é a de hoje e o saldo de hoje cai.
     antes = saldo_hoje(edu, 'Inter Eduardo')
     ir(edu, 'inicio')
-    edu.click('.falta:has-text("Aluguel") [data-acao="confirmar"]'); edu.wait_for_selector('.folha [data-folha="data"]')
+    edu.click('.falta:has-text("Aluguel") .meio'); edu.click('.folha [data-acao="confirmar"]'); edu.wait_for_timeout(300); edu.wait_for_selector('.folha [data-folha="data"]')
     folha = edu.inner_text('.folha')
     ok('Hoje, 04/12/2026' in folha and 'vence 10/12' in folha, 'confirmar o aluguel adiantado: a data vem como hoje, com o vencimento embaixo')
     edu.screenshot(path=f'{SAIDA}/03-confirmar-adiantado.png')
@@ -123,7 +123,7 @@ with sync_playwright() as pw:
     edu.click('[data-acao="mes"][data-delta="-1"]'); edu.wait_for_timeout(300)
 
     # Confirmar o atrasado: a data continua a do vencimento.
-    edu.click('.falta:has-text("Internet") [data-acao="confirmar"]'); edu.wait_for_selector('.folha [data-folha="data"]')
+    edu.click('.falta:has-text("Internet") .meio'); edu.click('.folha [data-acao="confirmar"]'); edu.wait_for_timeout(300); edu.wait_for_selector('.folha [data-folha="data"]')
     ok('01/12/2026' in edu.inner_text('.folha [data-folha="data-texto"]'), 'confirmar a Internet atrasada: a data fica 01/12')
     edu.click('.folha [data-acao="sim"]'); edu.wait_for_timeout(2000)
     net = [l for l in linhas_da_planilha('lançamentos') if l['nome'] == 'Internet']
