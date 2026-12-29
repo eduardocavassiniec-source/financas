@@ -1375,10 +1375,10 @@ test('previsão pela média: passou da média, compra já prevista e estorno', (
   rec(abas, { nome: 'Feira', categoria: 'Mercado', conta: 'Inter Eduardo', inicio: '2026-12-20', valor: 200 });
   compra(abas, '2026-12-02', 500);
   const c = ctx(abas, '2026-12-10');
-  // A feira que ainda vem já está prevista: não soma duas vezes.
-  assert.deepEqual([reais(previsto(c, '2026-12').media), reais(previsto(c, '2026-12').falta), reais(previsto(c, '2027-01').falta)], [1000, 300, 800]);
-  assert.equal(reais(R.resumoDoMes(c, '2027-01', 'casal').gastos.total), 1000);
-  compra(abas, '2026-12-09', 450);
+  // A feira é uma recorrência: já tem a previsão dela, e soma por cima da média.
+  assert.deepEqual([reais(previsto(c, '2026-12').media), reais(previsto(c, '2026-12').falta), reais(previsto(c, '2027-01').falta)], [1000, 500, 1000]);
+  assert.equal(reais(R.resumoDoMes(c, '2027-01', 'casal').gastos.total), 1200);
+  compra(abas, '2026-12-09', 650);
   const p = previsto(ctx(abas, '2026-12-10'), '2026-12');
   assert.deepEqual([p.falta, p.doSaldo, reais(p.passou)], [0, 0, 150]);
 });
@@ -1499,8 +1499,8 @@ test('previsão pela média: Transporte sem o seguro e sem as recorrências, e o
   pago('2026-11-25', 200); gasto(abas, 'Lazer', 'Uber', '2026-11-21', 500);
   gasto(abas, 'Transporte', 'Uber', '2026-12-06', 130); gasto(abas, 'Transporte', 'Seguro do carro', '2027-01-08', 258);
   const c = ctx(abas, '2026-12-10'), de = mes => R.previsaoPelaMedia(c, 'Transporte', mes, null);
-  assert.deepEqual(R.gastosPelaMedia(c, '2027-01', null).map(p => [p.nome, p.parcial, reais(p.media)]),
-    [['Alimentação', false, 400], ['Transporte', true, 440], ['Farmácia', false, 90]]);
+  assert.deepEqual(R.gastosPelaMedia(c, '2027-01', null).map(p => [p.nome, p.fora, reais(p.media)]),
+    [['Alimentação', [], 400], ['Transporte', ['seguro', 'recorrências'], 440], ['Farmácia', [], 90]]);
   assert.deepEqual([reais(de('2026-12').falta), reais(de('2026-12').ja), reais(de('2027-01').falta)], [310, 130, 440]);
   // No total da categoria entram também o seguro e a recorrência, no mês deles.
   const cat = mes => R.resumoDoMes(c, mes, 'casal').categorias.find(x => x.nome === 'Transporte');
@@ -1516,6 +1516,59 @@ test('previsão pela média: com orçamento em Transporte, quem conta no saldo �
   orc(abas, { categoria: 'Transporte', dono: 'Casal', limite: 500 });
   const c = ctx(abas, '2026-12-10');
   assert.deepEqual([reais(R.saidaDosOrcamentos(c, '2027-01', null)), reais(R.saidaPelaMedia(c, '2027-01', null))], [0, 300]);
+});
+
+/* ------------------------- pacote 18: as listas da média nas configurações */
+
+function comCachorro(config) {
+  const abas = comMedias('2026-11-01');
+  abas.categorias.push({ nome: 'Cachorro', tipo: 'despesa', ativa: 'sim' });
+  gasto(abas, 'Cachorro', 'Banho', '2026-11-11', 80); gasto(abas, 'Cachorro', 'Ração', '2026-11-20', 220);
+  gasto(abas, 'Mercado', 'Supermercado', '2026-11-05', 1000);
+  gasto(abas, 'Cachorro', 'Ração', '2027-01-10', 120);
+  return ctx(Object.assign(abas, { config: Object.assign({}, abas.config, config) }), '2026-12-10');
+}
+const previstas = c => R.gastosPelaMedia(c, '2027-01', null).map(p => [p.nome, reais(p.falta)]);
+
+test('previsão pela média: quais categorias entram vem das configurações', () => {
+  assert.deepEqual(previstas(comCachorro({})), [['Mercado', 1000]]);
+  assert.deepEqual(previstas(comCachorro({ pelaMedia: '' })), [['Mercado', 1000]]);
+  // Ligada, a categoria entra no mês e no saldo, menos o que já está lançado.
+  const c = comCachorro({ pelaMedia: 'Mercado;Cachorro ; Mercado;' });
+  assert.deepEqual(c.config.pelaMedia, ['Mercado', 'Cachorro']);
+  assert.deepEqual(previstas(c), [['Mercado', 1000], ['Cachorro', 180]]);
+  assert.equal(reais(R.resumoDoMes(c, '2027-01', 'casal').categorias.find(x => x.nome === 'Cachorro').total), 300);
+  assert.equal(reais(R.saidaPelaMedia(c, '2027-01', null) - R.saidaPelaMedia(comCachorro({}), '2027-01', null)), 180);
+  confereCascata(c);
+  // Nenhuma ligada, e um nome que não existe mais.
+  ['nenhuma', 'Nenhum', 'Gato'].forEach(v => assert.deepEqual(previstas(comCachorro({ pelaMedia: v })), []));
+});
+
+test('previsão pela média: ligar, desligar e trocar o nome mexem só na categoria', () => {
+  const troca = (v, nome, novo) => R.trocarPelaMedia(comCachorro({ pelaMedia: v }), nome, novo);
+  assert.equal(troca('', 'Cachorro', 'Cachorro'), 'Mercado; Alimentação; Transporte; Farmácia; Cachorro');
+  assert.equal(troca('Mercado; Cachorro', 'Cachorro', 'Cachorro'), 'Mercado; Cachorro');
+  assert.equal(troca('Mercado; Cachorro', 'Mercado', ''), 'Cachorro');
+  assert.equal(troca('Mercado', 'Mercado', ''), 'nenhuma');
+  assert.equal(troca('nenhuma', 'Mercado', 'Mercado'), 'Mercado');
+  assert.equal(troca('Mercado; Cachorro; Farmácia', 'Cachorro', 'Bicho'), 'Mercado; Bicho; Farmácia');
+});
+
+test('previsão pela média: os nomes que ficam fora vêm das configurações', () => {
+  const com = foraDaMedia => {
+    const abas = comMedias('2026-11-01');
+    gasto(abas, 'Transporte', 'Combustível', '2026-11-06', 300); gasto(abas, 'Transporte', 'Seguro da moto', '2026-11-08', 160);
+    gasto(abas, 'Transporte', 'SEGURO DO FUSCA', '2026-11-20', 250); gasto(abas, 'Transporte', 'Seguro do Fusca', '2027-01-20', 250);
+    return ctx(Object.assign(abas, { config: Object.assign({}, abas.config, foraDaMedia === undefined ? {} : { foraDaMedia }) }), '2026-12-10');
+  };
+  const ve = c => { const p = R.previsaoPelaMedia(c, 'Transporte', '2027-01', null); return [reais(p.media), reais(p.falta), p.fora]; };
+  assert.deepEqual(ve(com()), [300, 300, ['seguro']]);
+  // Só o do Fusca: o da moto passa a contar, e a parcela de janeiro soma por cima da média.
+  const c = com('seguro do fusca');
+  assert.deepEqual(ve(c), [460, 460, ['seguro do fusca']]);
+  assert.equal(reais(R.resumoDoMes(c, '2027-01', 'casal').categorias.find(x => x.nome === 'Transporte').total), 710);
+  assert.deepEqual(ve(com('nenhum')), [710, 460, []]);
+  confereCascata(c);
 });
 
 test('valor que varia: o mês em zero não entra na média', () => {
@@ -1623,4 +1676,120 @@ test('mês aberto: em casos sorteados, as partes somam o que entra, sai e é gua
     vezes += confereMesAberto(ctx(abas, '2026-12-15'), '2027-07');
   }
   assert.ok(vezes > 2500, vezes + ' meses');
+});
+
+/* ------------------------------------------- pacote 19: os tetos do mês */
+
+const TETOS = '2027-01: Moradia 30; Transporte 12,5; Comida VR (Mercado, Alimentação)';
+
+// Dois salários de 5.000 e 3.000, com 13º e um extra, e o VR de cada um.
+function comTetos(tetos = TETOS, config = {}) {
+  const abas = abasBase('2026-12-01');
+  abas.categorias.push({ nome: 'Mercado', tipo: 'despesa', ativa: 'sim' }, { nome: 'Cachorro', tipo: 'despesa', ativa: 'sim' });
+  const entra = o => rec(abas, Object.assign({ nome: o.categoria, tipo: 'receita', inicio: '2026-12-05' }, o));
+  entra({ categoria: 'Salário', conta: 'Inter Eduardo', deQuem: 'Eduardo', valor: 5000 });
+  entra({ categoria: 'Salário', conta: 'Nubank Geovana', deQuem: 'Geovana', valor: 3000 });
+  entra({ categoria: 'Salário', nome: '13º', conta: 'Inter Eduardo', deQuem: 'Eduardo', valor: 4000, frequencia: 'anual' });
+  entra({ categoria: 'VR', conta: 'VR Eduardo', deQuem: 'Eduardo', valor: 900 });
+  entra({ categoria: 'VR', conta: 'VR Geovana', deQuem: 'Geovana', valor: 1100 });
+  lanc(abas, { data: '2027-01-08', tipo: 'receita', valor: 700, conta: 'Inter Eduardo', categoria: 'Salário', nome: 'Férias', deQuem: 'Eduardo' });
+  Object.assign(abas.config, { tetos, guardaE: 20, guardaG: 20 }, config);
+  return abas;
+}
+const teto = (c, mes, nome) => { const l = R.tetosDoMes(c, mes).linhas.find(x => x.nome === nome); return l && [reais(l.limite), reais(l.efetivado), reais(l.previsto), l.nivel]; };
+
+test('tetos: o limite sai da receita que se repete, sem o VR, e o Resto fecha a conta', () => {
+  const t = R.tetosDoMes(ctx(comTetos(), '2027-01-10'), '2027-01');
+  assert.deepEqual([t.receita.semVR, t.receita.vr, t.receita.guardar].map(reais), [8000, 2000, 1600]);
+  assert.deepEqual([t.receita.guardarPct, t.receita.soSalario], [20, true]);
+  assert.deepEqual(t.linhas.map(l => [l.nome, l.pctTeto, reais(l.limite), l.vr, l.resto]), [
+    ['Moradia', 30, 2400, false, false], ['Transporte', 12.5, 1000, false, false], ['Comida', 0, 2000, true, false], ['Resto', 37.5, 3000, false, true]]);
+  // Os tetos, o Resto e o que é guardado somam a receita, em qualquer divisão.
+  ['Moradia 33,33; Transporte 7,77', 'Moradia 1', 'Moradia 79,99', ''].forEach(p => {
+    const c = ctx(comTetos('2027-01: ' + (p || 'Comida VR (Mercado)'), { guardaE: 17, guardaG: 23 }), '2027-01-10'), x = R.tetosDoMes(c, '2027-01');
+    assert.equal(x.linhas.filter(l => !l.vr).reduce((s, l) => s + l.limite, 0) + x.receita.guardar, x.receita.semVR, p);
+  });
+});
+
+test('tetos: a base não muda com o mês em que o salário não veio, nem com a receita que acabou', () => {
+  const abas = comTetos(), sal = abas.recorrencias[0];
+  lanc(abas, { data: '2027-01-05', tipo: 'receita', valor: 0, conta: 'Inter Eduardo', categoria: 'Salário', nome: 'Salário', deQuem: 'Eduardo', recorrencia: sal.codigo });
+  rec(abas, { nome: 'Bico', tipo: 'receita', categoria: 'Salário', conta: 'Inter Eduardo', deQuem: 'Eduardo', valor: 500, inicio: '2026-12-10', fim: '2027-02-10' });
+  rec(abas, { nome: 'Aluguel da garagem', tipo: 'receita', categoria: 'Extra', conta: 'Inter Eduardo', deQuem: 'Casal', valor: 300, inicio: '2027-04-10' });
+  abas.categorias.push({ nome: 'Extra', tipo: 'receita', ativa: 'sim' });
+  const c = ctx(abas, '2027-01-10'), base = m => { const r = R.receitaDeTodoMes(c, m); return [reais(r.semVR), r.soSalario]; };
+  assert.deepEqual(['2027-01', '2027-02', '2027-03', '2027-04'].map(base), [[8500, true], [8500, true], [8000, true], [8300, false]]);
+});
+
+test('tetos: somam os gastos dos dois, de qualquer conta, e avisam em 80% e quando passa', () => {
+  const abas = comTetos();
+  rec(abas, { nome: 'Condomínio', categoria: 'Moradia', conta: 'Inter Eduardo', inicio: '2026-12-20', valor: 900 });
+  gasto(abas, 'Moradia', 'Luz', '2027-01-04', 150, 'Nubank Geovana', 'Geovana');
+  gasto(abas, 'Moradia', 'Conserto', '2027-01-06', 250, 'Nubank Eduardo', 'Eduardo');
+  gasto(abas, 'Mercado', 'Feira', '2027-01-05', 300, 'VR Geovana'); gasto(abas, 'Alimentação', 'Almoço', '2027-01-05', 100);
+  gasto(abas, 'Cachorro', 'Ração', '2027-01-07', 120); gasto(abas, 'Lazer', 'Cinema', '2027-01-07', 80); gasto(abas, 'Lazer', 'Cinema', '2027-02-07', 80);
+  lanc(abas, { data: '2027-01-07', tipo: 'transferência', valor: 500, conta: 'Inter Eduardo', destino: 'Nubank Geovana', nome: 'Pix' });
+  const c = ctx(abas, '2027-01-10');
+  assert.deepEqual(teto(c, '2027-01', 'Moradia'), [2400, 400, 900, 'ok']);
+  assert.deepEqual(teto(c, '2027-01', 'Comida'), [2000, 400, 0, 'ok']);
+  assert.deepEqual(teto(c, '2027-01', 'Resto'), [3000, 200, 0, 'ok']);
+  assert.deepEqual(R.tetosDoMes(c, '2027-01').linhas.map(l => l.categorias.map(x => [x.nome, reais(x.total)])), [
+    [['Moradia', 1300]], [['Transporte', 0]], [['Mercado', 300], ['Alimentação', 100]], [['Cachorro', 120], ['Lazer', 80]]]);
+  // Tudo o que é gasto no mês está em algum teto ou no Resto.
+  assert.equal(R.tetosDoMes(c, '2027-01').linhas.reduce((s, l) => s + l.total, 0), R.resumoDoMes(c, '2027-01', 'casal').gastos.total);
+  // 799,99, 800, 1.000 e 1.000,01 de 1.000.
+  [[799.99, 'ok'], [800, 'perto'], [1000, 'perto'], [1000.01, 'passou']].forEach(([v, nivel]) => {
+    const a = comTetos(); gasto(a, 'Transporte', 'Oficina', '2027-01-04', v);
+    const l = R.tetosDoMes(ctx(a, '2027-01-10'), '2027-01').linhas[1];
+    assert.deepEqual([l.nivel, reais(l.falta), reais(l.passou)], [nivel, v > 1000 ? 0 : reais(100000 - Math.round(v * 100)), v > 1000 ? 0.01 : 0]);
+  });
+  // O saldo previsto é o mesmo, com e sem teto.
+  assert.deepEqual(meses(R.linhaDoTempo(c, null)), meses(R.linhaDoTempo(ctx(Object.assign(abas, { config: Object.assign({}, abas.config, { tetos: '' }) }), '2027-01-10'), null)));
+});
+
+test('tetos: cada parte vale do mês dela em diante, e mudar não mexe nos meses anteriores', () => {
+  const com = v => ctx(comTetos(v), '2027-01-10'), so = (c, m) => { const t = R.tetosDoMes(c, m); return t && t.linhas[0].pctTeto; };
+  const c = com('2027-04: Moradia 25 | 2027-01: Moradia 30');
+  assert.deepEqual(['2026-12', '2027-01', '2027-03', '2027-04', '2028-01'].map(m => so(c, m)), [null, 30, 30, 25, 25]);
+  const novo = [{ nome: 'Moradia', vr: false, pct: 28.5, categorias: ['Moradia'] }], troca = (v, m, g) => R.trocarTetos(com(v), m, g);
+  assert.equal(troca('', '2027-01', novo), '2027-01: Moradia 28,5');
+  assert.equal(troca('2027-01: Moradia 30', '2027-03', novo), '2027-01: Moradia 30 | 2027-03: Moradia 28,5');
+  assert.equal(troca('2027-01: Moradia 30 | 2027-03: Moradia 28,5', '2027-03', [Object.assign({}, novo[0], { pct: 27 })]), '2027-01: Moradia 30 | 2027-03: Moradia 27');
+  // Em diante é em diante: o que estava marcado para depois sai.
+  assert.equal(troca('2027-01: Moradia 30 | 2027-03: Moradia 20', '2027-02', novo), '2027-01: Moradia 30 | 2027-02: Moradia 28,5');
+  // Igual ao que já valia: não cria uma parte à toa.
+  assert.equal(troca('2027-01: Moradia 28,5', '2027-05', novo), '2027-01: Moradia 28,5');
+  // Tirar todos vale dali em diante.
+  const nenhum = com(troca('2027-01: Moradia 30', '2027-03', []));
+  assert.deepEqual([so(nenhum, '2027-02'), so(nenhum, '2027-03')], [30, null]);
+  assert.equal(troca('', '2027-03', []), '');
+});
+
+test('tetos: o texto da planilha volta igual, com nomes difíceis, e o que não dá para ler fica de fora', () => {
+  const vai = (v, m = '2027-01') => { const c = ctx(comTetos(v), '2027-01-10'), t = R.tetosQueValem(c, m); return t && t.grupos; };
+  const dificil = [{ nome: 'Casa 2 (nova); 50%', vr: false, pct: 12.5, categorias: ['Luz, água | gás', 'Aluguel: casa'] }, { nome: 'VR', vr: true, pct: 0, categorias: ['VR 10'] }];
+  const texto = R.escreverTetos([{ desde: '2027-01', grupos: dificil }]);
+  assert.deepEqual(vai(texto), dificil);
+  assert.equal(R.escreverTetos([{ desde: '2027-01', grupos: vai(TETOS) }]), TETOS);
+  // Espaços, quebras de linha e ponto no lugar da vírgula, de quem escreveu na planilha.
+  assert.deepEqual(vai(' 2027-01 :Moradia  30 ;\n Transporte 12.5;Comida VR(Mercado,Alimentação); '), vai(TETOS));
+  // Uma categoria conta num teto só, e o grupo sem categoria não existe.
+  assert.deepEqual(vai('2027-01: Casa 30 (Moradia, Moradia); Moradia 10; Transporte 8').map(g => [g.nome, g.categorias]), [['Casa', ['Moradia']], ['Transporte', ['Transporte']]]);
+  ['', 'qualquer coisa', 'Moradia 30', '2027-13: Moradia 30', '2027-01: Moradia', '2027-01:', '|;|'].forEach(v => assert.equal(vai(v), null, v));
+});
+
+test('tetos: a categoria que muda de nome leva o teto junto, em todos os meses', () => {
+  const c = ctx(comTetos('2027-01: Moradia 30; Comida VR (Mercado, Alimentação) | 2027-04: Lar 25 (Moradia); Mercado 10'), '2027-01-10');
+  assert.equal(R.renomearNosTetos(c, 'Moradia', 'Casa'), '2027-01: Casa 30; Comida VR (Mercado, Alimentação) | 2027-04: Lar 25 (Casa); Mercado 10');
+  assert.equal(R.renomearNosTetos(c, 'Mercado', 'Feira'), '2027-01: Moradia 30; Comida VR (Feira, Alimentação) | 2027-04: Lar 25 (Moradia); Feira 10');
+  assert.equal(R.renomearNosTetos(c, 'Lazer', 'Passeio'), null);
+});
+
+test('tetos: sem receita que se repete, e com a soma acima de 100%', () => {
+  const abas = comTetos(); abas.recorrencias.length = 0; gasto(abas, 'Lazer', 'Cinema', '2027-01-07', 80);
+  const t = R.tetosDoMes(ctx(abas, '2027-01-10'), '2027-01');
+  assert.deepEqual(t.linhas.map(l => [l.limite, l.nivel, l.pct]), [[0, 'ok', 0], [0, 'ok', 0], [0, 'ok', 0], [0, 'passou', 0]]);
+  assert.equal(t.receita.guardarPct, 0);
+  const c = ctx(comTetos('2027-01: Moradia 60; Transporte 30'), '2027-01-10'), r = R.tetosDoMes(c, '2027-01');
+  assert.deepEqual([r.linhas[2].limite, r.linhas[2].pctTeto, R.restoDosTetos(r.receita, r.grupos).pct], [0, 0, -10]);
 });

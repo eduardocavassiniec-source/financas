@@ -285,7 +285,7 @@ def parte_inicio(nav):
     p.click('.aviso:has-text("Internet aparece")'); p.wait_for_timeout(350); ok('Tirar esta' in T(p, '.folha'), 'o aviso abre as duas ali mesmo'); p.click('.fundo-folha', position={'x': 10, 'y': 10}); p.wait_for_timeout(400)
     p.click('.leva'); p.wait_for_timeout(450); ok('Confirmadas em dezembro' in alto(p), 'a linha leva para as recorrências do mês')
     p.click('.topo-volta [data-acao="voltar"]'); p.wait_for_timeout(450); ok(p.query_selector('.divida') is not None, 'e voltar traz ao Início')
-    p.click('.mes-nav [data-delta="1"]'); p.wait_for_timeout(300); ok(p.query_selector('.leva') is None, 'no mês que ainda vem, a linha não aparece')
+    p.click('.mes-nav [data-delta="1"]'); p.wait_for_timeout(300); ok(p.query_selector('.leva[data-rota="recorrencias"]') is None and 'Recorrências de' not in T(p, '#app'), 'no mês que ainda vem, a linha não aparece')
     ir(p, 'mais'); ok('5 de 8 confirmadas em dezembro' in T(p, '[data-rota="recorrencias"]'), 'em Mais, a mesma conta'); p.click('[data-rota="recorrencias"]'); p.wait_for_timeout(450)
     ok('Confirmadas em dezembro' in alto(p), f'e abre em dezembro, mesmo com o Início em janeiro ({alto(p)})')
     c.close()

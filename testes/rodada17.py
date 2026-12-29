@@ -196,7 +196,7 @@ def parte_orcamento(nav):
 def parte_vazio(nav):
     limpar(); semear(novembro=False); c, p = celular(nav)
     ok(gastos(p) == 'Mercado\nR$ 300,00', f'sem mês completo com Mercado, só o que foi gasto ({gastos(p)!r})')
-    ir(p, 'categoria/Mercado'); ok(not p.query_selector('[aria-label="Previsto pela média"]'), 'e a tela da categoria não promete média')
+    ir(p, 'categoria/Mercado'); ok('A previsão aparece quando terminar o primeiro mês com gasto aqui.' in cartao(p) and 'R$' not in cartao(p), 'e a tela da categoria diz quando a média começa, sem valor')
     ir(p, 'inicio'); c.clock.set_fixed_time('2027-01-02T15:00:00Z'); hora('2027-01-02T12:00:00'); p.reload(); p.wait_for_selector('.divida'); p.wait_for_timeout(1200)
     ok(gastos(p) == 'Mercado\nR$ 300,00\nprevisto pela média', f'em janeiro, dezembro entrou na média ({gastos(p)!r})'); c.close(); hora('2026-12-23T09:00:00')
 

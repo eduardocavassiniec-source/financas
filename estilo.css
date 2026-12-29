@@ -832,3 +832,18 @@ body.atualizando-tela #app > .tela { opacity: .6; pointer-events: none; transiti
 .periodos .pilula { flex: 1; padding: 0 4px; }
 .de-ate { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .de-ate label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+
+/* Tetos */
+.teto > summary { display: flex; flex-direction: column; gap: 6px; padding: 14px 0; }
+.teto .cat-nome .lbl { font-weight: 500; }
+.teto-conta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; }
+.teto .ma-itens { padding-bottom: 8px; }
+.teto .barra-mes { height: 10px; border-radius: 5px; }
+.ma-parte.teto[open] > summary { font-weight: 400; }
+.teto-linha > .rot { display: flex; flex-direction: column; justify-content: center; overflow-wrap: anywhere; }
+.teto-nome { min-height: 48px; padding: 0; border: 0; background: transparent; text-align: left; }
+.teto-nome > span:first-child { color: var(--texto); font-weight: 600; }
+.teto-nome svg { display: inline-block; width: 15px; height: 15px; margin-left: 4px; vertical-align: -2px; color: var(--texto-2); }
+.teto-pct { display: flex; align-items: center; gap: 4px; flex: none; font-weight: 600; }
+.teto-pct input.texto { width: 74px; min-height: 44px; flex: none; padding: 8px 10px; border: 1px solid var(--placeholder); border-radius: 10px; }
+.teto-pct input.texto:focus { border-color: var(--verde); }

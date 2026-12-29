@@ -89,7 +89,7 @@ test('preparar cria as abas, os cabeçalhos, as listas e os gatilhos', () => {
   assert.equal(amb.aba('recorrências').cabecalho()[13], 'lançada até');
   assert.equal(amb.aba('recorrências').cabecalho()[14], 'entra sozinha');
   assert.equal(amb.aba('categorias').getLastRow(), 10);
-  assert.equal(amb.aba('configurações').getLastRow(), 7);
+  assert.equal(amb.aba('configurações').getLastRow(), 10);
   assert.deepEqual(amb.gatilhos.map(g => g.getHandlerFunction()).sort(), ['aoEditar', 'aoMudar', 'rotinaDaManha', 'rotinaDiaria']);
   // O vermelho das linhas com problema é pintado pelo script, sem formatação condicional.
   assert.equal(amb.aba('lançamentos').regras.length, 0);

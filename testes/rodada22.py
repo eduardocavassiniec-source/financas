@@ -158,7 +158,7 @@ def parte_transporte(nav):
     c, p = celular(nav); t = categoria(p, 'Transporte'); ok(t == 'Transporte\nR$ 340,00\nR$ 210,00 previsto pela média', f'dezembro: 130 gastos e o que falta para a média ({t!r})')
     p.click('.cat-bloco[data-nome="Transporte"]'); p.wait_for_timeout(500); t = T(p, '[aria-label="Previsto pela média"]'); foto(p, 'transporte-dezembro', True)
     ok(t.startswith('Previsto pela média\nR$ 210,00 ainda a gastar em dezembro\nR$ 130,00 já gastos\nmédia R$ 340,00'), f'a tela da categoria conta o combustível e o Uber ({t!r})')
-    ok('O seguro e as recorrências ficam fora da média.' in t, 'e diz o que fica fora')
+    ok('Fora da média: seguro.' in t, f'e diz o que fica fora ({t!r})')
     ok(cent(T(p, '.resumo .numero')) == 34000, 'e o total do alto é o da categoria inteira')
     ok('três meses completos' not in T(p, '.tela'), 'sem prometer outra média para depois')
     no_mes(p, '2027-01'); ok(categoria(p, 'Transporte') == 'Transporte\nR$ 1.240,00\nR$ 340,00 previsto pela média', f'janeiro: com o IPVA ({categoria(p, "Transporte")!r})')

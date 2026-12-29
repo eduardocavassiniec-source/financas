@@ -255,7 +255,7 @@ function linhaOrcamento(app, s) {
 function linhaPelaMedia(app, nome) {
   const p = R.previsaoPelaMedia(app.ctx, nome, app.mes, app.quemVe);
   if (!p || (!p.falta && !p.passou)) return '';
-  const texto = p.falta ? (p.lancado || p.parcial ? moeda(p.falta) + ' ' : '') + 'previsto pela média' : app.quemVe ? 'vocês já passaram da média' : moeda(p.passou) + ' acima da média';
+  const texto = p.falta ? (p.lancado || p.fora.length ? moeda(p.falta) + ' ' : '') + 'previsto pela média' : app.quemVe ? 'vocês já passaram da média' : moeda(p.passou) + ' acima da média';
   return `<span class="orc-linha">${esc(texto)}</span>`;
 }
 
@@ -281,6 +281,16 @@ function gastosDoMes(app, r) {
         <span class="cat-nome"><span>${esc(c.nome)}</span><span class="num">${moeda(c.total)}</span></span>
         ${barraDupla(c.efetivado, c.previsto, maximo)}${linhaPelaMedia(app, c.nome)}${(porCategoria[c.nome] || []).map(s => linhaOrcamento(app, s)).join('')}</button>`).join('')}
     </div></section>`;
+}
+
+// Leva para os tetos do mês, dizendo quantos estão dentro. Nos meses antes do primeiro teto,
+// não aparece.
+function tetos(app) {
+  const t = R.tetosDoMes(app.ctx, app.mes), quantos = nivel => t.linhas.filter(l => l.nivel === nivel).length;
+  if (!t && app.ctx.config.tetos.some(x => x.desde > app.mes && x.grupos.length)) return '';
+  const passou = t && quantos('passou'), perto = t && quantos('perto');
+  const como = !t ? 'nenhum ainda' : passou ? `<span class="passa-texto">${passou === 1 ? '1 passou' : passou + ' passaram'}</span>` : perto ? `<span class="perto-texto">${perto} perto do limite</span>` : 'todos dentro';
+  return `<button class="leva" data-acao="ir" data-rota="tetos"><span>Tetos de ${esc(soNome(app.mes))}</span><span class="lbl">${como}</span><span class="chevron">${ICONE.chevron}</span></button>`;
 }
 
 /* --------------------------------------------------------- entrou e saiu */
@@ -340,7 +350,7 @@ export function render(app) {
       ${mesQueFechou(app)}
       <div class="junto">${quemDeve(app)}${avisos(app, r, new Set(lista.map(x => x.chave)))}</div>
       <div class="junto">${falta(app, lista)}${recorrencias(app)}</div>
-      ${gastosDoMes(app, r)}
+      <div class="junto">${gastosDoMes(app, r)}${tetos(app)}</div>
       ${entrouESaiu(app, r)}
       ${blocoVR(app, vrs, () => 'data-acao="ir" data-rota="contas"')}
     </div>

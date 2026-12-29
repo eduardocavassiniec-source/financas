@@ -2,7 +2,8 @@
 
 import { R, esc, moeda, dataBR, lerNumero, ICONE } from '../formato.js';
 import { campoValor, paraCampo } from '../valor.js';
-import { topoVolta, nadaAqui, opcoesSelect } from './comum.js';
+import { topoVolta, nadaAqui, opcoesSelect, opConfig } from './comum.js';
+import { opPelaMedia } from './categoria.js';
 import * as Avisos from '../avisos.js';
 import * as Dados from '../dados.js';
 
@@ -47,7 +48,10 @@ function folhaCategoria(app, nome) {
         if (!novo || novo === nome) { app.fecharFolha(); return; }
         if (app.ctx.categorias[novo]) { el.querySelector('[data-folha="erro"]').textContent = 'Já existe uma categoria com esse nome.'; return; }
         app.fecharFolha();
-        app.salvar([Dados.op.renomear('categorias', nome, novo, app.grupo())], 'Categoria renomeada');
+        const g = app.grupo(), ops = [Dados.op.renomear('categorias', nome, novo, g)], tetos = R.renomearNosTetos(app.ctx, nome, novo);
+        if (app.ctx.config.pelaMedia.includes(nome)) ops.push(opPelaMedia(app, nome, novo, g));
+        if (tetos !== null) ops.push(opConfig('tetos', tetos, g));
+        app.salvar(ops, 'Categoria renomeada');
       },
       arquivar: () => {
         app.fecharFolha();

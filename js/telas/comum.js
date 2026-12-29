@@ -2,6 +2,7 @@
 
 import { R, esc, moeda, ICONE, iconeDaCategoria, nomeMes, mesCurto, rotuloDeQuem, dataBR } from '../formato.js';
 import { vezDoItem } from '../repeticao.js';
+import * as Dados from '../dados.js';
 
 export function seletorVisao(app, mini = false) {
   return `<div class="seg${mini ? ' mini' : ''}" role="group" aria-label="Visão">
@@ -75,6 +76,13 @@ export function topoVolta(titulo, padrao = 'inicio', direita = '', dentro = '') 
     <button class="icone-botao" data-acao="voltar" data-padrao="${padrao}" aria-label="Voltar">${ICONE.voltar}</button>
     <h1${direita ? '' : ' class="inteiro"'}>${esc(titulo)}</h1><span class="espaco"></span>${direita}${dentro ? `<div class="no-topo">${dentro}</div>` : ''}
   </div>`;
+}
+
+// Grava uma linha das configurações, criando a que ainda não existe na planilha.
+export function opConfig(campo, valor, g) {
+  const c = R.CONFIGS.find(x => x.campo === campo), linha = Dados.vista().configuracoes.find(l => R.mesmoRotulo(l.chave, c.rotulo));
+  const dados = { chave: linha ? linha.chave : c.rotulo, valor, explicacao: linha ? linha.explicacao : c.explicacao };
+  return linha ? Dados.op.alterar('configuracoes', linha.chave, dados, g, linha) : Dados.op.inserir('configuracoes', dados, g);
 }
 
 // "Mercado", "Mercado e Farmácia" ou "Mercado, Alimentação e Farmácia".

@@ -18,6 +18,7 @@ import * as Categoria from './telas/categoria.js';
 import * as Planejados from './telas/planejados.js';
 import * as LinhaDoTempo from './telas/linha-do-tempo.js';
 import * as MesAberto from './telas/mes-aberto.js';
+import * as Tetos from './telas/tetos.js';
 import * as Conferir from './telas/conferir.js';
 import * as Acoes from './acoes.js';
 import * as Avisos from './avisos.js';
@@ -28,7 +29,7 @@ const TELAS = {
   lancar: Lancar, editar: Lancar, recorrencias: Recorrencias, recorrencia: Recorrencias,
   categorias: Cadastros, cadastro: Cadastros, conta: Cadastros, cartao: Cadastros,
   configuracoes: Cadastros, problemas: Cadastros, ponto: Ponto, entrada: Entrada, categoria: Categoria,
-  planejados: Planejados, planejado: Planejados, 'linha-do-tempo': LinhaDoTempo, mes: MesAberto, conferir: Conferir
+  planejados: Planejados, planejado: Planejados, 'linha-do-tempo': LinhaDoTempo, mes: MesAberto, tetos: Tetos, 'tetos-mudar': Tetos, conferir: Conferir
 };
 const ABAS_DE_BAIXO = ['inicio', 'lancamentos', 'contas', 'mais'];
 
@@ -120,6 +121,7 @@ export const app = {
     if (this.rota !== 'configuracoes') this.formCfg = null;
     if (this.rota !== 'planejado') this.formPlan = null;
     if (this.rota !== 'recorrencia') this.formRec = null;
+    if (this.rota !== 'tetos-mudar') this.formTetos = null;
     if (this.rota !== 'ponto' && this.formPonto) this.formPonto.c = {};
   },
 

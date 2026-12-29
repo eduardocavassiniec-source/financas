@@ -6,7 +6,7 @@
 
 import { R, esc, moeda, mesCurto, maiuscula, lerNumero } from '../formato.js';
 import { campoValor, textoDeCentavos } from '../valor.js';
-import { topoVolta, linhaMesVisao, textoDaMedia, nomeDoOrcamento, barraOrcamento, barraDupla } from './comum.js';
+import { topoVolta, linhaMesVisao, textoDaMedia, nomeDoOrcamento, barraOrcamento, barraDupla, opConfig } from './comum.js';
 import * as Dados from '../dados.js';
 
 function nomeDaRota(app) { return app.partes[0] || ''; }
@@ -23,7 +23,7 @@ function totalDoMes(app, nome, c) {
   const sub = [];
   if (c.efetivado && c.previsto) sub.push(moeda(c.efetivado) + ' efetivado e ' + moeda(c.previsto) + ' previsto');
   const p = R.previsaoPelaMedia(app.ctx, nome, app.mes, app.quemVe);
-  if (p && !p.parcial) { if (!c.efetivado && c.previsto) sub.push('Tudo previsto'); }
+  if (p && !p.fora.length) { if (!c.efetivado && c.previsto) sub.push('Tudo previsto'); }
   else if (medias) sub.push(textoDaMedia(c.total, medias[nome] || 0));
   else if (!p && app.mes <= app.hoje.slice(0, 7) && primeira && app.mes < primeira) sub.push('A média aparece a partir de ' + mesCurto(primeira) + ', com três meses completos.');
   return `${linhaMesVisao(app)}
@@ -56,6 +56,11 @@ function cartaoLigado(app, nome, s, mexe) {
   </section>`;
 }
 
+const ligada = (app, nome) => app.ctx.config.pelaMedia.includes(nome);
+// A previsão é do mês atual em diante, e a categoria arquivada não tem.
+const temPrevisao = (app, nome) => app.mes >= app.hoje.slice(0, 7) && app.ctx.categorias[nome].ativa;
+const botaoDesligarMedia = '<button class="botao-texto" data-acao="media-desligar">Desligar a previsão</button>';
+
 // De onde sai a média: os meses completos que entram nela.
 function deQuaisMeses(app, meses) {
   const n = meses.length, ultimo = meses[n - 1], dosDois = app.quemVe ? 'a média dos dois' : 'a média', nome = m => mesCurto(m.mes);
@@ -64,11 +69,16 @@ function deQuaisMeses(app, meses) {
   return `${maiuscula(dosDois)} é de ${n} meses, de ${nome(meses[0])} a ${nome(ultimo)}.`;
 }
 
+// O que a categoria tem e não entra na média: "Fora da média: seguro e recorrências."
+function foraDaMedia(fora) {
+  return fora.length ? ' Fora da média: ' + fora.slice(0, -1).join(', ') + (fora.length > 1 ? ' e ' : '') + fora[fora.length - 1] + '.' : '';
+}
+
 // Quanto ainda deve ser gasto até a média, a média e o que ela tira do saldo.
-// Em Transporte, sem o seguro e as recorrências.
 function cartaoPelaMedia(app, nome) {
   const p = R.previsaoPelaMedia(app.ctx, nome, app.mes, app.quemVe);
-  if (!p) return '';
+  if (!p) return ligada(app, nome) && temPrevisao(app, nome) ? `<section class="cartao" aria-label="Previsto pela média"><h2>Previsto pela média</h2>
+    <p class="lbl">A previsão aparece quando terminar o primeiro mês com gasto aqui.</p>${botaoDesligarMedia}</section>` : '';
   const eu = !!app.quemVe, ja = p.ja, escala = Math.max(ja + p.falta, 1), pct = v => (Math.max(0, v) / escala * 100).toFixed(2) + '%';
   const mes = R.nomeDoMes(app.mes).split(' de ')[0];
   const alto = p.falta ? `<p class="num orc-valor">${moeda(p.falta)} <span>${eu ? 'é a sua parte do que falta' : 'ainda a gastar em ' + esc(mes)}</span></p>`
@@ -80,10 +90,18 @@ function cartaoPelaMedia(app, nome) {
   // só uma parte da categoria, o total tem mais coisas, e aí vai também o valor.
   return `<section class="cartao" aria-label="Previsto pela média">
     <h2>Previsto pela média</h2>
-    ${p.lancado || p.parcial ? alto : ''}
+    ${p.lancado || p.fora.length ? alto : ''}
     ${p.lancado ? barra + `<div class="linha"><p class="lbl">${moeda(ja)} já ${p.aVir ? 'lançados' : 'gastos'}</p><p class="lbl">${eu ? 'média dos dois' : 'média'} ${moeda(p.media)}</p></div>` : ''}
-    <p class="lbl">${esc(deQuaisMeses(app, p.meses) + (p.parcial ? ' O seguro e as recorrências ficam fora da média.' : '') + ' Cada mês que termina entra na conta sozinho.' + saldo)}</p>
+    <p class="lbl">${esc(deQuaisMeses(app, p.meses) + foraDaMedia(p.fora) + ' Cada mês que termina entra na conta sozinho.' + saldo)}</p>
+    ${botaoDesligarMedia}
   </section>`;
+}
+
+// Nas outras categorias, o convite para ligar.
+function cartaoLigarMedia(app, nome) {
+  if (ligada(app, nome) || !temPrevisao(app, nome)) return '';
+  return `<section class="cartao" aria-label="Previsão pela média"><h2>Previsão pela média</h2>
+    <div class="linha orc-desligado"><p class="lbl">Desligada: os próximos meses só contam o que já está lançado.</p><button class="botao-borda pilula" data-acao="media-ligar">Ligar</button></div></section>`;
 }
 
 function cartaoOrcamentos(app, nome) {
@@ -134,7 +152,7 @@ export function render(app) {
     ${topoVolta(nome, 'inicio', '', totalDoMes(app, nome, c))}
     ${app.linhaSituacao()}
     ${cartaoPelaMedia(app, nome)}
-    ${cat.tipo === 'despesa' ? cartaoOrcamentos(app, nome) : ''}
+    ${cat.tipo === 'despesa' ? cartaoOrcamentos(app, nome) + cartaoLigarMedia(app, nome) : ''}
     ${cartaoPorNome(app, c)}
   </div>`;
 }
@@ -209,7 +227,13 @@ function opsDesligar(app, nome, dono) {
   return ops;
 }
 
+// Quais categorias têm previsão pela média é uma linha só das configurações, dos dois.
+// Com o nome novo vazio, a categoria sai da lista; com outro nome, muda nela.
+export const opPelaMedia = (app, nome, novo, g) => opConfig('pelaMedia', R.trocarPelaMedia(app.ctx, nome, novo), g);
+
 export const acoes = {
+  'media-ligar'(app) { const nome = nomeDaRota(app); app.salvar([opPelaMedia(app, nome, nome, app.grupo())], 'Previsão ligada'); },
+  'media-desligar'(app) { app.salvar([opPelaMedia(app, nomeDaRota(app), '', app.grupo())], 'Previsão desligada'); },
   nome(app, alvo) {
     app.filtros = { categoria: nomeDaRota(app), nome: alvo.dataset.nome };
     app.ir('lancamentos');

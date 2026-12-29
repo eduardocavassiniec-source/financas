@@ -17,12 +17,12 @@ var Regras = (function () {
   // O orçamento avisa quando o gasto chega a 80% do limite.
   var AVISO_ORCAMENTO = 80;
   // Gastos que se repetem todo mês sem data nem valor certo: o app prevê cada um pela
-  // média dos meses completos, até este número de meses. O nome é o da categoria. Em
-  // Transporte ficam fora o seguro, que não se repete como o resto, e as recorrências,
-  // que já têm a previsão delas.
-  var PELA_MEDIA = [
-    { nome: 'Mercado' }, { nome: 'Alimentação' }, { nome: 'Transporte', semContar: /\bseguro\b/ }, { nome: 'Farmácia' }
-  ], MESES_DA_MEDIA = 12;
+  // média dos meses completos, até este número de meses. São categorias, e quais delas fica
+  // nas configurações: aqui estão as do começo. Ficam fora da média as recorrências, que já
+  // têm a previsão delas, e os lançamentos com um destes textos no nome, também das
+  // configurações: gastos que não se repetem como o resto.
+  var PELA_MEDIA = 'Mercado; Alimentação; Transporte; Farmácia', FORA_DA_MEDIA = 'seguro';
+  var RECORRENCIAS = 'recorrências', MESES_DA_MEDIA = 12;
   // De quem é o VR que não zera: a sobra passa para o mês seguinte, a partir do crédito
   // do mês escrito aqui. O que sobrou antes disso já foi acertado à mão, com um ajuste.
   var VR_ACUMULA = { Geovana: '2027-01' };
@@ -49,6 +49,12 @@ var Regras = (function () {
       explicacao: 'Parte das receitas dele no mês, sem o VR, que vai para a reserva. A previsão do saldo já tira esse valor. 0 desliga.' },
     { campo: 'guardaG', rotulo: 'quanto a Geovana guarda (% das receitas)', padrao: 20,
       explicacao: 'Parte das receitas dela no mês, sem o VR, que vai para a reserva. A previsão do saldo já tira esse valor. 0 desliga.' },
+    { campo: 'pelaMedia', rotulo: 'categorias previstas pela média', padrao: PELA_MEDIA,
+      explicacao: 'O gasto de cada uma nos próximos meses é a média dos meses que já terminaram. Separe com ponto e vírgula. Dá para ligar e desligar na tela da categoria.' },
+    { campo: 'foraDaMedia', rotulo: 'nomes que ficam fora da média', padrao: FORA_DA_MEDIA,
+      explicacao: 'O lançamento que tem um destes textos no nome não entra na média da categoria. Separe com ponto e vírgula.' },
+    { campo: 'tetos', rotulo: 'tetos por mês (% da receita)', padrao: '',
+      explicacao: 'Quanto cada grupo de gastos pode usar da receita de todo mês, sem o VR, a partir do mês escrito. Dá para mudar no app, em Tetos.' },
     { campo: 'boasVindasGeovana', rotulo: 'mensagem de boas-vindas para a Geovana', padrao: '', soNaPlanilha: true,
       explicacao: 'Frase que aparece para a Geovana na primeira vez que ela abre o app. Pode apagar depois.' }
   ];
@@ -487,6 +493,9 @@ var Regras = (function () {
       divisaoPadrao: num(cfg.divisaoPadrao, 50),
       ponto: ehData(cfg.ponto) ? cfg.ponto : '',
       dividaInicial: num(cfg.dividaInicial, 0),
+      pelaMedia: listaDaConfig(cfg.pelaMedia, PELA_MEDIA),
+      foraDaMedia: listaDaConfig(cfg.foraDaMedia, FORA_DA_MEDIA).map(function (t) { return { texto: t, busca: semAcento(t) }; }),
+      tetos: lerTetos(cfg.tetos),
       guarda: { Eduardo: pctDeGuardar(cfg.guardaE), Geovana: pctDeGuardar(cfg.guardaG) },
       boasVindasGeovana: cfg.boasVindasGeovana === undefined || cfg.boasVindasGeovana === null ? '' : String(cfg.boasVindasGeovana)
     };
@@ -913,6 +922,110 @@ var Regras = (function () {
     }).sort(function (a, b) { return (a.nivel === 'passou' ? 0 : 1) - (b.nivel === 'passou' ? 0 : 1); });
   }
 
+  /* ------------------------------------------- tetos, em % da receita */
+
+  // "2027-01: Moradia 30; Comida VR (Mercado, Alimentação) | 2027-04: ..." Cada parte vale do
+  // mês dela até a seguinte. A porcentagem é da receita sem o VR, e "VR" no lugar dela é o
+  // grupo que tem como limite o VR do mês. Sem parênteses, o grupo é a categoria do mesmo nome.
+  // Os sinais que separam as partes, quando estão num nome, viram %3B e parecidos.
+  function guardarNome(n) { return texto(n).replace(/[%;|():,]/g, function (c) { return '%' + c.charCodeAt(0).toString(16).toUpperCase(); }); }
+  function lerNome(n) { return n.trim().replace(/%([0-9A-F]{2})/g, function (t, h) { return String.fromCharCode(parseInt(h, 16)); }); }
+
+  function lerTetos(v) {
+    return texto(v).split('|').map(function (p) {
+      var m = /^\s*(\d{4}-(?:0[1-9]|1[0-2]))\s*:([\s\S]*)$/.exec(p), usadas = {};
+      return m && { desde: m[1], grupos: m[2].split(';').map(function (g) {
+        var x = /^\s*(.+?)\s+([\d.,]+|VR)\s*(?:\((.*)\))?\s*$/.exec(g);
+        if (!x) return null;
+        // Uma categoria conta num teto só: o primeiro que fala dela.
+        var cats = (x[3] ? x[3].split(',') : [x[1]]).map(lerNome).filter(function (c) { return c && !usadas[c] && (usadas[c] = true); });
+        return { nome: lerNome(x[1]), vr: x[2] === 'VR', pct: num(x[2], 0), categorias: cats };
+      }).filter(function (g) { return g && g.categorias.length; }) };
+    }).filter(Boolean).sort(function (a, b) { return a.desde < b.desde ? -1 : 1; });
+  }
+
+  function escreverGrupos(grupos) {
+    return grupos.map(function (g) {
+      return guardarNome(g.nome) + ' ' + (g.vr ? 'VR' : String(g.pct).replace('.', ',')) + (g.categorias.length === 1 && g.categorias[0] === g.nome ? '' : ' (' + g.categorias.map(guardarNome).join(', ') + ')');
+    }).join('; ');
+  }
+  function escreverTetos(lista) { return lista.map(function (t) { return (t.desde + ': ' + escreverGrupos(t.grupos)).trim(); }).join(' | '); }
+
+  // O texto das configurações com estes tetos do mês em diante. O que valia antes dele fica.
+  function trocarTetos(ctx, mes, grupos) {
+    var antes = ctx.config.tetos.filter(function (t) { return t.desde < mes; }), ultimo = antes[antes.length - 1];
+    if (escreverGrupos(ultimo ? ultimo.grupos : []) !== escreverGrupos(grupos)) antes = antes.concat({ desde: mes, grupos: grupos });
+    return escreverTetos(antes);
+  }
+
+  // A categoria mudou de nome: o texto com o nome novo, ou nada, se nenhum teto fala dela.
+  function renomearNosTetos(ctx, nome, novo) {
+    var mudou = false, lista = ctx.config.tetos.map(function (t) {
+      return { desde: t.desde, grupos: t.grupos.map(function (g) {
+        if (g.categorias.indexOf(nome) < 0) return g;
+        mudou = true;
+        return { nome: g.nome === nome ? novo : g.nome, vr: g.vr, pct: g.pct, categorias: g.categorias.map(function (c) { return c === nome ? novo : c; }) };
+      }) };
+    });
+    return mudou ? escreverTetos(lista) : null;
+  }
+
+  // O que os dois recebem todo mês: as receitas que se repetem, pelo valor de sempre. O 13º,
+  // as férias, o adiantamento e o mês que não vem não mudam os tetos.
+  function receitaDeTodoMes(ctx, mes) {
+    var res = { semVR: 0, vr: 0, guardar: 0, soSalario: true };
+    ctx.recs.forEach(function (r) {
+      if (r.tipo !== 'receita' || r.frequencia !== 'mensal' || mesDe(r.inicio) > mes || (ehData(r.fim) && mesDe(r.fim) < mes)) return;
+      var v = valorEstimado(ctx, r), p = dividir(v, r._fracE, r._dono);
+      if (r._conta.ehVR) { res.vr += v; return; }
+      res.semVR += v;
+      if (r.categoria !== 'Salário') res.soSalario = false;
+      res.guardar += Math.round(p.e * ctx.config.guarda.Eduardo / 100) + Math.round(p.g * ctx.config.guarda.Geovana / 100);
+    });
+    res.guardarPct = res.semVR ? Math.round(res.guardar / res.semVR * 10000) / 100 : 0;
+    return res;
+  }
+
+  // O que fica para o Resto, em % e em centavos, depois dos tetos e do que é guardado.
+  function restoDosTetos(receita, grupos) {
+    var r = { pct: 100 - receita.guardarPct, valor: receita.semVR - receita.guardar };
+    grupos.forEach(function (g) { if (!g.vr) { r.pct -= g.pct; r.valor -= Math.round(receita.semVR * g.pct / 100); } });
+    r.pct = Math.round(r.pct * 100) / 100;
+    return r;
+  }
+
+  // Os tetos que valem no mês. Sem nenhum: null.
+  function tetosQueValem(ctx, mes) {
+    var t = ctx.config.tetos.filter(function (x) { return x.desde <= mes; }).pop();
+    return t && t.grupos.length ? t : null;
+  }
+
+  // Os tetos do mês, com o que já está lançado em cada um, e o Resto: o que sobra da receita
+  // depois dos grupos e do que é guardado, para todas as outras categorias. Sem teto: null.
+  function tetosDoMes(ctx, mes) {
+    var t = tetosQueValem(ctx, mes);
+    if (!t) return null;
+    var rec = receitaDeTodoMes(ctx, mes), gastos = {}, usadas = {}, resto = restoDosTetos(rec, t.grupos);
+    itensDoMes(ctx, mes).forEach(function (it) {
+      if (it.tipo === 'despesa' && it._c) somar(gastos[it.categoria] = gastos[it.categoria] || somador(), statusDoItem(it, ctx.hoje), it._c);
+    });
+    function linha(nome, limite, pct, cats, tipo) {
+      var g = somador();
+      cats.forEach(function (c) { if (gastos[c]) { g.efetivado += gastos[c].efetivado; g.previsto += gastos[c].previsto; g.total += gastos[c].total; } });
+      var nivel = g.total > limite ? 'passou' : g.total > 0 && g.total * 100 >= limite * AVISO_ORCAMENTO ? 'perto' : 'ok';
+      return { nome: nome, resto: tipo === 'resto', vr: tipo === 'vr', pctTeto: pct, limite: limite, efetivado: g.efetivado, previsto: g.previsto, total: g.total, nivel: nivel,
+        pct: limite > 0 ? Math.round(g.total / limite * 100) : 0, falta: Math.max(0, limite - g.total), passou: Math.max(0, g.total - limite),
+        categorias: cats.map(function (c) { return { nome: c, total: gastos[c] ? gastos[c].total : 0 }; }).filter(function (c) { return tipo !== 'resto' || c.total; }) };
+    }
+    var linhas = t.grupos.map(function (g) {
+      g.categorias.forEach(function (c) { usadas[c] = true; });
+      return linha(g.nome, g.vr ? rec.vr : Math.round(rec.semVR * g.pct / 100), g.pct, g.categorias, g.vr ? 'vr' : '');
+    });
+    var outras = Object.keys(gastos).filter(function (c) { return !usadas[c]; }).sort(function (a, b) { return gastos[b].total - gastos[a].total; });
+    linhas.push(linha('Resto', Math.max(0, resto.valor), Math.max(0, resto.pct), outras, 'resto'));
+    return { desde: t.desde, receita: rec, grupos: t.grupos, linhas: linhas };
+  }
+
   /* -------------------------------------------- comparação com a média */
 
   // Primeiro mês inteiro dentro do app: o do ponto de partida, quando ele cai
@@ -976,35 +1089,49 @@ var Regras = (function () {
 
   function semAcento(t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
 
-  // De qual dos gastos previstos pela média é o lançamento, ou nenhum.
-  function daMedia(it) {
-    if (it.tipo !== 'despesa') return '';
-    for (var i = 0; i < PELA_MEDIA.length; i++) {
-      var g = PELA_MEDIA[i];
-      if (it.categoria === g.nome) return g.semContar && (it.recorrencia || g.semContar.test(semAcento(it.nome))) ? '' : g.nome;
-    }
-    return '';
+  function juntar(lista, novos) { (novos || []).forEach(function (n) { if (lista.indexOf(n) < 0) lista.push(n); }); return lista; }
+
+  // Por que o lançamento fica fora da média da categoria: é recorrência, ou o texto que está
+  // no nome dele. Vazio quando entra.
+  function porQueFica(ctx, it) {
+    if (it.recorrencia) return RECORRENCIAS;
+    var nome = ctx.config.foraDaMedia.length ? semAcento(it.nome) : '';
+    return (ctx.config.foraDaMedia.filter(function (f) { return nome.indexOf(f.busca) >= 0; })[0] || { texto: '' }).texto;
+  }
+
+  // Uma lista das configurações, separada por ponto e vírgula. "nenhuma" é a lista vazia:
+  // a linha em branco vale o padrão.
+  function listaDaConfig(v, padrao) {
+    var t = texto(v) || padrao;
+    return /^nenhuma?$/i.test(t) ? [] : t.split(';').map(function (n) { return n.trim(); }).filter(function (n, i, l) { return n && l.indexOf(n) === i; });
+  }
+
+  // O texto das configurações com uma categoria a mais, a menos ou com outro nome.
+  function trocarPelaMedia(ctx, nome, novo) {
+    var l = ctx.config.pelaMedia, tem = l.indexOf(nome) >= 0;
+    return (tem ? l.map(function (n) { return n === nome ? novo : n; }) : l.concat(novo)).filter(Boolean).join('; ') || 'nenhuma';
   }
 
   // Quanto há em cada um deles num mês: o total, a parte de cada pessoa e o que tira do
-  // saldo. O que a conta ou o cartão pagam tira de cada um a parte dele; o que o VR de um
+  // saldo. "fora" diz, por categoria, o que não entrou nessa soma. O que a conta ou o cartão pagam tira de cada um a parte dele; o que o VR de um
   // paga não sai de conta nenhuma, mas a parte do outro volta para ele no acerto.
   function gastosDaMedia(ctx, mes) {
     ctx._gastosDaMedia = ctx._gastosDaMedia || {};
     if (ctx._gastosDaMedia[mes]) return ctx._gastosDaMedia[mes];
-    var res = {};
+    var de = {}, fora = {};
     itensDoMes(ctx, mes).forEach(function (it) {
-      var nome = daMedia(it);
-      if (!nome) return;
-      var x = res[nome] = res[nome] || { itens: 0, total: 0, parteE: 0, saldoE: 0, saldo: 0, vrE: 0, previsto: 0 };
+      var nome = it.categoria;
+      if (it.tipo !== 'despesa' || ctx.config.pelaMedia.indexOf(nome) < 0) return;
+      var motivo = porQueFica(ctx, it);
+      if (motivo) { juntar(fora[nome] = fora[nome] || [], [motivo]); return; }
+      var x = de[nome] = de[nome] || { itens: 0, total: 0, parteE: 0, saldoE: 0, saldo: 0, vrE: 0, previsto: 0 };
       x.itens++; x.total += it._c; x.parteE += it._e;
       if (statusDoItem(it, ctx.hoje) === 'previsto') x.previsto += it._c;
       if (!it._ehVR) { x.saldo += it._c; x.saldoE += it._e; }
       else if (it._dono === 'Eduardo') { x.saldoE -= it._g; x.vrE += it._c; }
       else x.saldoE += it._e;
     });
-    ctx._gastosDaMedia[mes] = res;
-    return res;
+    return (ctx._gastosDaMedia[mes] = { de: de, fora: fora });
   }
 
   // A média de um deles: os meses completos, até 12, do mais antigo ao mais novo, a partir
@@ -1013,16 +1140,17 @@ var Regras = (function () {
   function mediaDoGasto(ctx, nome) {
     ctx._mediaDoGasto = ctx._mediaDoGasto || {};
     if (ctx._mediaDoGasto[nome] !== undefined) return ctx._mediaDoGasto[nome];
-    var primeiro = primeiroMesCompleto(ctx), meses = [], soma = { total: 0, parteE: 0, saldoE: 0, saldo: 0, vrE: 0 };
+    var primeiro = primeiroMesCompleto(ctx), meses = [], fora = [], soma = { total: 0, parteE: 0, saldoE: 0, saldo: 0, vrE: 0 };
     for (var m = somaMesesAoMes(mesDe(ctx.hoje), -1); primeiro && m >= primeiro && meses.length < MESES_DA_MEDIA; m = somaMesesAoMes(m, -1)) {
-      meses.unshift({ mes: m, x: gastosDaMedia(ctx, m)[nome] });
+      var g = gastosDaMedia(ctx, m);
+      meses.unshift({ mes: m, x: g.de[nome] }); juntar(fora, g.fora[nome]);
     }
     while (meses.length && !meses[0].x) meses.shift();
     meses.forEach(function (m) { if (m.x) Object.keys(soma).forEach(function (k) { soma[k] += m.x[k]; }); });
     var res = null;
     if (soma.total > 0) {
       res = {
-        media: Math.round(soma.total / meses.length), meses: meses.map(function (m) { return { mes: m.mes, total: m.x ? m.x.total : 0 }; }),
+        fora: fora, media: Math.round(soma.total / meses.length), meses: meses.map(function (m) { return { mes: m.mes, total: m.x ? m.x.total : 0 }; }),
         parteE: soma.parteE / soma.total, saldoE: soma.saldoE / soma.total, saldo: Math.min(1, Math.max(0, soma.saldo / soma.total)),
         vrE: Math.min(1, Math.max(0, soma.vrE / soma.total))
       };
@@ -1034,17 +1162,16 @@ var Regras = (function () {
   // Quanto ainda deve ser gasto até o mês chegar na média: cada compra lançada desconta.
   // "falta" é o gasto inteiro, "doSaldo" é o que dele sai das contas e dos cartões, e "ja"
   // é o que já foi lançado. Na visão de uma pessoa, a parte dela dos três, para as duas
-  // somarem a do casal. "parcial" diz que a categoria tem coisas que ficam fora da média.
+  // somarem a do casal. "fora" é o que a categoria tem e não entra na média.
   // Vale do mês atual em diante; sem média: null.
   function previsaoPelaMedia(ctx, nome, mes, pessoa) {
-    var g = PELA_MEDIA.filter(function (x) { return x.nome === nome; })[0];
-    if (!g || mes < mesDe(ctx.hoje)) return null;
+    if (ctx.config.pelaMedia.indexOf(nome) < 0 || mes < mesDe(ctx.hoje)) return null;
     var cat = ctx.categorias[nome], m = cat && cat.ativa && cat.tipo === 'despesa' && mediaDoGasto(ctx, nome);
     if (!m) return null;
-    var x = gastosDaMedia(ctx, mes)[nome] || { total: 0, parteE: 0, previsto: 0 };
+    var g = gastosDaMedia(ctx, mes), x = g.de[nome] || { total: 0, parteE: 0, previsto: 0 };
     var falta = Math.max(0, m.media - x.total), doSaldo = Math.round(falta * m.saldo);
     var res = {
-      nome: nome, parcial: !!g.semContar, media: m.media, meses: m.meses, lancado: x.total, ja: x.total,
+      nome: nome, fora: juntar(m.fora.slice(), g.fora[nome]), media: m.media, meses: m.meses, lancado: x.total, ja: x.total,
       aVir: x.previsto, passou: Math.max(0, x.total - m.media), falta: falta, doSaldo: doSaldo
     };
     if (PESSOAS.indexOf(pessoa) >= 0) {
@@ -1058,7 +1185,7 @@ var Regras = (function () {
 
   // Todos os que têm média, no mês e na visão pedidos.
   function gastosPelaMedia(ctx, mes, pessoa) {
-    return PELA_MEDIA.map(function (g) { return previsaoPelaMedia(ctx, g.nome, mes, pessoa); }).filter(Boolean);
+    return ctx.config.pelaMedia.map(function (nome) { return previsaoPelaMedia(ctx, nome, mes, pessoa); }).filter(Boolean);
   }
 
   // O que a previsão pela média ainda tira do saldo do mês, na visão pedida.
@@ -1931,7 +2058,8 @@ var Regras = (function () {
     mesDaPrimeiraMedia: mesDaPrimeiraMedia, temMedia: temMedia, mediasDoMes: mediasDoMes, mediaDoDono: mediaDoDono, diferencaDaMedia: diferencaDaMedia,
     problemasDoPlanejado: problemasDoPlanejado, itensDoPlanejado: itensDoPlanejado, itemDoPlanejado: itemDoPlanejado,
     planejadosQueContam: planejadosQueContam, planejadosVirtuais: planejadosVirtuais,
-    PELA_MEDIA: PELA_MEDIA, previsaoPelaMedia: previsaoPelaMedia, gastosPelaMedia: gastosPelaMedia, saidaPelaMedia: saidaPelaMedia,
+    tetosDoMes: tetosDoMes, escreverTetos: escreverTetos, tetosQueValem: tetosQueValem, trocarTetos: trocarTetos, renomearNosTetos: renomearNosTetos, receitaDeTodoMes: receitaDeTodoMes, restoDosTetos: restoDosTetos,
+    trocarPelaMedia: trocarPelaMedia, previsaoPelaMedia: previsaoPelaMedia, gastosPelaMedia: gastosPelaMedia, saidaPelaMedia: saidaPelaMedia,
     pagoComVR: pagoComVR, saidaDosOrcamentos: saidaDosOrcamentos, itensQueVaoMexerNaDivida: itensQueVaoMexerNaDivida,
     saldoPrevisto: saldoPrevisto, entraESai: entraESai, partesDoMes: partesDoMes, mesAberto: mesAberto, linhaDoTempo: linhaDoTempo,
     TIPOS_CONTA: TIPOS_CONTA, contasDoSaldo: contasDoSaldo, vaiParaReserva: vaiParaReserva, faltaGuardar: faltaGuardar,
