@@ -210,7 +210,7 @@ export function sincronizar() {
 
 // Primeira abertura: confere a chave e traz a planilha inteira.
 export async function entrar(pessoa, chave) {
-  const resp = await chamar({ acao: 'ler', grupos: {} }, chave, pessoa);
+  const resp = await chamar({ acao: 'ler', grupos: S.somasConhecidas(S.estadoVazio()) }, chave, pessoa);
   estado = S.estadoVazio();
   S.aplicarDiferenca(estado, resp.abas);
   estado.hoje = resp.hoje;
@@ -227,7 +227,7 @@ export async function entrar(pessoa, chave) {
 }
 
 export async function sair() {
-  ['chave', 'pessoa', 'avisos'].forEach(k => guardarPreferencia(k, null));
+  ['conferir:' + preferencia('pessoa'), 'chave', 'pessoa', 'avisos'].forEach(k => guardarPreferencia(k, null));
   estado = S.estadoVazio();
   cacheVista = null;
   await salvar();

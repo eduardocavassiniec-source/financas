@@ -792,3 +792,23 @@ body.atualizando-tela #app > .tela { opacity: .6; pointer-events: none; transiti
 .leva > span:first-child { flex: 1; min-width: 0; }
 .leva .lbl { font-size: 14px; font-weight: 500; }
 .leva .chevron, .leva .chevron svg { width: 18px; height: 18px; color: var(--texto-2); }
+
+/* ------------------------------------------------ Conferir com o banco */
+
+/* A linha inteira é o botão, e a pílula só diz o que ele faz. */
+.dif { width: 100%; border-width: 0 0 1px; background: transparent; text-align: left; }
+.dif .lado { display: block; font-size: 14px; overflow-wrap: anywhere; }
+.dif .lado .lbl { font-size: 14px; }
+.dif .pilula { display: flex; align-items: center; }
+.dif .fila { display: flex; gap: 10px; margin-top: 10px; }
+.conferir .titulo-lado + .lbl { margin-top: 2px; }
+.conferir .faixa-alerta a { color: inherit; font-weight: 700; }
+.resolvidos { padding-left: 0; }
+.campo > .digita { flex: 1; }
+.digita input.texto { flex: none; width: 100%; padding: 2px 0; text-overflow: ellipsis; }
+.links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 20px; margin: -6px 0; }
+/* Escolher o que é a mesma compra: a bolinha cheia é o que já foi escolhido. */
+.escolhas { display: flex; flex-direction: column; margin: -6px 0; }
+.escolhas .meio { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.escolhas .marca { flex: none; width: 24px; height: 24px; border: 2px solid var(--trilho-2); border-radius: 50%; }
+.escolhas [aria-pressed="true"] .marca { border: 7px solid var(--verde); }

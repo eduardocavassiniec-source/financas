@@ -46,6 +46,28 @@ export function novo(app, opcoes) {
   focarValor();
 }
 
+/* A tela Conferir lança com o mesmo formulário, já preenchido com o que veio do banco: mostra só
+   o que interessa numa folha e, se a pessoa quiser mudar mais coisas, abre ele inteiro. */
+export function preenchido(app, s) {
+  const f = Object.assign(formVazio(app), {
+    tipo: s.tipo, valorCent: s.valorCent, negativo: s.negativo, nome: s.nome, data: s.data, conta: s.conta, destino: s.destino, categoria: s.categoria,
+    parcelas: s.parcelas, fat1: s.fatura, deQuem: s.deQuem || 'Casal', obs: s.obs, destinoTocado: !!s.destino, tocado: { conta: true, deQuem: 'nome' }
+  });
+  if (s.fracE !== null) f.divisao = { modo: 'pct', pct: Math.round(s.fracE * 10000) / 100, parteECent: 0, frac: s.fracE };
+  // O que voltou: no cartão é estorno; na conta, dinheiro recebido de volta.
+  if (s.negativo) f[(contaObj(app, s.conta) || {}).ehCartao ? 'estorno' : 'volta'] = true;
+  return f;
+}
+export function abrir(app, f) { app.form = f; app.ir('lancar'); }
+export function oQueFalta(app, f) { return validar(app, f); }
+export function opsDoForm(app, f) { return montarOps(app, f); }
+
+// Muda de uma vez o que pede refazer as parcelas: o número delas, o valor, a data ou a fatura.
+export function opsDeRefazer(app, { codigo, modo, parcelas, valorCent, data, fatura }) {
+  const f = formDeEditar(app, codigo, modo);
+  return f ? montarOps(app, Object.assign(f, { parcelas, valorCent, data, fat1: fatura })) : [];
+}
+
 function primeiraConta(app, dono, aceitaCartao) {
   const l = listaDeContas(app, (c, ehCartao) => c.dono === dono && (aceitaCartao || !ehCartao) && !c.ehVR);
   return l.length ? l[0].valor : '';
@@ -72,8 +94,15 @@ function divisaoDasLinhas(app, linhas) {
 
 // Editar um lançamento que já existe: só ele ("linha") ou a compra inteira.
 export function editar(app, codigo, modo) {
+  const f = formDeEditar(app, codigo, modo);
+  if (!f) return;
+  app.form = f;
+  app.ir('editar/' + codigo);
+}
+
+function formDeEditar(app, codigo, modo) {
   const it = itemPorCodigo(app, codigo);
-  if (!it) return;
+  if (!it) return null;
   const f = formVazio(app);
   const valor = R.ehNumero(it.valor) ? R.cent(it.valor) : 0;
   Object.assign(f, {
@@ -99,8 +128,7 @@ export function editar(app, codigo, modo) {
     f.divisao = divisaoDasLinhas(app, parcelas.map(l => ({ conta: l.conta, deQuem: it.deQuem, _e: R.cent(l.parteE), _g: R.cent(l.valor) - R.cent(l.parteE) })));
     f.antes = fotoDaCompra(f);
   }
-  app.form = f;
-  app.ir('editar/' + codigo);
+  return f;
 }
 
 // O que, mudado na compra inteira, obriga a refazer as parcelas. O resto (nome,
@@ -501,22 +529,23 @@ function nomesParaSugerir(ctx) {
 
 function atualizarSugestoes(app, raiz) {
   const caixa = raiz.querySelector('[data-sugestoes]');
-  const f = app.form;
-  if (!caixa || !f) return;
+  if (caixa && app.form) caixa.innerHTML = sugestoesDeNome(app, app.form);
+}
+
+export function sugestoesDeNome(app, f) {
   const termo = (f.nome || '').trim().toLowerCase();
-  if (!termo || f._escolheuNome === f.nome) { caixa.innerHTML = ''; return; }
+  if (!termo || f._escolheuNome === f.nome) return '';
   const todos = nomesParaSugerir(app.ctx);
   const comeca = todos.filter(n => n.nome.toLowerCase().startsWith(termo));
   const contem = todos.filter(n => !n.nome.toLowerCase().startsWith(termo) && n.nome.toLowerCase().includes(termo));
   const lista = comeca.concat(contem).filter(n => n.nome !== f.nome).slice(0, 5);
-  caixa.innerHTML = lista.map(n => {
+  return lista.map(n => {
     const u = R.ultimoUso(app.ctx, n.nome, app.pessoa);
     return `<button data-acao="sugestao" data-nome="${esc(n.nome)}"><span>${esc(n.nome)}</span><span class="lbl">${u && f.modo === 'novo' ? esc(u.categoria + ' · ' + u.conta) : ''}</span></button>`;
   }).join('');
 }
 
-function preencherPeloNome(app, nome) {
-  const f = app.form;
+export function preencherPeloNome(app, nome, f = app.form) {
   const u = R.ultimoUso(app.ctx, nome, app.pessoa);
   f.nome = u ? u.nome : nome;
   f._escolheuNome = f.nome;
@@ -758,6 +787,7 @@ export const acoes = {
     const achados = f.juntar === undefined ? lancadosAMao(app, f) : [];
     if (achados.length) { perguntarSeFazemParte(app, f, achados); return; }
     const ops = montarOps(app, f), n = f.mudadas || 0;
+    if (f.comOBanco) ops.push(...f.comOBanco(ops));
     const mes = f.data.slice(0, 7), antes = f.tipo === 'transferência' && R.PESSOAS.map(p => R.faltaGuardar(app.ctx, mes, p));
     const recado = f.modo === 'novo' ? (parteDoOutro(app, f) && f.mandou ? 'Lançado, com o acerto' : 'Lançado') : f.modo === 'linha' && f.repete ? 'Salvo, e agora repete todo mês' : n > 1 ? 'Salvo, e ' + n + ' lançamentos mudaram junto' : 'Salvo';
     app.form = null;
@@ -891,7 +921,7 @@ function montarOps(app, f) {
       if (f.data <= app.hoje && f.data >= comecoDaConta(app, f)) {
         const l = linha(Object.assign({}, base, partes(app, f, valorCent, pagador), {
           codigo: R.novoCodigo('L'), data: f.data, valor: R.real(valorCent), situacao: 'efetivado', recorrencia: rec.codigo,
-          fatura: ehCartao ? R.faturaDaData(c, f.data) : ''
+          fatura: faturaDoForm(app, f)
         }));
         if (ehCartao || rec.automatica === 'sim') rec.lancadaAte = f.data;
         ops.push(op('inserir', 'lancamentos', l, g));
@@ -908,8 +938,7 @@ function montarOps(app, f) {
         })), g));
     }
     const l = linha(Object.assign({}, base, dm ? partes(app, f, valorCent, pagador) : {}, {
-      codigo: R.novoCodigo('L'), data: f.data, valor: R.real(valorCent), situacao: situacaoPelaData(f.data),
-      fatura: ehCartao ? R.faturaDaData(c, f.data) : ''
+      codigo: R.novoCodigo('L'), data: f.data, valor: R.real(valorCent), situacao: situacaoPelaData(f.data), fatura: faturaDoForm(app, f)
     }));
     // Dinheiro que voltou para um e a parte do outro já foi mandada: o acerto vai junto.
     const outro = f.mandou && parteDoOutro(app, f);

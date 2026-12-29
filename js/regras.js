@@ -171,7 +171,7 @@ var Regras = (function () {
   var GRUPOS_LANCAMENTOS = 256;
 
   function grupoDaChave(aba, chave) {
-    return aba === 'lancamentos' ? fnv1a(String(chave)) % GRUPOS_LANCAMENTOS : 0;
+    return aba === 'lancamentos' || aba === 'conferencia' ? fnv1a(String(chave)) % GRUPOS_LANCAMENTOS : 0;
   }
 
   function somaDoGrupo(impressoes) {

@@ -17,14 +17,15 @@
   - uma vez por dia, cria as linhas das recorrências no cartão;
   - avisa no celular de um o que o outro lançou e mexe com ele, e lembra as contas do
     dia (script/avisos.js);
-  - cria sozinho as abas de orçamentos e de planejados numa planilha que ainda não tem.
+  - toda manhã, confere com o banco de cada um o que está lançado (script/banco.js);
+  - cria sozinho as abas novas numa planilha que ainda não tem.
 */
 
 /** @OnlyCurrentDoc */
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-28.2';
+var VERSAO_DO_SCRIPT = '2026-12-29.1';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -78,9 +79,15 @@ var DEF = {
   ] },
   configuracoes: { aba: 'configurações', chave: 'chave', colunas: [
     ['chave', 'configuração', 'texto', 260], ['valor', 'valor', 'livre', 120], ['explicacao', 'explicação', 'texto', 520]
+  ] },
+  // O extrato do banco e o que cada um já resolveu nele (script/banco.js). Fica escondida, a
+  // coluna "segredo" vai cifrada para a célula, e cada celular só recebe as linhas do dono.
+  conferencia: { aba: 'conferência', chave: 'codigo', prefixo: 'D', nova: true, soDoDono: true, colunas: [
+    ['codigo', 'código', 'texto', 170], ['dono', 'dono', 'texto', 90], ['tipo', 'o que é', 'texto', 85],
+    ['conta', 'conta ou cartão', 'texto', 145], ['dados', 'dados', 'segredo', 400], ['alteradoEm', 'alterado em', 'momento', 135]
   ] }
 };
-var ORDEM_ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados', 'configuracoes'];
+var ORDEM_ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados', 'configuracoes', 'conferencia'];
 var CATEGORIAS_INICIAIS = [
   ['Moradia', 'despesa'], ['Alimentação', 'despesa'], ['Transporte', 'despesa'], ['Saúde', 'despesa'],
   ['Lazer', 'despesa'], ['Compras', 'despesa'], ['Assinaturas', 'despesa'], ['Salário', 'receita'], ['VR', 'receita']
@@ -157,6 +164,7 @@ function paraCelula(v, tipo, campo) {
     case 'livre':
       if (typeof v === 'number') return v;
       return Regras.ehData(String(v)) ? dataLocal(String(v)) : String(v);
+    case 'segredo': return fecharSegredo(v);
     default:
       // O apóstrofo segura "3/10" como texto, sem virar data.
       if (campo === 'parcela') return "'" + String(v);
@@ -228,7 +236,12 @@ function lerAba(ss, nome) {
 
 function lerTodas(ss) {
   var t = {};
-  ORDEM_ABAS.forEach(function (n) { t[n] = lerAba(ss, n); });
+  ORDEM_ABAS.forEach(function (n) {
+    if (!DEF[n].soDoDono) { t[n] = lerAba(ss, n); return; }
+    // A aba da conferência só é lida quando alguém precisa dela: o resto não fica mais lento.
+    var lida = null;
+    Object.defineProperty(t, n, { get: function () { return lida || (lida = lerAba(ss, n)); } });
+  });
   return t;
 }
 
@@ -448,12 +461,17 @@ function semInternos(l) {
   return o;
 }
 
-// Compara com as somas que o celular conhece e manda só os grupos que mudaram.
-function montarDiferenca(t, conhecidos) {
+// Compara com as somas que o celular conhece e manda só os grupos que mudaram. "quem" é a
+// pessoa do celular: a conferência com o banco vai só para o dono dela, e só para a tela que
+// já conhece essa aba.
+function montarDiferenca(t, conhecidos, quem) {
   var abas = {};
   ORDEM_ABAS.forEach(function (nome) {
-    var grupos = {};
-    t[nome].linhas.forEach(function (l) {
+    var grupos = {}, doDono = DEF[nome].soDoDono, linhasDaAba;
+    if (doDono && !(conhecidos && conhecidos[nome])) return;
+    // Quem ainda não ligou o banco não faz a aba ser lida.
+    if (doDono) linhasDaAba = ligacaoDe(quem) ? t[nome].linhas.filter(function (l) { return l.dono === quem; }) : [];
+    (linhasDaAba || t[nome].linhas).forEach(function (l) {
       var g = Regras.grupoDaChave(nome, l[DEF[nome].chave]);
       (grupos[g] = grupos[g] || []).push(l);
     });
@@ -465,7 +483,7 @@ function montarDiferenca(t, conhecidos) {
     Object.keys(todos).forEach(function (g) {
       if (somas[g] === cli[g]) return;
       trocados.push(+g);
-      (grupos[g] || []).forEach(function (l) { linhas.push(semInternos(l)); });
+      (grupos[g] || []).forEach(function (l) { linhas.push(semInternos(doDono ? abrirLinha(l) : l)); });
     });
     abas[nome] = { somas: somas, trocados: trocados, linhas: linhas };
   });
@@ -596,7 +614,7 @@ function ler(req) {
     props.setProperty('ULTIMA_ROTINA', hoje);
   }
   if (mudou) { SpreadsheetApp.flush(); versao = marcarMudanca(); t = lerTodas(ss); destacarProblemas(ss, t); }
-  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, avisos: chaveDosAvisos(), abas: montarDiferenca(t, req.grupos) };
+  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, avisos: chaveDosAvisos(), abas: montarDiferenca(t, req.grupos, req.quem) };
 }
 
 // Depois de colar um script novo: instala o gatilho que faltar, cria a coluna
@@ -687,6 +705,7 @@ function mesmoConteudo(atual, dados, def) {
     var campo = def.colunas[i][0];
     if (CAMPOS_CARIMBO.indexOf(campo) >= 0) continue;
     var a = atual[campo], b = dados[campo];
+    if (def.colunas[i][2] === 'segredo') { a = abrirSegredo(a); b = abrirSegredo(b); }
     if ((a === '' || a === undefined || a === null) && (b === '' || b === undefined || b === null)) continue;
     if (typeof a === 'number' || typeof b === 'number') { if (Math.abs(Regras.num(a, NaN) - Regras.num(b, NaN)) > 0.0001) return false; continue; }
     if (String(a).trim() !== String(b).trim()) return false;
@@ -717,6 +736,8 @@ function completarLinha(nome, dados, quem, agora, atual, t) {
     }
     if (!obj.situacao) obj.situacao = 'efetivado';
   }
+  // Pelo app, cada um só escreve nesta aba o que decidiu, e em nome próprio.
+  if (nome === 'conferencia') { obj.dono = quem; obj.tipo = 'decisão'; }
   return obj;
 }
 
@@ -724,8 +745,9 @@ function completarLinha(nome, dados, quem, agora, atual, t) {
 function renomearReferencias(ss, abaOrigem, de, para, quem, agora) {
   var alvos = abaOrigem === 'categorias'
     ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']], ['planejados', ['categoria']]]
-    : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']], ['planejados', ['conta']]];
+    : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']], ['planejados', ['conta']], ['conferencia', ['conta']]];
   alvos.forEach(function (alvo) {
+    if (DEF[alvo[0]].soDoDono && !ss.getSheetByName(DEF[alvo[0]].aba)) return;
     var t = lerAba(ss, alvo[0]), mud = [];
     t.linhas.forEach(function (l) {
       var mexeu = false;
@@ -757,6 +779,7 @@ function gravar(req) {
   var idx = {};
   ORDEM_ABAS.forEach(function (n) {
     idx[n] = {};
+    if (DEF[n].soDoDono && !(req.ops || []).some(function (op) { return op.aba === n; })) return;
     t[n].linhas.forEach(function (l) { var k = l[DEF[n].chave]; if (k !== '' && !idx[n][k]) idx[n][k] = l; });
   });
   var ordem = [], porGrupo = {};
@@ -774,6 +797,7 @@ function gravar(req) {
     var ops = porGrupo[g], prob = [];
     ops.forEach(function (op) {
       if (!DEF[op.aba]) { prob.push({ op: op, motivo: 'aba' }); return; }
+      if (op.aba === 'conferencia' && !/^D[0-9A-Z]{4,16}$/.test(op.chave)) { prob.push({ op: op, motivo: 'tipo' }); return; }
       var atual = idx[op.aba][op.chave];
       if (atual && atual._removida) atual = null;
       if (op.tipo === 'inserir') {
@@ -835,6 +859,7 @@ function gravar(req) {
 
   // Escreve: alterações e inserções primeiro, remoções por último, de baixo para cima.
   ORDEM_ABAS.forEach(function (n) {
+    if (!alteracoes[n] && !insercoes[n]) return;
     var tab = t[n];
     (alteracoes[n] || []).forEach(function (l) {
       if (l._removida) return;
@@ -860,7 +885,7 @@ function gravar(req) {
   var depois = lerTodas(ss);
   if (aplicados.length) destacarProblemas(ss, depois);
   anotarParaAviso(quem, antes, depois);
-  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, avisos: chaveDosAvisos(), aplicados: aplicados, conflitos: conflitos, abas: montarDiferenca(depois, req.grupos) };
+  return { ok: true, hoje: hoje, agora: agora, versao: VERSAO_DO_SCRIPT, versaoDados: versao, avisos: chaveDosAvisos(), aplicados: aplicados, conflitos: conflitos, abas: montarDiferenca(depois, req.grupos, req.quem) };
 }
 
 /* ------------------------------------------------- edição feita à mão */
@@ -875,7 +900,7 @@ function aoEditar(e) {
   if (!e || !e.range) return;
   var sh = e.range.getSheet(), nome = abaPeloNome(sh.getName());
   if (!nome) return;
-  if (nome === 'configuracoes') { marcarMudanca(); return; }
+  if (nome === 'configuracoes' || nome === 'conferencia') { marcarMudanca(); return; }
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) { marcarMudanca(); return; }
   try {
@@ -996,6 +1021,10 @@ function onOpen() {
     .addItem('Definir a chave do casal', 'definirChave')
     .addItem('Ver problemas', 'verProblemas')
     .addSeparator()
+    .addItem('Ligar o banco do Eduardo', 'ligarBancoDoEduardo')
+    .addItem('Ligar o banco da Geovana', 'ligarBancoDaGeovana')
+    .addItem('Conferir com o banco agora', 'conferirAgora')
+    .addSeparator()
     .addItem('Apagar dados de teste', 'apagarDadosDeTeste')
     .addToUi();
 }
@@ -1011,7 +1040,7 @@ function formatoDoCampo(campo, tipo) {
   if (tipo === 'mes') return 'mmm/yyyy';
   if (tipo === 'momento') return 'dd/mm/yyyy hh:mm';
   if (tipo === 'numero') return (campo === 'pctE' || campo === 'fechamento' || campo === 'vencimento' || campo === 'parcelas') ? '0' : '#,##0.00';
-  if (tipo === 'texto') return '@';
+  if (tipo === 'texto' || tipo === 'segredo') return '@';
   return null;
 }
 
@@ -1059,6 +1088,7 @@ function montarAba(ss, nome, posicao) {
     var lista = LISTAS_FIXAS[nome] && LISTAS_FIXAS[nome][c[0]];
     if (lista) faixa.setDataValidation(listaFixa(lista));
   });
+  if (def.soDoDono) sh.hideSheet();
   return sh;
 }
 
@@ -1079,9 +1109,11 @@ function preparar() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   ss.setSpreadsheetTimeZone(FUSO);
   ss.setSpreadsheetLocale('pt_BR');
-  ORDEM_ABAS.forEach(function (nome, i) { montarAba(ss, nome, i); });
+  // A da conferência só nasce quando alguém liga o banco.
+  var abas = ORDEM_ABAS.filter(function (nome) { return !DEF[nome].soDoDono; });
+  abas.forEach(function (nome, i) { montarAba(ss, nome, i); });
   var semUso = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
-  if (semUso && semUso.getLastRow() === 0 && ss.getSheets().length > ORDEM_ABAS.length) ss.deleteSheet(semUso);
+  if (semUso && semUso.getLastRow() === 0 && ss.getSheets().length > abas.length) ss.deleteSheet(semUso);
 
   var t = lerTodas(ss);
   if (!t.categorias.linhas.length) {
@@ -1232,7 +1264,7 @@ function apagarDadosDeTeste() {
   lock.waitLock(30000);
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    ['lancamentos', 'recorrencias', 'orcamentos', 'planejados', 'contas', 'cartoes'].forEach(function (n) {
+    ['lancamentos', 'recorrencias', 'orcamentos', 'planejados', 'contas', 'cartoes', 'conferencia'].forEach(function (n) {
       var sh = ss.getSheetByName(DEF[n].aba);
       if (!sh) return;
       if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();

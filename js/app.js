@@ -17,6 +17,7 @@ import * as Entrada from './telas/entrada.js';
 import * as Categoria from './telas/categoria.js';
 import * as Planejados from './telas/planejados.js';
 import * as LinhaDoTempo from './telas/linha-do-tempo.js';
+import * as Conferir from './telas/conferir.js';
 import * as Acoes from './acoes.js';
 import * as Avisos from './avisos.js';
 import { semMovimento } from './meses.js';
@@ -26,7 +27,7 @@ const TELAS = {
   lancar: Lancar, editar: Lancar, recorrencias: Recorrencias, recorrencia: Recorrencias,
   categorias: Cadastros, cadastro: Cadastros, conta: Cadastros, cartao: Cadastros,
   configuracoes: Cadastros, problemas: Cadastros, ponto: Ponto, entrada: Entrada, categoria: Categoria,
-  planejados: Planejados, planejado: Planejados, 'linha-do-tempo': LinhaDoTempo
+  planejados: Planejados, planejado: Planejados, 'linha-do-tempo': LinhaDoTempo, conferir: Conferir
 };
 const ABAS_DE_BAIXO = ['inicio', 'lancamentos', 'contas', 'mais'];
 
@@ -524,7 +525,7 @@ function puxarParaAtualizar() {
 
 const DE_QUE = {
   lancamentos: 'do lançamento', recorrencias: 'da recorrência', contas: 'da conta', cartoes: 'do cartão', categorias: 'da categoria',
-  orcamentos: 'do orçamento', planejados: 'do planejado', configuracoes: 'das configurações'
+  orcamentos: 'do orçamento', planejados: 'do planejado', configuracoes: 'das configurações', conferencia: 'da conferência'
 };
 
 // Diz o que não foi gravado e por quê, sem supor que foi a outra pessoa: a linha
@@ -614,10 +615,14 @@ function ouvirAvisos() {
   navigator.serviceWorker.addEventListener('message', ev => {
     if (!ev.data || ev.data.tipo !== 'abrir') return;
     const rota = String(ev.data.endereco).split('#/')[1] || 'inicio', partes = rota.split('/').map(decodeURIComponent);
-    if (Avisos.ehDeAviso(partes[0])) Avisos.abrir(app, partes); else app.ir(rota);
+    if (Avisos.ehDeAviso(partes[0])) { Avisos.abrir(app, partes); return; }
+    // O que o aviso conta acabou de chegar à planilha, e a cópia do celular pode ser de antes.
+    Dados.sincronizar();
+    app.ir(rota);
   });
 }
-const enderecoDeAviso = () => Avisos.ehDeAviso(location.hash.replace(/^#\/?/, '').split('/')[0]);
+const rotaDoEndereco = () => location.hash.replace(/^#\/?/, '').split('/')[0];
+const enderecoDeAviso = () => Avisos.ehDeAviso(rotaDoEndereco());
 
 async function comecar() {
   ouvirAvisos();
@@ -667,8 +672,9 @@ async function comecar() {
     if (!enderecoDeAviso()) { app._profundidade = Math.max(0, app._profundidade - 1); app._entrada = 'entra-esquerda'; }
     app.aoMudarRota();
   });
-  // Os iPhones mais novos abrem o aviso sozinhos, trocando o endereço do app aberto.
-  window.addEventListener('hashchange', () => { if (enderecoDeAviso()) app.aoMudarRota(); });
+  // Os iPhones mais novos abrem o aviso sozinhos, trocando o endereço do app aberto. Se o
+  // popstate já levou para a tela certa, não há mais nada a fazer.
+  window.addEventListener('hashchange', () => { if (enderecoDeAviso() || rotaDoEndereco() !== app.rota) app.aoMudarRota(); });
   window.addEventListener('online', () => Dados.sincronizar());
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;

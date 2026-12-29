@@ -15,14 +15,16 @@ global.Regras = require('../js/regras.js');
 const R = global.Regras;
 const { criarAmbiente } = require('./planilha-falsa.js');
 const { celularCom } = require('./abre-aviso.js');
+const { criarPluggy } = require('./pluggy-falsa.js');
 
 const CHAVE = 'chave de teste local';
-let amb;
+let amb, bancos = {};
 
 function pedir(corpo) { return JSON.parse(amb.contexto.doPost({ postData: { contents: JSON.stringify(corpo) } }).getContent()); }
 
 function semear() {
   amb = criarAmbiente({ respostasUI: [CHAVE], agora: process.env.AGORA || '2026-12-04T09:00:00' });
+  bancos = {};
   amb.contexto.preparar();
   amb.contexto.definirChave();
   if (process.env.VAZIO) return;
@@ -76,6 +78,24 @@ function semear() {
 }
 
 semear();
+
+// O banco de mentira de uma pessoa: na primeira vez, é ligado pelo menu da planilha. Cada
+// movimento é [conta ou cartão, dia, valor, texto, o que mais a Pluggy diria].
+function banco(o) {
+  const p = bancos[o.quem] || (bancos[o.quem] = criarPluggy({ banco: o.nome })), novo = !p.contas.length;
+  if (novo) { p.conta(); p.cartao(); }
+  (o.movimentos || []).forEach(([qual, dia, valor, texto, mais]) => p.mov(p.contas[qual === 'conta' ? 0 : 1], dia, valor, texto, mais));
+  (o.faturas || []).forEach(([id, vence]) => p.faturas[p.contas[1].id].push({ id, dueDate: vence + 'T00:00:00.000Z' }));
+  if (o.item) Object.assign(p.item, o.item);
+  if (o.vencida !== undefined) p.vencida = o.vencida;
+  if (o.semAba) amb.planilha.deleteSheet(amb.aba('conferência'));
+  if (!novo) return;
+  const outros = amb.rede.responder;
+  amb.rede.responder = (url, x) => (/^https:\/\/api\.pluggy\.ai/.test(url) ? ((x.payload ? JSON.parse(x.payload).clientId === p.cliente : (x.headers || {})['X-API-KEY'] === p.chave) ? p.responder(url, x) : outros && outros(url, x)) : null);
+  if (o.sem) return;
+  amb.respostasUI.push(p.cliente, p.segredo, p.item.id);
+  amb.contexto[o.quem === 'Eduardo' ? 'ligarBancoDoEduardo' : 'ligarBancoDaGeovana']();
+}
 
 // Tempo que o script imitado leva para responder. Dá para mudar nos testes.
 let atrasoAtual = +(process.env.ATRASO || 300);
@@ -133,7 +153,8 @@ http.createServer((req, res) => {
         if (url.pathname === '/__teste/celular') amb.rede.celulares[o.endereco] = Object.assign(celularCom(o.privada, o.segredo, o.endereco), { nome: o.nome });
         if (url.pathname === '/__teste/rede') { amb.rede.autorizada = o.autorizada !== false; amb.rede.responder = o.codigo ? () => ({ codigo: o.codigo, texto: o.texto }) : null; }
         if (url.pathname === '/__teste/passar') amb.passar(+o.segundos);
-        if (url.pathname === '/__teste/manha') amb.contexto.rotinaDaManha();
+        if (url.pathname === '/__teste/manha') { if (o.agora) { amb.definirAgora(o.agora); if (!o.parado) Object.values(bancos).forEach(p => p.atualizar(o.agora.slice(0, 10))); } amb.contexto.rotinaDaManha(); }
+        if (url.pathname === '/__teste/banco') { banco(o); out.alertas = amb.ui.alertas.splice(0).map(a => a.join(' | ')); }
         if (url.pathname === '/__teste/preparar') amb.contexto.prepararAvisos();
         if (url.pathname === '/__teste/avisos') { out.avisos = amb.rede.avisos.splice(0); out.celulares = Object.keys(amb.props).filter(k => /^CELULAR_/.test(k)).map(k => JSON.parse(amb.props[k])); }
         if (url.pathname === '/__teste/editar') {

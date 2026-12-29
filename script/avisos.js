@@ -341,6 +341,7 @@ function escreverAvisos(fila, t, hoje) {
 // Gatilho de todo dia, entre 9h e 10h. Outra rotina da manhã entra aqui, numa linha.
 function rotinaDaManha() {
   try { lembrarContas(); } catch (e) { registrar('lembrete de contas', e, 'automático'); }
+  try { conferirBancos(); } catch (e) { registrar('conferir com o banco', e, 'automático'); }
 }
 
 // Um lembrete por dia para cada pessoa com conta para pagar, até ela marcar como paga.

@@ -1,10 +1,10 @@
-// Junta as Regras e as partes do servidor num arquivo só, que é o que se cola no Apps Script.
+// Junta as Regras, a conferência e as partes do servidor num arquivo só, que é o que se cola no Apps Script.
 // Rodar com: node ferramentas/montar-script.js
 const fs = require('fs');
 const path = require('path');
 
 const raiz = path.join(__dirname, '..');
-const PARTES = ['js/regras.js', 'script/cifra.js', 'script/frases.js', 'script/avisos.js', 'script/servidor.js'];
+const PARTES = ['js/regras.js', 'js/conferir.js', 'script/cifra.js', 'script/frases.js', 'script/avisos.js', 'script/banco.js', 'script/servidor.js'];
 const cabeca = [
   '/**',
   ' * @OnlyCurrentDoc',
@@ -13,8 +13,8 @@ const cabeca = [
   ' * Cole este arquivo inteiro no editor do Apps Script (Extensões > Apps Script),',
   ' * no lugar do que estiver lá, e salve.',
   ' *',
-  ' * Ele é montado a partir de js/regras.js e dos arquivos da pasta script, no',
-  ' * repositório. Para mudar alguma coisa, mude lá e monte de novo.',
+  ' * Ele é montado a partir de js/regras.js, de js/conferir.js e dos arquivos da',
+  ' * pasta script, no repositório. Para mudar alguma coisa, mude lá e monte de novo.',
   ' */',
   '',
   ''

@@ -126,7 +126,7 @@ export function folhaDoItem(app, codigo) {
   });
 }
 
-function apagar(app, linhas, oque, mes) {
+export function apagar(app, linhas, oque, mes) {
   const { titulo, explica, botao: fazer, recado } = mes || { titulo: 'Apagar ' + oque + '?', explica: 'A linha sai da planilha.', botao: 'Apagar' };
   app.abrirFolha({
     html: `<h2>${esc(titulo)}</h2><p class="explica">${esc(explica)} Logo depois, dá para ${recado ? 'voltar atrás' : 'desfazer'} por alguns segundos.</p>
@@ -285,9 +285,9 @@ export function salvarComDesfazer(app, ops, recado, volta) {
   app.recado(recado, 6000, {
     rotulo: 'Desfazer',
     fazer: () => {
-      const g = app.grupo(), listas = { lancamentos: app.ctx.todas, recorrencias: app.ctx.todasRecs };
+      const g = app.grupo(), listas = { lancamentos: app.ctx.todas, recorrencias: app.ctx.todasRecs, planejados: app.ctx.planejados, conferencia: Dados.vista().conferencia };
       app.salvar(feitas.map(({ aba, tipo, chave, antes }) => {
-        const x = listas[aba].find(l => l.codigo === chave), agora = x && x._bruta;
+        const x = listas[aba].find(l => l.codigo === chave), agora = x && (x._bruta || x);
         if (tipo === 'apagar') return agora ? null : Dados.op.inserir(aba, antes, g);
         if (!agora) return null;
         return tipo === 'inserir' ? Dados.op.apagar(aba, chave, g, agora) : Dados.op.alterar(aba, chave, antes, g, agora);
@@ -383,14 +383,17 @@ export function pagarFatura(app, nome, mes) {
         if (data > app.hoje) { el.querySelector('[data-folha="erro"]').textContent = 'Escolha o dia em que o dinheiro saiu, até hoje.'; return; }
         if (data < ponto) { el.querySelector('[data-folha="erro"]').textContent = 'O app começa em ' + dataBR(ponto) + '. Pagamento de antes disso não entra na fatura.'; return; }
         app.fecharFolha();
-        const codigo = R.novoCodigo('L');
-        app.salvar([{ aba: 'lancamentos', tipo: 'inserir', chave: codigo, grupo: app.grupo(), dados: linha({
-          codigo, data, tipo: 'pagamento de fatura', nome: 'Pagamento da fatura', valor: n, conta, destino: nome,
-          fatura: mes, situacao: 'efetivado'
-        }) }], 'Pagamento registrado');
+        app.salvar([opDoPagamento(app, { data, valor: n, conta, cartao: nome, mes })], 'Pagamento registrado');
       }
     }
   });
+}
+
+export function opDoPagamento(app, { data, valor, conta, cartao, mes }) {
+  const codigo = R.novoCodigo('L');
+  return { aba: 'lancamentos', tipo: 'inserir', chave: codigo, grupo: app.grupo(), dados: linha({
+    codigo, data, tipo: 'pagamento de fatura', nome: 'Pagamento da fatura', valor, conta, destino: cartao, fatura: mes, situacao: 'efetivado'
+  }) };
 }
 
 export function ajustarFatura(app, nome, mes) {

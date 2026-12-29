@@ -129,6 +129,7 @@ class Aba {
   appendRow(valores) { const r = this.getLastRow() + 1; valores.forEach((v, j) => this.definir(r, j + 1, v)); return this; }
   setFrozenRows() {}
   setColumnWidth() {}
+  hideSheet() { this.escondida = true; }
   getConditionalFormatRules() { return this.regras; }
   setConditionalFormatRules(r) { this.regras = r; }
   // Atalhos dos testes
@@ -233,7 +234,7 @@ function criarAmbiente(opcoes = {}) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../script/Codigo.gs'), 'utf8'), contexto, { filename: 'Codigo.gs' });
   contexto.agoraReal = () => new Date(agoraMs);
   return {
-    planilha, props, cache, gatilhos, ui, contexto, rede,
+    planilha, props, cache, gatilhos, ui, contexto, rede, respostasUI,
     definirAgora(a) { agoraMs = parseDate(a, '', "yyyy-MM-dd'T'HH:mm:ss").getTime(); },
     // Deixa o tempo passar, em segundos, rodando na hora certa os gatilhos marcados.
     passar(segundos) {

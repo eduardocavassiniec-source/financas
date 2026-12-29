@@ -8,7 +8,7 @@ import * as Dados from '../dados.js';
 
 export function ehFormulario(app) { return app.rota === 'conta' || app.rota === 'cartao' || app.rota === 'configuracoes'; }
 
-const NOMES_ABAS = { lancamentos: 'lançamentos', recorrencias: 'recorrências', contas: 'contas', cartoes: 'cartões', categorias: 'categorias', orcamentos: 'orçamentos', planejados: 'planejados' };
+const NOMES_ABAS = { lancamentos: 'lançamentos', recorrencias: 'recorrências', contas: 'contas', cartoes: 'cartões', categorias: 'categorias', orcamentos: 'orçamentos', planejados: 'planejados', conferencia: 'conferência' };
 
 /* ------------------------------------------------------------- categorias */
 

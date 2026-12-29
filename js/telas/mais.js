@@ -4,6 +4,7 @@ import { R, esc, ICONE, horaSP } from '../formato.js';
 import { aindaAcontece } from '../mudar-recorrencia.js';
 import { quantasConfirmadas } from './recorrentes-do-mes.js';
 import * as Dados from '../dados.js';
+import * as Conferencia from '../conferencia.js';
 
 function opcao(rota, titulo, sub, acao = 'ir') {
   return `<button class="item" data-acao="${acao}" data-rota="${rota}"><span class="meio"><span class="nome">${esc(titulo)}</span>${sub ? `<span class="lbl">${esc(sub)}</span>` : ''}</span><span class="chevron">${ICONE.chevron}</span></button>`;
@@ -27,6 +28,7 @@ export function render(app) {
         ${opcao('planejados', 'Planejados', subPlan)}
         ${opcao('categorias', 'Categorias', ctx.listaCategorias.filter(c => c.ativa).length + ' em uso')}
         ${opcao('cadastro', 'Contas e cartões', 'cadastrar, mudar limite, arquivar')}
+        ${Conferencia.banco() ? opcao('conferir', 'Conferir com o banco', Conferencia.resumo(app)) : ''}
         ${opcao('configuracoes', 'Configurações', 'divisão padrão, ponto de partida, quem é você')}
         ${opcao('problemas', 'Problemas da planilha', nProb ? (nProb === 1 ? '1 linha fora das contas' : nProb + ' linhas fora das contas') : 'nenhum')}
         ${opcao('ponto', 'Ponto de partida', ponto ? 'feito em ' + ponto.split('-').reverse().join('/') : 'para trocar o Balance pelo app')}

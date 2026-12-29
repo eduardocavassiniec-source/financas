@@ -9,6 +9,7 @@ import { blocoVR, comerVR } from '../vr.js';
 import { vezDoItem } from '../repeticao.js';
 import * as Acoes from '../acoes.js';
 import * as Avisos from '../avisos.js';
+import * as Conferencia from '../conferencia.js';
 import * as Dados from '../dados.js';
 import * as DoMes from './recorrentes-do-mes.js';
 
@@ -140,7 +141,7 @@ const AVISOS_A_VISTA = 3;
 function avisos(app, r, naLista) {
   const mesHoje = app.hoje.slice(0, 7), linhas = [];
   if (app.mes !== mesHoje) return '';
-  linhas.push(...DoMes.avisosDeDobro(app));
+  linhas.push(...Conferencia.avisos(app).map(t => linhaAviso(esc(t), 'data-acao="ir" data-rota="conferir"')), ...DoMes.avisosDeDobro(app));
   R.avisos(app.ctx, app.quemVe).filter(a => !naLista.has(a.item ? a.item.codigo : a.cartao + '|' + a.mes)).forEach(a => {
     // Aviso de fatura leva até o cartão dele, já na fatura do aviso.
     linhas.push(linhaAviso(`${esc(a.destaque)} ${esc(a.texto)}: ${valor(a.valor)}`, a.item ? `data-acao="abrir-item" data-codigo="${esc(a.item.codigo)}"`

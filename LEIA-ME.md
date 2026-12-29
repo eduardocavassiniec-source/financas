@@ -10,11 +10,13 @@ A planilha guarda só fatos, uma linha para cada coisa que conta num mês. Saldo
 |---|---|
 | telas do app | este repositório, publicado pelo GitHub Pages |
 | regras de cálculo | `js/regras.js`, usado pelo app e pelo script |
-| script da planilha | `servidor.js`, `avisos.js`, `frases.js` e `cifra.js`, na pasta `script`, mais as regras, montados em `script/Codigo.gs` |
+| comparação com o banco | `js/conferir.js`, usado pelo app e pelo script |
+| script da planilha | `servidor.js`, `avisos.js`, `banco.js`, `frases.js` e `cifra.js`, na pasta `script`, mais as regras e a comparação, montados em `script/Codigo.gs` |
 | dados | a planilha, na conta Google do Eduardo |
 | chave do casal | guardada no script (menu App financeiro, Definir a chave do casal), fora da planilha e fora deste código |
 | endereço do script | `js/config.js` |
 | celulares com avisos ligados e a chave que assina os avisos | nas propriedades do script, fora da planilha e fora deste código |
+| extrato do banco | aba "conferência", escondida e cifrada; as chaves da Pluggy e a que abre o extrato ficam nas propriedades do script |
 
 ## Publicar uma atualização das telas
 
@@ -24,7 +26,7 @@ A planilha guarda só fatos, uma linha para cada coisa que conta num mês. Saldo
 
 ## Publicar uma atualização do script
 
-Só é preciso quando mudar um arquivo da pasta `script` ou uma regra de `js/regras.js` que o script usa (problemas das linhas, partes, faturas, recorrências). Quando `js/regras.js` só ganha funções que as telas usam, como as da linha do tempo, o script não precisa ser publicado de novo, e o `script/Codigo.gs` do repositório continua sendo o que está no ar (os testes remontam o arquivo; volte-o com `git checkout script/Codigo.gs` antes de entregar).
+Só é preciso quando mudar um arquivo da pasta `script`, o `js/conferir.js` ou uma regra de `js/regras.js` que o script usa (problemas das linhas, partes, faturas, recorrências). Quando `js/regras.js` só ganha funções que as telas usam, como as da linha do tempo, o script não precisa ser publicado de novo, e o `script/Codigo.gs` do repositório continua sendo o que está no ar (os testes remontam o arquivo; volte-o com `git checkout script/Codigo.gs` antes de entregar).
 
 1. Rode `node ferramentas/montar-script.js`, que monta `script/Codigo.gs`.
 2. Na planilha, abra Extensões, Apps Script, troque todo o código pelo de `script/Codigo.gs` e salve.
@@ -62,6 +64,28 @@ Por dentro:
 - A chave que assina os avisos nasce em `prepararAvisos` e não sai das propriedades do script. Se ela for apagada, o script cria outra, e cada celular se acerta sozinho na próxima vez que o app abrir.
 - Aviso que não sai vai para a aba registro, com o motivo que o Google ou a Apple deu. O celular que não existe mais (app apagado, avisos bloqueados) sai da lista sozinho.
 - Todo aviso que chega tem de aparecer, senão o celular tira a permissão. Por isso não existe aviso mudo.
+
+## Conferência com o banco
+
+Toda manhã, entre 9h e 10h, o script lê no banco a conta corrente e o cartão de quem ligou, compara com o que está lançado e avisa o dono quando aparece diferença nova. As diferenças ficam na tela Conferir, que cada um só vê do próprio banco. Nada muda no app sem um toque, e daqui nada muda no banco.
+
+- Ligar: cada pessoa cria a conta dela no Pluggy Passport (meu.pluggy.ai), conecta o banco e abre Acesso à API. Na planilha, em App financeiro, "Ligar o banco do Eduardo" ou "Ligar o banco da Geovana" pede o Client ID, o Client Secret e o itemId, um de cada vez. Escrever "desligar" na primeira pergunta desliga e tira o extrato da planilha.
+- "Conferir com o banco agora", no mesmo menu, lê na hora e mostra como está cada banco. Não gasta o aviso do dia.
+- Vale o que é de 29/12/2026 em diante (`INICIO_DA_CONFERENCIA`, em `script/banco.js`). O extrato guardado tem uns quatro meses. O que ninguém resolver até ele sair do extrato sai da lista.
+- Conta e cartão do banco são ligados sozinhos à conta corrente e ao cartão da mesma pessoa no app. Só pergunta quando há mais de um. Cartão sem nenhum lançamento no app fica fora até ser usado.
+- É a mesma compra quando o valor é igual, os dias têm até três de diferença e a fatura é a mesma. Passou disso, vai para "Está diferente", com os dois lados.
+- Falta no app aparece na hora. Não achei no banco espera três dias, ou cinco na parcelada.
+- Compra lançada junto ou quebrada em várias: primeiro casa um a um, e só o que sobra entra na soma, na mesma conta e no mesmo dia (folga de um dia). Uma combinação só: junta sozinho e mostra em "Juntei". Mais de uma: os nomes desempatam, e na dúvida ele pergunta.
+- Os nomes ele aprende dos pares que já deram certo, toda vez que compara. Isso não fica gravado em lugar nenhum.
+- Quando para (autorização vencida, chave trocada, conexão apagada), a tela Conferir diz por que e o que fazer. A Pluggy fora do ar não aparece para ninguém: ele tenta de novo no dia seguinte, e o motivo fica na aba registro.
+
+Por dentro:
+
+- `js/conferir.js` é cálculo puro: recebe os lançamentos e os movimentos e devolve as diferenças, as sugestões, a correção já calculada e o texto do aviso. `script/banco.js` lê a Pluggy, guarda e avisa (`conferirBancos`, chamada em `rotinaDaManha`). No app, `js/conferencia.js` faz a comparação e `js/telas/conferir.js` é a tela.
+- A aba "conferência" nasce quando alguém liga o banco. A coluna dados vai cifrada, e o script manda para cada celular só as linhas do dono (`soDoDono`, em `DEF`). Isso protege de quem abre a planilha. Quem abre o script consegue chegar à chave.
+- Cada "Não lançar", "Está certo assim", "Juntar" e "Não" vira uma linha de decisão na mesma aba, com o Desfazer em "O que já foi resolvido". A linha sai quando o extrato não alcança mais o que ela resolvia.
+- O extrato só é trocado quando a conexão está em ordem. Com a autorização vencida, a Pluggy responde como se não houvesse movimento nenhum, e trocar faria tudo o que está lançado parecer sem par no banco. A conta que tinha movimento e volta vazia também fica como estava.
+- Se alguém apagar a aba, o extrato volta na manhã seguinte. Com mais de uma conta ou de um cartão da mesma pessoa, é preciso ligar o banco de novo, porque só a aba sabia qual era qual, e a tela Conferir avisa. O que já tinha sido decidido se perde, e reaparece na lista se ainda estiver no extrato.
 
 ## O que o app faz sozinho na tela
 
@@ -138,6 +162,7 @@ Por dentro:
 - Quarta rodada (barra contra as receitas, "entra sozinha" nas mudanças de recorrência, ajustes de fatura e de saldo, virada do mês, telas de 360 pontos): `python3 testes/rodada4.py`, com o servidor local rodando.
 - Segunda etapa, parte 1 (orçamento por dono, média dos três meses, script antigo imitado, cópia antiga no celular): `python3 testes/rodada6.py`, com o servidor local rodando. O servidor local imita um script antigo com `__teste/script-antigo`: sem `sem`, o anterior às duas abas novas; com `{"sem": ["planejados"]}`, o da parte 1.
 - Pacote 2 (entra e sai em cascata: quadro do Início sem mudança, legenda, linha do saldo, mês tocado com entra e sai, entra menos sai fechando com o saldo em todo mês e nas três visões, a geometria da cascata, a viagem desligada, 360 escuro): `python3 testes/rodada9.py`, com o servidor local rodando.
+- Conferência com o banco: a comparação, em `testes/conferir.test.js`; a leitura da Pluggy, o extrato cifrado e o aviso da manhã, em `testes/banco.test.mjs`, com uma Pluggy de mentira (`testes/pluggy-falsa.js`). A tela (cada grupo da lista, Lançar, Corrigir, Ver, Juntar, Desfazer, quando para, sem internet, cópia antiga no celular, as duas pessoas, telas de 320 a 430 de largura): `VAZIO=1 AGORA=2026-12-29T08:00:00 PORTA=8798 node testes/servidor-local.js` e `python3 testes/rodada21.py`. `PARTE=juntar` roda só uma parte.
 - Pacote 15 (avisos no celular: o convite no Início, a recusa, o iPhone fora do ícone, ligar e desligar em Configurações, trocar de pessoa, o aviso de um e o de vários, com o app aberto e fechado, a conta que abre pronta para marcar como paga, sem internet, script antigo, telas de 320 a 412 de largura): `VAZIO=1 AGORA=2026-12-28T09:00:00 PORTA=8799 node testes/servidor-local.js` e `CHROME_INTEIRO=/caminho/do/chrome python3 testes/rodada20.py`. `PARTE=um` roda só uma parte. Precisa do Chrome inteiro, porque o que não tem janela não mostra notificação. O que o script decide, escreve e envia está em `testes/avisos.test.mjs`, em que o aviso é aberto com as chaves do celular (`testes/abre-aviso.js`), e a conta da assinatura e do lacre, conferida com os exemplos das normas, em `testes/cifra.test.mjs`.
 - Pacote 14 (o que dá para fazer ao editar: Repete todo mês no cartão e na conta, a pergunta quando o gasto já foi lançado à mão, despesa que era receita, a fatura da compra à vista, a conta do pagamento de fatura, da folha do mês à recorrência completa, apagar e desfazer, o centavo da divisão, a parcelada que volta a 1x, a mensal com fim que vira anual, sem internet, telas de 320 a 412 de largura): `VAZIO=1 AGORA=2026-12-28T09:00:00 PORTA=8798 node testes/servidor-local.js` e `python3 testes/rodada19.py`. `PARTE=caso` roda só uma parte. A conta da divisão tem teste próprio, com sorteio, em `testes/divisao.test.mjs`.
 - Pacote 13 (recorrências do mês: o que falta, o que foi confirmado e o que entra sozinho, Paguei num toque e Desfazer, a que aparece em dobro, os meses para trás e os que vêm, os dois celulares confirmando a mesma, sem internet, telas de 320 a 412 de largura): `VAZIO=1 AGORA=2026-12-24T09:00:00 PORTA=8798 node testes/servidor-local.js` e `python3 testes/rodada18.py`. `PARTE=dobro` roda só uma parte. As contas têm teste próprio, com sorteio, em `testes/recorrentes.test.mjs`.
@@ -159,7 +184,7 @@ Por dentro:
 ## Pastas
 
 - `index.html`, `estilo.css`, `manifest.webmanifest`, `sw.js`: o site.
-- `js/`: o app. `regras.js` faz as contas, `sincronia.js` guarda a cópia e as gravações pendentes, `dados.js` conversa com o script, `valor.js` cuida dos campos de dinheiro, `repeticao.js` conta as vezes de uma recorrência, `recorrentes.js` separa as recorrências de um mês e acha as que estão em dobro, `mudar-recorrencia.js` faz a conta do "Mudar daqui em diante", `repetir-lancamento.js` cuida do Repete todo mês no Lançar e ao editar, `divisao.js` acha a divisão que está gravada num gasto do casal, `icones.js` tem os desenhos, `meses.js` as barras do saldo de cada mês, `vr.js` a barra do VR, `telas/` tem cada tela.
+- `js/`: o app. `regras.js` faz as contas, `sincronia.js` guarda a cópia e as gravações pendentes, `dados.js` conversa com o script, `valor.js` cuida dos campos de dinheiro, `repeticao.js` conta as vezes de uma recorrência, `recorrentes.js` separa as recorrências de um mês e acha as que estão em dobro, `mudar-recorrencia.js` faz a conta do "Mudar daqui em diante", `repetir-lancamento.js` cuida do Repete todo mês no Lançar e ao editar, `divisao.js` acha a divisão que está gravada num gasto do casal, `conferir.js` compara o banco com os lançamentos e `conferencia.js` leva isso para as telas, `icones.js` tem os desenhos, `meses.js` as barras do saldo de cada mês, `vr.js` a barra do VR, `telas/` tem cada tela.
 - `script/`: o script da planilha.
 - `testes/` e `ferramentas/`: só para quem mexe no código.
 - `icones/`: os ícones do app e o do atalho Lançar.

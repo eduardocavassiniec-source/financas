@@ -3,8 +3,8 @@
 
 const R = () => globalThis.Regras;
 
-export const ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados', 'configuracoes'];
-export const CHAVE = { lancamentos: 'codigo', recorrencias: 'codigo', contas: 'nome', cartoes: 'nome', categorias: 'nome', orcamentos: 'codigo', planejados: 'codigo', configuracoes: 'chave' };
+export const ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados', 'configuracoes', 'conferencia'];
+export const CHAVE = { lancamentos: 'codigo', recorrencias: 'codigo', contas: 'nome', cartoes: 'nome', categorias: 'nome', orcamentos: 'codigo', planejados: 'codigo', configuracoes: 'chave', conferencia: 'codigo' };
 export const CAMPOS = {
   lancamentos: ['codigo', 'data', 'tipo', 'nome', 'categoria', 'valor', 'conta', 'destino', 'fatura', 'deQuem', 'parteE', 'parteG', 'situacao', 'parcela', 'compra', 'recorrencia', 'obs'],
   recorrencias: ['codigo', 'nome', 'tipo', 'categoria', 'conta', 'deQuem', 'pctE', 'frequencia', 'inicio', 'fim', 'valor', 'valorE', 'anterior', 'lancadaAte', 'automatica', 'obs'],
@@ -13,7 +13,9 @@ export const CAMPOS = {
   categorias: ['nome', 'tipo', 'ativa'],
   orcamentos: ['codigo', 'categoria', 'dono', 'limite', 'desde', 'ate'],
   planejados: ['codigo', 'nome', 'categoria', 'valor', 'data', 'conta', 'parcelas', 'deQuem', 'pctE', 'obs', 'ligado', 'lancamento'],
-  configuracoes: ['chave', 'valor', 'explicacao']
+  configuracoes: ['chave', 'valor', 'explicacao'],
+  // O que veio do banco desta pessoa e o que ela já decidiu. O script não manda o da outra.
+  conferencia: ['codigo', 'dono', 'tipo', 'conta', 'dados']
 };
 
 export function estadoVazio() {
@@ -280,7 +282,7 @@ export function concluirEnvio(estado, resp) {
 function renomearLocal(mapas, aba, de, para) {
   const alvos = aba === 'categorias'
     ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']], ['planejados', ['categoria']]]
-    : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']], ['planejados', ['conta']]];
+    : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']], ['planejados', ['conta']], ['conferencia', ['conta']]];
   alvos.forEach(([a, campos]) => {
     Object.keys(mapas[a]).forEach(k => {
       const l = mapas[a][k];
