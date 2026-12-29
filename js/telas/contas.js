@@ -2,7 +2,7 @@
 // limites e as faturas.
 
 import { R, esc, moeda, ICONE, mesCurto, dataCurta } from '../formato.js';
-import { seletorVisao, complementoDaConta } from './comum.js';
+import { seletorVisao, complementoDaConta, emLista } from './comum.js';
 import { blocoVR, comerVR } from '../vr.js';
 import * as Acoes from '../acoes.js';
 import * as Lancar from './lancar.js';
@@ -21,14 +21,17 @@ function linhaConta(c, hoje, fim) {
 }
 
 // O Início mostra outro número para o fim do mês quando ainda falta gastar dos
-// orçamentos, do Mercado previsto pela média ou guardar. Aqui a tela diz por quê.
+// orçamentos, dos gastos previstos pela média ou guardar. Aqui a tela diz por quê.
 function notaDaPrevisao(app, fim) {
   const mes = app.hoje.slice(0, 7), previsto = R.saldoPrevisto(app.ctx, mes, app.quemVe), eu = !!app.quemVe;
   if (previsto === null || previsto === fim) return '';
   const orcamentos = R.saidaDosOrcamentos(app.ctx, mes, app.quemVe), guardar = R.faltaGuardar(app.ctx, mes, app.quemVe), media = R.saidaPelaMedia(app.ctx, mes, app.quemVe);
   const tira = [], partes = [];
   if (orcamentos) tira.push(eu ? 'a sua parte do que falta gastar dos orçamentos' : 'o que falta gastar dos orçamentos');
-  if (media) tira.push(eu ? `a sua parte do gasto com ${esc(R.PELA_MEDIA.join(' e '))} previsto pela média` : `<span class="sem-quebra">${moeda(media)}</span> de ${esc(R.PELA_MEDIA.join(' e '))}, previsto pela média`);
+  if (media) {
+    const nomes = R.gastosPelaMedia(app.ctx, mes, app.quemVe).filter(p => p.doSaldo).map(p => p.nome);
+    tira.push(eu ? `a sua parte do gasto com ${esc(emLista(nomes))} previsto pela média` : `<span class="sem-quebra">${moeda(media)}</span> de ${esc(emLista(nomes))}, ${nomes.length > 1 ? 'previstos' : 'previsto'} pela média`);
+  }
   if (guardar) tira.push(`<span class="sem-quebra">${moeda(guardar)}</span> que ${eu ? 'você ainda vai' : 'vocês ainda vão'} guardar`);
   if (tira.length) partes.push('também tira ' + tira.join(' e '));
   if (eu && previsto - fim + orcamentos + media + guardar) partes.push('conta o que um deve ao outro como acertado');

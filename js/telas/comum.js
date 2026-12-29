@@ -77,6 +77,16 @@ export function topoVolta(titulo, padrao = 'inicio', direita = '', dentro = '') 
   </div>`;
 }
 
+// "Mercado", "Mercado e Farmácia" ou "Mercado, Alimentação e Farmácia".
+export const emLista = nomes => nomes.length < 2 ? nomes.join('') : nomes.slice(0, -1).join(', ') + ' e ' + nomes[nomes.length - 1];
+
+// O mês de uma recorrência que alguém marcou que não vem: ficou lançado em zero.
+export const naoVem = it => !!it.recorrencia && !it.virtual && it.situacao === 'efetivado' && it._c === 0;
+export function textoNaoVem(app, it) {
+  const regra = app.ctx.recsPorCodigo[it.recorrencia];
+  return `${it.tipo === 'receita' ? 'não vem' : 'não tem'} este ${regra && regra.frequencia === 'anual' ? 'ano' : 'mês'}`;
+}
+
 // Tela sem nada para mostrar: a frase e, se houver, o que fazer.
 export function nadaAqui(texto, botao = '') {
   return `<div class="nada-aqui"><p>${esc(texto)}</p>${botao}</div>`;
@@ -142,6 +152,7 @@ export function tagsDoItem(app, it) {
   if (it.recorrencia) t += `<span class="repete" role="img" aria-label="recorrência">${ICONE.repete}</span>`;
   if (it.planejado) t += '<span class="tag">planejado</span>';
   if (it.estimado) t += '<span class="tag">estimado</span>';
+  if (naoVem(it)) t += `<span class="tag">${textoNaoVem(app, it)}</span>`;
   if ((!it._ehCartao || it.planejado) && it.situacao === 'previsto' && it.data < hoje) t += '<span class="tag alerta">atrasado</span>';
   if (it._pendente || (it._bruta && it._bruta._pendente)) t += '<span class="tag alerta">não salvo</span>';
   return t;
@@ -180,6 +191,7 @@ export function opcoesSelect(lista, atual, vazio) {
 
 // O que a conta é, em uma palavra: conta, cartão ou VR.
 export function tipoDaConta(c) { return c.ehCartao ? 'cartão' : c.ehVR ? 'VR' : c.ehReserva ? 'reserva' : 'conta'; }
+export const comArtigo = nome => (nome === 'Geovana' ? 'a Geovana' : 'o Eduardo');
 export function doDono(dono) { return dono === 'Geovana' ? 'da Geovana' : 'do ' + dono; }
 export const nomeDiz = (c, palavra) => c.nome.toLowerCase().split(/\s+/).includes(palavra.toLowerCase());
 // Só o que o nome ainda não diz: "conta do Eduardo", "da Geovana", ou nada.

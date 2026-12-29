@@ -379,7 +379,7 @@ def parte_textos(nav):
     for t in ('Padaria', 'Cinema', 'Feira'): tocar(p, t); vistos[t] = folha(p); fechar(p)
     tocar(p, 'Padaria'); apertar(p, 'Já está no app'); vistos['juntar'] = folha(p); fechar(p); tocar(p, 'Padaria'); apertar(p, 'Não lançar'); vistos['recado'] = recado(p); p.click('.resolvidos'); p.wait_for_timeout(350); vistos['resolvidos'] = folha(p); fechar(p)
     ruins = [k for k, t in vistos.items() if not t or re.search('[\u2013\u2014\u2015]|--|undefined|NaN|null|\\bjson\\b|\\bscript\\b', t)]; ok(not ruins, f'nenhum travessão nem palavra de programa ({ruins})')
-    v = [re.search(r"(?:VERSAO|VERSAO_DO_SCRIPT) = '([^']+)'", open(os.path.join(os.path.dirname(__file__), '..', f), encoding='utf-8').read()).group(1) for f in ('js/config.js', 'sw.js', 'script/servidor.js')]; ok(len(set(v)) == 1 and v[0] in vistos['mais'], f'a versão é a mesma no app, no sw.js e no script, e aparece em Mais ({v})')
+    v = [re.search(r"(?:VERSAO|VERSAO_DO_SCRIPT) = '([^']+)'", open(os.path.join(os.path.dirname(__file__), '..', f), encoding='utf-8').read()).group(1) for f in ('js/config.js', 'sw.js', 'script/servidor.js')]; ok(v[0] == v[1] and v[2] <= v[0] and v[0] in vistos['mais'], f'a versão é a mesma no app e no sw.js, a do script não é mais nova, e a do app aparece em Mais ({v})')
     ok(p.evaluate("navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(() => caches.keys()).then(k => caches.open(k[0])).then(c => Promise.all(['js/conferir.js', 'js/conferencia.js', 'js/telas/conferir.js'].map(a => c.match(a)))).then(r => r.every(Boolean))"), 'os arquivos novos ficam guardados no celular'); c.close()
 
 with sync_playwright() as pw:

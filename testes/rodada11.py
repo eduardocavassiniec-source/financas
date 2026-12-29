@@ -368,6 +368,7 @@ def parte_grafico(nav):
     p.click('[data-acao="lt-mes"][data-mes="2027-02"]'); p.wait_for_timeout(250)
     ok('fim de fev/2027, previsto' in T(p, '.lt-cab'), 'num mês futuro, diz que é previsto')
     p.click('[data-acao="abrir-mes"][data-mes="2026-11"]'); p.wait_for_timeout(500)
+    ok('Fechou com' in T(p, '.resumo') and cent(T(p, '.resumo .numero')) == 949000, 'novembro em detalhe, com o mesmo saldo'); p.click('[data-acao="ver-no-inicio"]'); p.wait_for_timeout(500)
     ok('Novembro' in T(p, '.mes-nav') and 'Vocês fecharam novembro com' in T(p, '.resumo') and cent(T(p, '.resumo .numero')) == 949000, 'abrir novembro leva ao Início de novembro, com o mesmo saldo')
 
     # Visão Eu: os dois somados dão o casal.
@@ -614,7 +615,7 @@ def parte_volta(nav):
 def parte_textos(nav):
     c, p = celular(nav)
     vistos = {}
-    for rota in ['inicio', 'lancamentos', 'contas', 'mais', 'linha-do-tempo', 'planejados', 'recorrencias', 'recorrencias/todas', 'recorrencia/nova', 'planejado/novo', 'configuracoes', 'cadastro', 'conta/nova', 'cartao/novo', 'categorias', 'categoria/Compras', 'divida', 'problemas', 'ponto']:
+    for rota in ['inicio', 'lancamentos', 'contas', 'mais', 'linha-do-tempo', 'mes', 'planejados', 'recorrencias', 'recorrencias/todas', 'recorrencia/nova', 'planejado/novo', 'configuracoes', 'cadastro', 'conta/nova', 'cartao/novo', 'categorias', 'categoria/Compras', 'divida', 'problemas', 'ponto']:
         ir(p, rota); vistos[rota] = T(p, '#app')
     ir(p, 'inicio'); p.click('[data-acao="lancar"]'); p.wait_for_timeout(400); p.click('[data-acao="tipo"][data-valor="receita"]'); p.wait_for_timeout(200); p.click('[data-acao="volta"][data-valor="1"]'); p.wait_for_timeout(200)
     vistos['lancar'] = T(p, '#app')

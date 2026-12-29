@@ -247,20 +247,21 @@ def parte_barra(nav):
     ir(p, 'contas'); ok(medidas(p, VE)['cresce'] == [10000, 20000, 10000, 20000, 30000] and texto_vr(p, VE).endswith('gastou R$ 900,00 de R$ 800,00'), 'Contas mostra a mesma barra'); foto(p, 'contas')
     c.close()
 
-# 5. Só o VR do mês zera a sobra: cesta, vale ou outro crédito soma ao que havia.
+# 5. Cesta, vale ou outro crédito soma ao que havia. O VR do mês zera a sobra do Eduardo
+# (parte entradas) e, desde o pacote 17, soma à da Geovana.
 def parte_extras(nav):
     gravar([gasto_vr(VG, '2026-12-10', 500), entra_vr(VG, '2026-12-20', 350, 'Cesta')])
     c, p = celular(nav, 'Geovana', parado=True)
     ok(texto_vr(p, VG) == f'{VG} R$ 550,00 gastou R$ 500,00 de R$ 1.050,00', f'a cesta soma: 700 mais 350, menos os 500 gastos ({texto_vr(p, VG)!r})')
-    ok(abs(medidas(p, VG)['verde'][1] - 550 / 10.5) < 1, 'e a barra cresce com ela'); ok(T(p, '[aria-label="VR"] h2') == 'VR até 02/01', 'o próximo que zera continua sendo o VR de janeiro')
+    ok(abs(medidas(p, VG)['verde'][1] - 550 / 10.5) < 1, 'e a barra cresce com ela'); ok(T(p, '[aria-label="VR"] h2') == 'VR até 02/01', 'a data continua sendo a do VR de janeiro')
     ir(p, 'contas'); p.click(f'.vr-uso:has-text("{VG}")'); p.wait_for_timeout(400)
     ok('Cesta' in T(p, '#app') and 'Padaria' not in T(p, '#app'), 'tocar na barra em Contas abre os lançamentos dela, com a cesta'); foto(p, 'extras'); ir(p, 'inicio')
     outro_dia(p, '2027-01-02')
-    ok(texto_vr(p, VG) == f'{VG} R$ 700,00 nada gasto ainda', f'em 02/01 o VR do mês zera a sobra toda ({texto_vr(p, VG)!r})')
-    # Um extra antes do VR do mês também soma: só o dia do VR zera.
+    ok(texto_vr(p, VG) == f'{VG} R$ 1.250,00 nada gasto ainda, com R$ 550,00 de dezembro', f'em 02/01 o VR do mês soma à sobra, e a barra recomeça cheia ({texto_vr(p, VG)!r})')
+    # Um extra antes do VR do mês soma ao mês dele: só o dia do VR recomeça a barra.
     gravar([gasto_vr(VG, '2027-01-05', 650), entra_vr(VG, '2027-02-01', 90, 'Vale')]); outro_dia(p, '2027-02-01')
-    ok(texto_vr(p, VG) == f'{VG} R$ 140,00 gastou R$ 650,00 de R$ 790,00, até 02/02' or texto_vr(p, VG) == f'{VG} R$ 140,00 gastou R$ 650,00 de R$ 790,00', f'na véspera do VR, o vale soma ao que havia ({texto_vr(p, VG)!r})')
-    outro_dia(p, '2027-02-02'); ok(' R$ 700,00 nada gasto ainda' in texto_vr(p, VG), f'e no dia do VR a sobra zera, com o vale junto ({texto_vr(p, VG)!r})')
+    ok(texto_vr(p, VG).startswith(f'{VG} R$ 690,00 gastou R$ 650,00 de R$ 1.340,00, com R$ 550,00 de dezembro'), f'na véspera do VR, o vale soma ao que havia ({texto_vr(p, VG)!r})')
+    outro_dia(p, '2027-02-02'); ok(' R$ 1.390,00 nada gasto ainda, com R$ 690,00 de janeiro' in texto_vr(p, VG), f'e no dia do VR a sobra passa, com o vale junto ({texto_vr(p, VG)!r})')
     c.close()
 
 GUARDADO = "c => localStorage.getItem('financas:vr:' + c)"

@@ -2,7 +2,7 @@
 // mesmo, as que já foram e as que entram sozinhas.
 
 import { R, esc, moeda, ICONE, dataCurta, dataBR, maiuscula, rotuloDeQuem } from '../formato.js';
-import { topoVolta, linhaMesVisao, nadaAqui, notaAntesDoPonto } from './comum.js';
+import { topoVolta, linhaMesVisao, nadaAqui, notaAntesDoPonto, naoVem, textoNaoVem } from './comum.js';
 import { recorrentesDoMes, mesesSemConfirmar, chaveDoDobro, opsDeTirar } from '../recorrentes.js';
 import { vezDoItem } from '../repeticao.js';
 import * as Acoes from '../acoes.js';
@@ -37,7 +37,7 @@ function linhaFalta(app, it) {
 function linhaCerta(app, it) {
   const ja = it.situacao !== 'previsto' && R.statusDoItem(it, app.hoje) !== 'previsto';
   return `<div class="falta certa"><button class="meio" data-acao="abrir-item" data-codigo="${esc(it.codigo)}">${ja ? `<span class="dia">${ICONE.conferido}</span>` : folhinha(it)}
-      <span class="texto">${nome(app, it)}<span class="lbl">${ja ? dataCurta(it.data) + ' · ' : ''}${deQuemEOnde(it)}</span></span><span class="valor">${comSinal(it)}</span></button></div>`;
+      <span class="texto">${nome(app, it)}<span class="lbl">${ja ? dataCurta(it.data) + ' · ' : ''}${deQuemEOnde(it)}</span></span><span class="valor">${naoVem(it) ? `<span class="lbl">${textoNaoVem(app, it)}</span>` : comSinal(it)}</span></button></div>`;
 }
 
 function parte(titulo, linhas) {

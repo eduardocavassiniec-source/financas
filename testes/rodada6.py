@@ -66,14 +66,18 @@ teste('script-antigo', {'ligado': False})
 # Histórico de setembro a novembro, para a média: o ponto de partida vai para 01/09.
 cfg = [l for l in linhas('configurações') if l['configuração'] == 'data do ponto de partida'][0]
 hist = []
-for i, (data, valor, cat, quem) in enumerate([('2026-09-10', 1500, 'Alimentação', 'Casal'), ('2026-10-10', 1800, 'Alimentação', 'Casal'),
-                                              ('2026-11-10', 1650, 'Alimentação', 'Casal'), ('2026-10-15', 200, 'Lazer', 'Eduardo')]):
+for i, (data, valor, cat, quem) in enumerate([('2026-09-10', 1500, 'Restaurante', 'Casal'), ('2026-10-10', 1800, 'Restaurante', 'Casal'),
+                                              ('2026-11-10', 1650, 'Restaurante', 'Casal'), ('2026-10-15', 200, 'Lazer', 'Eduardo')]):
     pe = valor / 2 if quem == 'Casal' else valor
     hist.append({'aba': 'lancamentos', 'tipo': 'inserir', 'chave': f'LHIST000{i}', 'grupo': 'hist', 'dados': {
         'codigo': f'LHIST000{i}', 'data': data, 'tipo': 'despesa', 'nome': 'Histórico', 'categoria': cat, 'valor': valor,
         'conta': 'Inter Eduardo', 'destino': '', 'fatura': '', 'deQuem': quem, 'parteE': pe, 'parteG': valor - pe,
         'situacao': 'efetivado', 'parcela': '', 'compra': '', 'recorrencia': '', 'obs': ''}})
 r = pedir({'acao': 'ler', 'grupos': {}})
+# Desde o pacote 17 Alimentação tem previsão pela média, que é de outro roteiro (rodada22). Aqui o gasto fica numa categoria sem ela.
+hist.append({'aba': 'categorias', 'tipo': 'inserir', 'chave': 'Restaurante', 'grupo': 'hist', 'dados': {'nome': 'Restaurante', 'tipo': 'despesa', 'ativa': 'sim'}})
+hist += [{'aba': 'lancamentos', 'tipo': 'alterar', 'chave': l['codigo'], 'grupo': 'hist', 'fp': l['_fp'], 'dados': dict({k: v for k, v in l.items() if k[0] != '_'}, categoria='Restaurante')}
+         for l in r['abas']['lancamentos']['linhas'] if l['categoria'] == 'Alimentação']
 fp = [l for l in r['abas']['configuracoes']['linhas'] if l['chave'] == 'data do ponto de partida'][0]['_fp']
 hist.append({'aba': 'configuracoes', 'tipo': 'alterar', 'chave': 'data do ponto de partida', 'grupo': 'hist', 'fp': fp,
              'dados': {'chave': 'data do ponto de partida', 'valor': '2026-09-01', 'explicacao': cfg['explicação']}})
@@ -85,8 +89,8 @@ with sync_playwright() as pw:
     c, edu = celular(nav)
 
     # O total no Início; a média dos três meses completos anteriores, na tela da categoria.
-    bloco = edu.inner_text('.cat-bloco[data-nome="Alimentação"]')
-    ok('R$ 1.503,10' in bloco, f'Início: o total de Alimentação ({bloco!r})')
+    bloco = edu.inner_text('.cat-bloco[data-nome="Restaurante"]')
+    ok('R$ 1.503,10' in bloco, f'Início: o total de Restaurante ({bloco!r})')
     abrir_categoria(edu, 'Compras')
     comp = edu.inner_text('[aria-label="Total da categoria"]')
     ok('sem gasto nos 3 meses anteriores' in comp, f'categoria sem gasto nos três meses anteriores diz isso ({comp!r})')
@@ -95,7 +99,7 @@ with sync_playwright() as pw:
     edu.screenshot(path=f'{SAIDA}/01-inicio-sem-orcamento.png', full_page=True)
 
     # Tela da categoria, sem orçamento.
-    abrir_categoria(edu, 'Alimentação')
+    abrir_categoria(edu, 'Restaurante')
     tela = edu.inner_text('.tela')
     ok('R$ 1.503,10' in tela and 'média dos 3 meses anteriores R$ 1.650,00, -9%' in tela, 'categoria: total do mês com a média')
     ok(len(edu.query_selector_all('[data-acao="ligar"]')) == 3, 'categoria: três orçamentos para ligar (dos dois, o seu e o da Geovana)')
@@ -108,7 +112,7 @@ with sync_playwright() as pw:
     ok('vale a partir de dez/2026' in folha and 'R$ 1.650,00' in folha, f'ligar: vale a partir do mês na tela, com a média de referência')
     edu.screenshot(path=f'{SAIDA}/03-folha-ligar.png')
     limite_na_folha(edu, '1.800,00')
-    ok(orcamentos_na_planilha() == [('Alimentação', 'Casal', 1800, '2026-12', '')], f'planilha: uma linha de orçamento ({orcamentos_na_planilha()})')
+    ok(orcamentos_na_planilha() == [('Restaurante', 'Casal', 1800, '2026-12', '')], f'planilha: uma linha de orçamento ({orcamentos_na_planilha()})')
     cartao = edu.inner_text('[aria-label="Orçamento dos dois"]')
     ok('R$ 1.456,20' in cartao and 'de R$ 1.800,00' in cartao and '80%' in cartao, f'categoria: o orçamento dos dois com o gasto dos dois ({cartao!r})')
     ok('Ficam fora R$ 46,90 da Geovana.' in cartao, 'categoria: o iFood da Geovana fica fora')
@@ -117,21 +121,21 @@ with sync_playwright() as pw:
 
     # Início: a linha do orçamento embaixo da categoria e o aviso.
     edu.click('[data-acao="voltar"]'); edu.wait_for_timeout(500)
-    faixa = edu.query_selector('.cat-bloco[data-nome="Alimentação"] .orc-linha')
+    faixa = edu.query_selector('.cat-bloco[data-nome="Restaurante"] .orc-linha')
     ftxt = faixa.inner_text() if faixa else ''
     ok(faixa is not None and 'perto' in faixa.get_attribute('class') and ftxt == '80% do orçamento de R$ 1.800,00', f'Início: o orçamento dos dois em amarelo ({ftxt!r})')
     avisos = edu.inner_text('[aria-label="Avisos"]')
-    ok('Alimentação já usou 80% do orçamento' in avisos, 'Início: aviso de 80%')
+    ok('Restaurante já usou 80% do orçamento' in avisos, 'Início: aviso de 80%')
     edu.screenshot(path=f'{SAIDA}/05-inicio-com-orcamento.png', full_page=True)
-    edu.click('.aviso:has-text("Alimentação já usou")'); edu.wait_for_timeout(500)
-    ok('#/categoria/' in edu.url and 'Alimentação' in edu.inner_text('.topo-volta'), 'aviso de orçamento abre a categoria')
+    edu.click('.aviso:has-text("Restaurante já usou")'); edu.wait_for_timeout(500)
+    ok('#/categoria/' in edu.url and 'Restaurante' in edu.inner_text('.topo-volta'), 'aviso de orçamento abre a categoria')
 
     # Mudar o limite a partir de janeiro, olhando janeiro.
     mes(edu, 1)
     edu.click('[data-acao="mudar-limite"][data-dono="Casal"]'); edu.wait_for_timeout(300)
     ok('vale a partir de jan/2027' in edu.inner_text('.folha') and 'R$ 1.800,00, como estava' in edu.inner_text('.folha'), 'mudar em janeiro: vale de jan/2027, antes fica o de antes')
     limite_na_folha(edu, '2.000,00')
-    ok(orcamentos_na_planilha() == [('Alimentação', 'Casal', 1800, '2026-12', '2026-12'), ('Alimentação', 'Casal', 2000, '2027-01', '')],
+    ok(orcamentos_na_planilha() == [('Restaurante', 'Casal', 1800, '2026-12', '2026-12'), ('Restaurante', 'Casal', 2000, '2027-01', '')],
        f'planilha: a linha antiga termina em dez e a nova começa em jan ({orcamentos_na_planilha()})')
     ok('de R$ 2.000,00' in edu.inner_text('[aria-label="Orçamento dos dois"]'), 'janeiro: limite de R$ 2.000,00')
     mes(edu, -1)
@@ -142,7 +146,7 @@ with sync_playwright() as pw:
     edu.click('[data-acao="desligar"][data-dono="Casal"]'); edu.wait_for_timeout(300)
     ok('A partir de fev/2027' in edu.inner_text('.folha'), 'desligar em fevereiro: vale de fev/2027')
     edu.click('.folha [data-acao="sim"]'); edu.wait_for_timeout(1800)
-    ok(orcamentos_na_planilha() == [('Alimentação', 'Casal', 1800, '2026-12', '2026-12'), ('Alimentação', 'Casal', 2000, '2027-01', '2027-01')],
+    ok(orcamentos_na_planilha() == [('Restaurante', 'Casal', 1800, '2026-12', '2026-12'), ('Restaurante', 'Casal', 2000, '2027-01', '2027-01')],
        f'planilha: a linha de janeiro termina em jan ({orcamentos_na_planilha()})')
     ok(edu.query_selector('[aria-label="Orçamento dos dois"]') is None, 'fevereiro: sem orçamento dos dois')
     mes(edu, -1)
@@ -169,7 +173,7 @@ with sync_playwright() as pw:
     edu.click('[data-acao="visao"][data-valor="eu"]'); edu.wait_for_timeout(400)
     laz = edu.inner_text('.cat-bloco[data-nome="Lazer"]') if edu.query_selector('.cat-bloco[data-nome="Lazer"]') else ''
     ok('seu orçamento de R$ 150,00' in laz and 'R$ 0,00' in laz, f'visão Eu: Lazer aparece zerado com o seu orçamento ({laz!r})')
-    ok(edu.query_selector('.cat-bloco[data-nome="Alimentação"] .orc-linha') is not None, 'visão Eu: o orçamento dos dois também aparece')
+    ok(edu.query_selector('.cat-bloco[data-nome="Restaurante"] .orc-linha') is not None, 'visão Eu: o orçamento dos dois também aparece')
     edu.screenshot(path=f'{SAIDA}/07-inicio-eu.png', full_page=True)
     edu.click('[data-acao="visao"][data-valor="casal"]'); edu.wait_for_timeout(300)
 
@@ -181,14 +185,14 @@ with sync_playwright() as pw:
     ir(edu, 'mais'); edu.click('[data-acao="atualizar"]'); edu.wait_for_timeout(1800); ir(edu, 'inicio')
     avisos = edu.inner_text('[aria-label="Avisos"]')
     ok('Lazer passou do seu orçamento em R$ 20,00' in avisos, 'Eduardo: aviso do seu orçamento de Lazer estourado')
-    ok('Alimentação já usou 80% do orçamento' in avisos, 'Eduardo: o aviso dos dois continua')
+    ok('Restaurante já usou 80% do orçamento' in avisos, 'Eduardo: o aviso dos dois continua')
     c.close()
 
     c, geo = celular(nav, 'Geovana', 360, escuro=True)
     avisos = geo.inner_text('[aria-label="Avisos"]') if geo.query_selector('[aria-label="Avisos"]') else ''
-    ok('Alimentação já usou 80% do orçamento' in avisos and 'Lazer' not in avisos, 'Geovana: vê o aviso dos dois e não o do Eduardo')
+    ok('Restaurante já usou 80% do orçamento' in avisos and 'Lazer' not in avisos, 'Geovana: vê o aviso dos dois e não o do Eduardo')
     geo.screenshot(path=f'{SAIDA}/08-geovana-inicio-escuro.png', full_page=True)
-    abrir_categoria(geo, 'Alimentação')
+    abrir_categoria(geo, 'Restaurante')
     tela = geo.inner_text('.tela')
     ok('Orçamento do Eduardo' in tela and 'Seu orçamento' in tela, 'Geovana: na tela da categoria, o seu e o do Eduardo')
     largura = geo.evaluate('[document.documentElement.scrollWidth, innerWidth]')
@@ -201,7 +205,7 @@ with sync_playwright() as pw:
     c, p = celular(nav, 'Eduardo')
     p.wait_for_timeout(500)
     ok(p.query_selector('.orc-linha') is None, 'script antigo: nenhuma linha de orçamento')
-    abrir_categoria(p, 'Alimentação')
+    abrir_categoria(p, 'Restaurante')
     ok(p.query_selector('[data-acao="ligar"]') is None and 'versão nova do script' in p.inner_text('.tela'), 'script antigo: a categoria avisa e não deixa ligar')
     p.screenshot(path=f'{SAIDA}/10-script-antigo.png', full_page=True)
     c.close()
@@ -220,7 +224,7 @@ with sync_playwright() as pw:
       };
     })""")
     p.reload(); p.wait_for_selector('.divida'); p.wait_for_timeout(1500)
-    ok(p.query_selector('.cat-bloco[data-nome="Alimentação"] .orc-linha') is not None, 'cópia antiga no celular: depois de atualizar, o orçamento aparece')
+    ok(p.query_selector('.cat-bloco[data-nome="Restaurante"] .orc-linha') is not None, 'cópia antiga no celular: depois de atualizar, o orçamento aparece')
 
     # Orçamento com problema na planilha: fora das contas e na lista de problemas.
     r = pedir({'acao': 'gravar', 'ops': [{'aba': 'orcamentos', 'tipo': 'inserir', 'chave': 'OVIAGEM01', 'grupo': 'ruim', 'dados': {

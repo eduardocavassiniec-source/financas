@@ -17,6 +17,7 @@ import * as Entrada from './telas/entrada.js';
 import * as Categoria from './telas/categoria.js';
 import * as Planejados from './telas/planejados.js';
 import * as LinhaDoTempo from './telas/linha-do-tempo.js';
+import * as MesAberto from './telas/mes-aberto.js';
 import * as Conferir from './telas/conferir.js';
 import * as Acoes from './acoes.js';
 import * as Avisos from './avisos.js';
@@ -27,7 +28,7 @@ const TELAS = {
   lancar: Lancar, editar: Lancar, recorrencias: Recorrencias, recorrencia: Recorrencias,
   categorias: Cadastros, cadastro: Cadastros, conta: Cadastros, cartao: Cadastros,
   configuracoes: Cadastros, problemas: Cadastros, ponto: Ponto, entrada: Entrada, categoria: Categoria,
-  planejados: Planejados, planejado: Planejados, 'linha-do-tempo': LinhaDoTempo, conferir: Conferir
+  planejados: Planejados, planejado: Planejados, 'linha-do-tempo': LinhaDoTempo, mes: MesAberto, conferir: Conferir
 };
 const ABAS_DE_BAIXO = ['inicio', 'lancamentos', 'contas', 'mais'];
 

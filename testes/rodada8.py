@@ -153,8 +153,9 @@ with sync_playwright() as pw:
     edu.click('.lt-plan [data-acao="ligar"][data-codigo="PVIAGEM23"]'); esperar_salvar(edu)
     ok(plano_na_planilha('PVIAGEM23')['ligado'] == 'sim' and lista_meses(edu) == casal, 'ligar de novo volta ao que era')
 
-    # Mês a mês: tocar abre o mês no Início, com o mesmo saldo.
+    # Mês a mês: tocar abre o mês em detalhe, e dele se vai ao Início, com o mesmo saldo.
     edu.click('[data-acao="abrir-mes"][data-mes="2027-07"]'); edu.wait_for_timeout(600)
+    ok('Julho' in T(edu, '.mes-nav') and cent(T(edu, '.resumo')) == casal['2027-07'], 'julho em detalhe com o mesmo saldo'); edu.click('[data-acao="ver-no-inicio"]'); edu.wait_for_timeout(600)
     saldo = T(edu, '.resumo')
     ok('Julho' in T(edu, '.mes-nav') and '2027' in T(edu, '.mes-nav') and 'Vocês devem fechar julho com' in saldo and cent(saldo) == casal['2027-07'], f'julho no Início com o mesmo saldo ({saldo!r})')
     ok(barras(edu) == casal and edu.get_attribute('.mes-col[data-mes="2027-07"]', 'aria-pressed') == 'true', 'em julho, as barras continuam iguais, com julho marcado')

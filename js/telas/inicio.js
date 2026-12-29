@@ -3,7 +3,7 @@
 // saiu e o VR.
 
 import { R, esc, moeda, ICONE, dataBR, dataCurta, maiuscula } from '../formato.js';
-import { linhaMesVisao, notaAntesDoPonto, barraDupla } from './comum.js';
+import { linhaMesVisao, notaAntesDoPonto, barraDupla, comArtigo, naoVem, textoNaoVem } from './comum.js';
 import { mesAMes, deslizar } from '../meses.js';
 import { blocoVR, comerVR } from '../vr.js';
 import { vezDoItem } from '../repeticao.js';
@@ -67,7 +67,6 @@ function quemDeve(app) {
 // na observação dele quem confirmou e em que dia, sem mexer em valor nem em saldo.
 const CONFIRMOU = /(?:Eduardo|Geovana) confirmou em (\d\d\/\d\d)\/\d{4}/;
 const DIAS_DO_AVISO = 15;
-const comArtigo = nome => (nome === 'Geovana' ? 'a Geovana' : 'o Eduardo');
 // De que é o dinheiro: o nome que a pessoa deu ao acerto ou, no que nasceu junto de
 // um "Recebi de volta", o gasto que está na observação ("parte da Geovana em Mercado").
 const PARTE_EM = /^parte (?:da Geovana|do Eduardo) em (.+?)(?:\. (?:Eduardo|Geovana) confirmou em .*)?$/;
@@ -182,7 +181,7 @@ function linhaFalta(app, x) {
   return `<div class="falta${x.recebe ? ' entra' : ''}"><button class="meio" ${x.abrir}>
       <span class="dia${atrasado ? ' atrasado' : ''}"><small>${x.data.slice(0, 7) === app.mes ? 'dia' : esc(R.mesCurto(x.data.slice(0, 7)).split('/')[0])}</small><strong>${+x.data.slice(8)}</strong></span>
       <span class="texto"><span class="nome">${esc(x.nome)}${x.tag ? `<span class="tag">${esc(x.tag)}</span>` : ''}</span>
-        <span class="lbl quanto"><span class="num">${moeda(x.valor)}</span>${prazo(app, x.data, x.verbo)}${x.notas.map(n => `<span>${esc(n)}</span>`).join('')}${x.onde ? `<span class="onde">${esc(x.onde)}</span>` : ''}</span></span></button>
+        <span class="lbl quanto">${x.zero ? '' : `<span class="num">${moeda(x.valor)}</span>`}${prazo(app, x.data, x.verbo)}${x.notas.map(n => `<span>${esc(n)}</span>`).join('')}${x.onde ? `<span class="onde">${esc(x.onde)}</span>` : ''}</span></span></button>
     ${x.botao ? `<button class="botao-borda pilula" ${x.fazer} aria-label="${esc(x.botao + ': ' + x.nome)}">${x.botao}</button>` : ''}</div>`;
 }
 
@@ -195,8 +194,8 @@ function oQueFalta(app) {
     // O valor é o que sai ou entra na conta. Na visão Eu, a parte da pessoa vai junto quando é diferente.
     const parte = app.quemVe && (it.tipo === 'despesa' || recebe) ? (app.quemVe === 'Eduardo' ? it._e : it._g) : null;
     // A entrada que não espera ninguém diz por que está sem botão.
-    const regra = app.ctx.recsPorCodigo[it.recorrencia], certa = it.situacao === 'previsto' ? '' : regra && regra._auto ? 'entra sozinha' : 'já confirmada';
-    return { recebe, data: it.data, nome: it.nome, valor: it._c, verbo: it.planejado ? 'planejado para' : recebe ? 'recebe' : 'vence', chave: it.codigo,
+    const regra = app.ctx.recsPorCodigo[it.recorrencia], certa = it.situacao === 'previsto' ? '' : naoVem(it) ? textoNaoVem(app, it) : regra && regra._auto ? 'entra sozinha' : 'já confirmada';
+    return { recebe, data: it.data, nome: it.nome, valor: it._c, zero: naoVem(it), verbo: it.planejado ? 'planejado para' : recebe ? 'recebe' : 'vence', chave: it.codigo,
       tag: it.planejado ? 'planejado' : [vezDe(app, it), it.estimado ? 'estimado' : ''].filter(Boolean).join(' · '), onde: it.conta + (it.inteiro ? ', em ' + it.parcelas + 'x' : ''),
       notas: [certa, parte !== null && parte !== it._c ? 'sua parte ' + moeda(parte) : ''].filter(Boolean),
       abrir: `data-acao="abrir-item" ${cod}`, fazer: `data-acao="confirmar" ${cod}`, botao: certa ? '' : recebe ? (futuro ? 'Confirmar' : 'Recebi') : futuro ? '' : 'Paguei' };
@@ -256,8 +255,8 @@ function linhaOrcamento(app, s) {
 function linhaPelaMedia(app, nome) {
   const p = R.previsaoPelaMedia(app.ctx, nome, app.mes, app.quemVe);
   if (!p || (!p.falta && !p.passou)) return '';
-  const texto = p.falta ? (p.lancado ? moeda(p.falta) + ' ' : '') + 'previsto pela média' : app.quemVe ? 'vocês já passaram da média' : moeda(p.passou) + ' acima da média';
-  return `<span class="orc-linha">${texto}</span>`;
+  const texto = p.falta ? (p.lancado || p.parcial ? moeda(p.falta) + ' ' : '') + 'previsto pela média' : app.quemVe ? 'vocês já passaram da média' : moeda(p.passou) + ' acima da média';
+  return `<span class="orc-linha">${esc(texto)}</span>`;
 }
 
 function gastosDoMes(app, r) {

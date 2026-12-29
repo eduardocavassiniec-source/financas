@@ -1,10 +1,10 @@
 // Ações que aparecem em várias telas: abrir um lançamento, confirmar um
 // previsto, pagar e ajustar fatura, ajustar saldo.
 
-import { R, esc, moeda, dataBR, dataCurta, mesCurto, nomeMes, lerNumero, rotuloData, rotuloDeQuem } from './formato.js';
+import { R, esc, moeda, dataBR, dataCurta, mesCurto, nomeMes, lerNumero, rotuloData, rotuloDeQuem, maiuscula } from './formato.js';
 import { campoValor, textoDeCentavos } from './valor.js';
 import * as Lancar from './telas/lancar.js';
-import { listaDeContas, opcoesSelect, bolaDoItem, valorComSinal, itemLista, nadaAqui } from './telas/comum.js';
+import { listaDeContas, opcoesSelect, bolaDoItem, valorComSinal, itemLista, nadaAqui, naoVem, textoNaoVem } from './telas/comum.js';
 import * as Dados from './dados.js';
 import { opsDeEncerrar, versaoDeHoje } from './mudar-recorrencia.js';
 import { partesNoValor } from './divisao.js';
@@ -88,6 +88,7 @@ export function folhaDoItem(app, codigo) {
   if (it.motivos) html += `<div class="faixa-erro"><span>Fica fora das contas até ser corrigido: ${esc(it.motivos.join('; '))}.</span></div>`;
   if (contaPrevista && !it.motivos) html += botao('confirmar', oQueConfirma(app, it).titulo, 'botao medio');
   const estorna = it.tipo === 'despesa' && R.cent(it.valor) > 0 && !it.motivos, b = [];
+  if (rec && !it.motivos && (it.virtual || it.situacao === 'previsto')) b.push(opcao('nao-vem', maiuscula(textoNaoVem(app, it))));
   if (it.virtual) {
     b.push(opcao('mudar-mes', 'Mudar só este mês'), opcao('mudar-adiante', 'Mudar daqui em diante'), opcao('ver-regra', 'Abrir a recorrência completa'),
       opcao('encerrar', 'Encerrar a recorrência a partir daqui'), opcao('apagar-rec', 'Apagar a recorrência'));
@@ -112,6 +113,7 @@ export function folhaDoItem(app, codigo) {
     html,
     acoes: {
       confirmar: () => confirmar(app, it),
+      'nao-vem': () => marcarQueNaoVem(app, it),
       'mudar-mes': () => { app.fecharFolha(); Lancar.ocorrencia(app, it, 'mes'); },
       'mudar-adiante': () => { app.fecharFolha(); Lancar.ocorrencia(app, it, 'adiante'); },
       'ver-regra': () => abrirRecorrencia(app, it._rec || rec),
@@ -258,12 +260,24 @@ export function confirmar(app, it) {
         }
         app.fecharFolha();
         const feito = lancadoNoMes(app, it);
-        if (feito) { app.recado(it.nome + ' já foi lançado em ' + dataCurta(feito.data) + ', por ' + moeda(R.cent(feito.valor)) + '.', 5000); return; }
+        if (feito) { avisarQueJaFoi(app, it, feito); return; }
         app.salvar(opsDeConfirmacao(app, it, R.cent(n), data), 'Confirmado');
       }
     }
   });
 }
+
+// O salário que não vem num mês, ou a conta que não chega: o mês fica lançado em zero, com
+// Desfazer. Os outros meses não mudam, e o zero não entra na média da que varia.
+function marcarQueNaoVem(app, it) {
+  app.fecharFolha();
+  const feito = lancadoNoMes(app, it);
+  if (feito) { avisarQueJaFoi(app, it, feito); return; }
+  const rec = regraDoItem(app, it), quando = rec && rec.frequencia === 'anual' ? it.data.slice(0, 4) : nomeMes(R.mesDe(it.data)).split(' de ')[0].toLowerCase();
+  salvarComDesfazer(app, opsDeConfirmacao(app, it, 0, it.data), `${it.nome} ${it.tipo === 'receita' ? 'não vem' : 'fica sem cobrança'} em ${quando}`, 'Voltou ao previsto');
+}
+
+const avisarQueJaFoi = (app, it, feito) => app.recado(it.nome + ' já foi lançado em ' + dataCurta(feito.data) + ', por ' + moeda(R.cent(feito.valor)) + '.', 5000);
 
 // O Paguei e o Recebi das listas: a recorrência de valor fixo é confirmada na hora, com o
 // valor e o dia previstos, e dá para desfazer. A que varia, o planejado e o que é de um mês

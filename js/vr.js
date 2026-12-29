@@ -1,11 +1,14 @@
 // O VR de cada um, no Início e em Contas. A barra tem o tamanho do que entrou: o verde é
 // o que resta, e cada pedaço comido é um gasto, do mais novo, ao lado do verde, para o
-// mais antigo.
+// mais antigo. No VR que acumula, entrou também a sobra do mês anterior.
 
 import { R, esc, moeda, dataCurta } from './formato.js';
 import { nomeDiz, doDono } from './telas/comum.js';
 import { semMovimento } from './meses.js';
 import * as Dados from './dados.js';
+
+// De que mês veio a sobra que está no total. Sem sobra, nada.
+const daSobra = u => (u.sobra > 0 ? `, com&nbsp;<span class="num">${moeda(u.sobra)}</span>&nbsp;de&nbsp;${R.nomeDoMes(R.somaMesesAoMes(u.desde.slice(0, 7), -1)).split(' de ')[0]}` : '');
 
 const soma = lista => lista.reduce((s, v) => s + v, 0);
 
@@ -47,7 +50,7 @@ export function blocoVR(app, contas, acao) {
     <div class="vrs">${usos.map(({ c, u }) => `<button class="vr-uso" ${acao(c)}>
       <span class="cat-nome"><span>${esc(contas.length > 1 && !nomeDiz(c, c.dono) ? c.nome + ' ' + doDono(c.dono) : c.nome)}</span><strong class="num${u.saldo < 0 ? ' negativo' : ''}">${moeda(u.saldo)}</strong></span>
       ${barra(c.nome, u)}
-      <span class="lbl">${u.usado ? `gastou <span class="num">${moeda(u.usado)}</span> de <span class="num">${moeda(u.total)}</span>` : u.total > 0 ? 'nada gasto ainda' : 'nenhum crédito ainda'}${!juntas && u.proximo ? ', até ' + dataCurta(u.proximo.data) : ''}</span></button>`).join('')}</div></section>`;
+      <span class="lbl">${u.usado ? `gastou <span class="num">${moeda(u.usado)}</span> de <span class="num">${moeda(u.total)}</span>` : u.total > 0 ? 'nada gasto ainda' : 'nenhum crédito ainda'}${daSobra(u)}${!juntas && u.proximo ? ', até ' + dataCurta(u.proximo.data) : ''}</span></button>`).join('')}</div></section>`;
 }
 
 /* ------------------------------------------------------------- a mordida */

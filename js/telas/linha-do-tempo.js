@@ -1,11 +1,12 @@
 // Mês a mês, na visão do casal ou na de quem está com o celular: o saldo de hoje
 // no alto, a cascata do saldo previsto (cada mês começa no saldo do anterior, sobe
-// com o que entra e desce com o que sai), a lista mês a mês, que abre o mês no
-// Início, e os planejados, que ligam e desligam aqui mesmo, para ver o ano com e
+// com o que entra e desce com o que sai), a lista mês a mês, que abre o mês em
+// detalhe, e os planejados, que ligam e desligam aqui mesmo, para ver o ano com e
 // sem cada um. Tocar num mês mostra em cima do gráfico o saldo e o que entra e sai.
+// O período escolhido no alto vale para o gráfico e para a lista.
 
 import { R, esc, moeda, mesCurto } from '../formato.js';
-import { topoVolta, seletorVisao } from './comum.js';
+import { topoVolta, seletorVisao, emLista, opcoesSelect } from './comum.js';
 import { textoDeCentavos } from '../valor.js';
 import * as Dados from '../dados.js';
 import * as Planejados from './planejados.js';
@@ -69,8 +70,9 @@ function cascata(lt, escolhido) {
 function cartaoGrafico(app, lt) {
   const escolhido = lt.meses.find(x => x.mes === app.ltMes) || lt.meses[lt.meses.length - 1];
   const guardam = !lt.meses.some(x => x.guarda) ? '' : app.quemVe ? ' e com o que você guarda' : ' e com o que vocês guardam';
+  const nomes = [...new Set(lt.meses.filter(x => !x.passado).flatMap(x => R.gastosPelaMedia(app.ctx, x.mes, app.quemVe).filter(p => p.doSaldo).map(p => p.nome)))];
   const nota = 'Cada mês começa no saldo do anterior, sobe com o que entra e desce com o que sai' + guardam + '. O gráfico vai até o último gasto já lançado que não é recorrência. A compra no cartão conta no mês em que a fatura é paga, por isso os números não batem com os de Entrou e saiu, no Início.' +
-    (lt.meses.some(x => !x.passado && R.saidaPelaMedia(app.ctx, x.mes, app.quemVe)) ? ' Do mês atual em diante, o que sai já conta o ' + R.PELA_MEDIA.join(' e ') + ' previsto pela média, menos o que costuma ser pago com VR.' : '') +
+    (nomes.length ? ` Do mês atual em diante, o que sai já conta ${nomes.length === 1 ? 'o ' : ''}${emLista(nomes)} ${nomes.length > 1 ? 'previstos' : 'previsto'} pela média, menos o que costuma ser pago com VR.` : '') +
     (app.quemVe ? ' Na visão Eu, do mês atual em diante, o que um deve ao outro entra como acertado.' : '');
   return `<section class="cartao" aria-label="Saldo mês a mês">
     <div class="lt-cab"><p class="lbl">fim de ${esc(mesCurto(escolhido.mes))}${escolhido.passado ? '' : ', previsto'}</p><p class="num lt-valor${escolhido.saldo < 0 ? ' negativo' : ''}">${moeda(escolhido.saldo)}</p>
@@ -108,18 +110,46 @@ function cartaoMeses(app, lt) {
       <span class="num${x.saldo < 0 ? ' negativo' : ''}">${moeda(x.saldo)}</span>
       <span class="lin-mes-es">${entraSaiGuarda(x, textoDeCentavos)}</span></button>`).join('');
   return `<section class="cartao justo" aria-label="Saldo de cada mês">
-    <div><h2>Saldo de cada mês</h2><p class="lbl">no fim do mês; toque para abrir</p></div>
+    <div><h2>Saldo de cada mês</h2><p class="lbl">no fim do mês; toque para ver o que ele soma</p></div>
     <div class="lt-meses">${linhas}</div>
   </section>`;
 }
 
+// "3 meses" e "6 meses" contam do mês atual em diante. Em "Escolher", a pessoa diz de que
+// mês a que mês.
+const PERIODOS = [['', 'Tudo'], ['3', '3 meses'], ['6', '6 meses'], ['escolher', 'Escolher']];
+
+// A linha do tempo só com os meses do período. O mais apertado é o menor saldo previsto
+// entre eles, se houver mais de um.
+function noPeriodo(app, lt) {
+  const mesHoje = app.hoje.slice(0, 7), qual = app.ltPeriodo || '', todos = lt.meses.map(x => x.mes), ultimo = todos[todos.length - 1];
+  let de = todos[0], ate = ultimo;
+  if (qual === 'escolher') { de = todos.includes(app.ltDe) ? app.ltDe : mesHoje; ate = todos.includes(app.ltAte) ? app.ltAte : ultimo; if (ate < de) ate = de; }
+  else if (qual) { de = mesHoje; ate = R.somaMesesAoMes(mesHoje, qual - 1); }
+  // Na visão de quem só tem conta a partir de um mês mais à frente, o período pode ficar vazio.
+  const dentro = lt.meses.filter(x => x.mes >= de && x.mes <= ate), meses = dentro.length ? dentro : lt.meses, previstos = meses.filter(x => !x.passado);
+  const apertado = !qual || previstos.length > 1 ? previstos.reduce((a, x) => (!a || x.saldo < a.saldo ? x : a), null) : {}, negativo = previstos.find(x => x.saldo < 0) || null;
+  return Object.assign({}, lt, { todos, de: meses[0].mes, ate: meses[meses.length - 1].mes, meses, apertado, negativo });
+}
+
+function periodo(app, lt) {
+  const qual = app.ltPeriodo || '', soma = k => lt.meses.reduce((s, x) => s + x[k], 0), um = lt.de === lt.ate;
+  const lista = (campo, rotulo, valor) => `<label><span class="lbl">${rotulo}</span><select class="entrada" data-periodo="${campo}">${opcoesSelect(lt.todos.map(m => ({ valor: m, texto: mesCurto(m) })), valor)}</select></label>`;
+  return `<section class="cartao" aria-label="Período">
+    <div class="periodos" role="group" aria-label="Período">${PERIODOS.map(([v, t]) => `<button class="pilula" data-acao="lt-periodo" data-valor="${v}" aria-pressed="${qual === v}">${t}</button>`).join('')}</div>
+    ${qual === 'escolher' ? `<div class="de-ate">${lista('ltDe', 'De', lt.de)}${lista('ltAte', 'Até', lt.ate)}</div>` : ''}
+    ${qual ? `<div><p class="lbl">${um ? esc(mesCurto(lt.de)) : `de ${esc(mesCurto(lt.de))} a ${esc(mesCurto(lt.ate))}, somados`}</p><div class="lt-esg">${entraSaiGuarda({ entra: soma('entra'), sai: soma('sai'), guarda: soma('guarda') })}</div></div>` : ''}
+  </section>`;
+}
+
 export function render(app) {
-  const lt = R.linhaDoTempo(app.ctx, app.quemVe);
+  const inteira = R.linhaDoTempo(app.ctx, app.quemVe), lt = inteira && noPeriodo(app, inteira);
   const topo = topoVolta('Mês a mês', 'inicio', seletorVisao(app, true), !lt ? '' : `<section class="resumo" aria-label="Saldo de hoje"><p class="rotulo">Saldo de hoje, sem o VR</p><p class="numero medio">${moeda(lt.hoje)}</p></section>`);
   if (!lt) {
     return `<div class="tela sem-barra">${topo}<p class="explica">O mês a mês precisa de pelo menos uma conta corrente${app.quemVe ? ' sua' : ''}, cadastrada em Mais, Contas e cartões.</p></div>`;
   }
   return `<div class="tela sem-barra">${topo}
+    ${lt.todos.length > 1 ? periodo(app, lt) : ''}
     ${cartaoGrafico(app, lt)}
     ${cartaoPlanejados(app)}
     ${cartaoMeses(app, lt)}
@@ -128,6 +158,12 @@ export function render(app) {
 
 // Gráfico mais largo que a tela: abre com o mês atual à vista.
 export function aoMontar(app, raiz) {
+  // Mês final antes do inicial: o outro acompanha o que acabou de ser escolhido.
+  raiz.querySelectorAll('[data-periodo]').forEach(s => s.addEventListener('change', () => {
+    const [de, ate] = [...raiz.querySelectorAll('[data-periodo]')].map(x => x.value), vira = de > ate;
+    app.ltDe = vira ? s.value : de; app.ltAte = vira ? s.value : ate;
+    escolheuPeriodo(app);
+  }));
   const rola = raiz.querySelector('.lt-rola');
   if (!rola || rola.scrollWidth <= rola.clientWidth) return;
   const col = rola.querySelector(`[data-mes="${app.ltMes || app.hoje.slice(0, 7)}"]`);
@@ -136,7 +172,11 @@ export function aoMontar(app, raiz) {
   rola.addEventListener('scroll', () => { app._ltRolagem = rola.scrollLeft; }, { passive: true });
 }
 
+// Outros meses na tela: o do alto volta a ser o último, e o gráfico começa do lugar dele.
+function escolheuPeriodo(app) { app.ltMes = ''; app._ltRolagem = undefined; app.redesenhar(); }
+
 export const acoes = {
+  'lt-periodo'(app, alvo) { app.ltPeriodo = alvo.dataset.valor; escolheuPeriodo(app); },
   // Tocar numa barra mostra o mês em cima; tocar de novo volta para o último.
   'lt-mes'(app, alvo) {
     app.ltMes = app.ltMes === alvo.dataset.mes ? '' : alvo.dataset.mes;
@@ -144,7 +184,7 @@ export const acoes = {
   },
   'abrir-mes'(app, alvo) {
     app.mes = alvo.dataset.mes;
-    app.voltar('inicio');
+    app.ir('mes');
   },
   ligar(app, alvo) { Planejados.acoes.ligar(app, alvo); }
 };
