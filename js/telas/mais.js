@@ -1,7 +1,8 @@
-// Mais: recorrências, planejados, categorias, cadastros, configurações e problemas da planilha.
+// Mais: recorrências, planos, categorias, cadastros, configurações e problemas da planilha.
 
 import { R, esc, ICONE, horaSP } from '../formato.js';
 import { aindaAcontece } from '../mudar-recorrencia.js';
+import { separar } from '../planos.js';
 import { quantasConfirmadas } from './recorrentes-do-mes.js';
 import * as Dados from '../dados.js';
 import * as Conferencia from '../conferencia.js';
@@ -16,16 +17,14 @@ export function render(app) {
   const mesHoje = app.hoje.slice(0, 7), confirmadas = quantasConfirmadas(app, mesHoje, app.quemVe);
   const nProb = ctx.problemas.length;
   const ponto = ctx.config.ponto;
-  const nLig = ctx.planejados.filter(p => p._ligado && !p._lancado).length;
-  const nDes = ctx.planejados.filter(p => !p._ligado && !p._lancado).length;
-  const subPlan = [nLig ? (nLig === 1 ? '1 ligado' : nLig + ' ligados') : '', nDes ? (nDes === 1 ? '1 desligado' : nDes + ' desligados') : '']
-    .filter(Boolean).join(', ') || 'para viagem ou compra grande';
+  const { simulacoes: { length: nSim }, valendo: { length: nVal } } = separar(ctx);
+  const planos = [nVal ? nVal + ' valendo' : '', nSim ? nSim + (nSim === 1 ? ' simulação' : ' simulações') : ''].filter(Boolean).join(', ') || 'ver antes como fica uma decisão grande';
   return `<div class="tela com-topo"><section class="topo" aria-label="Quem é você"><h1>Mais</h1><p class="lbl">Você está como ${esc(app.pessoa)}</p></section>
     <div class="papel">
       ${app.linhaSituacao()}
       <div class="lista opcoes">
         ${opcao('recorrencias', 'Recorrências', confirmadas ? confirmadas + ' em ' + R.nomeDoMes(mesHoje).split(' de ')[0] : nRec === 1 ? '1 ativa' : nRec + ' ativas', 'recorrencias')}
-        ${opcao('planejados', 'Planejados', subPlan)}
+        ${opcao('planos', 'Planos', planos)}
         ${opcao('categorias', 'Categorias', ctx.listaCategorias.filter(c => c.ativa).length + ' em uso')}
         ${opcao('cadastro', 'Contas e cartões', 'cadastrar, mudar limite, arquivar')}
         ${Conferencia.banco() ? opcao('conferir', 'Conferir com o banco', Conferencia.resumo(app)) : ''}

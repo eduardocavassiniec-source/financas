@@ -83,9 +83,9 @@ const linhaDoCodigo = (amb, aba, codigo) => amb.aba(aba).dados.findIndex(r => r[
 test('preparar cria as abas, os cabeçalhos, as listas e os gatilhos', () => {
   const amb = criarAmbiente({ respostasUI: [CHAVE] });
   amb.contexto.preparar();
-  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'planejados', 'configurações', 'registro']);
+  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'planejados', 'planos', 'configurações', 'registro']);
   assert.deepEqual(amb.aba('orçamentos').cabecalho(), ['código', 'categoria', 'dono', 'limite mensal', 'desde', 'até', 'criado por', 'criado em', 'alterado por', 'alterado em']);
-  assert.equal(amb.aba('lançamentos').cabecalho().length, 21);
+  assert.equal(amb.aba('lançamentos').cabecalho().length, 22);
   assert.equal(amb.aba('recorrências').cabecalho()[13], 'lançada até');
   assert.equal(amb.aba('recorrências').cabecalho()[14], 'entra sozinha');
   assert.equal(amb.aba('categorias').getLastRow(), 10);
@@ -576,7 +576,7 @@ test('planilha antiga, sem a aba de orçamentos: o script cria a aba na primeira
   amb.planilha.getSheets().forEach(a => { antes[a.getName()] = JSON.stringify(a.dados); });
   const r = amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'ler', grupos: {} });
   assert.ok(r.ok, r.mensagem);
-  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'planejados', 'configurações', 'registro']);
+  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'planejados', 'planos', 'configurações', 'registro']);
   assert.equal(amb.aba('orçamentos').cabecalho()[3], 'limite mensal');
   amb.planilha.getSheets().forEach(a => {
     if (a.getName() !== 'orçamentos' && a.getName() !== 'registro') assert.equal(JSON.stringify(a.dados), antes[a.getName()], 'a aba ' + a.getName() + ' não muda');
@@ -700,7 +700,7 @@ test('planilha da parte 1, sem a aba de planejados: o script cria a aba e não m
   amb.planilha.getSheets().forEach(a => { antes[a.getName()] = JSON.stringify(a.dados); });
   const r = amb.pedir({ chave: CHAVE, quem: 'Eduardo', acao: 'ler', grupos: {} });
   assert.ok(r.ok, r.mensagem);
-  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'planejados', 'configurações', 'registro']);
+  assert.deepEqual(amb.planilha.getSheets().map(a => a.getName()), ['lançamentos', 'recorrências', 'contas', 'cartões', 'categorias', 'orçamentos', 'planejados', 'planos', 'configurações', 'registro']);
   assert.deepEqual(amb.aba('planejados').cabecalho().slice(0, 12), ['código', 'nome', 'categoria', 'valor estimado', 'data', 'conta ou cartão', 'parcelas', 'de quem', '% Eduardo', 'observação', 'ligado', 'lançamento']);
   amb.planilha.getSheets().forEach(a => {
     if (a.getName() !== 'planejados' && a.getName() !== 'registro') assert.equal(JSON.stringify(a.dados), antes[a.getName()], 'a aba ' + a.getName() + ' não muda');

@@ -9,6 +9,7 @@ import { opsDeMudanca, lancadosDesde, dataNoPeriodo } from '../mudar-recorrencia
 import { camposDoFim, resumoDoFim, fimDoForm, erroDoFim, mostrarAte, mudarAte, mudarVezes, lerVezes } from '../repeticao.js';
 import { fracaoDasPartes } from '../divisao.js';
 import { recorrenciaDoForm, comecoDaConta, podeEntrarSozinha, entraSozinha, mesesDesde, lancadosAMao } from '../repetir-lancamento.js';
+import { podeMexer, acharGasto, acharPlano, noPlano, paraMarcar, dicaDoMarcado, opsDeMarcar } from '../planos.js';
 import * as Dados from '../dados.js';
 
 export const formulario = true;
@@ -19,11 +20,11 @@ function formVazio(app) {
   return {
     modo: 'novo', tipo: 'despesa', valorCent: 0, negativo: false, nome: '', data: app.hoje, categoria: '', conta: '', destino: '',
     parcelas: 1, fat1: '', deQuem: 'Casal', divisao: { modo: 'padrao', pct: app.ctx.config.divisaoPadrao, parteECent: 0 },
-    repete: false, estimado: false, ate: '', vezes: 0, fim: '', automatica: false, obs: '', tocado: {}, erro: ''
+    repete: false, estimado: false, ate: '', vezes: 0, fim: '', automatica: false, obs: '', plano: '', tocado: {}, erro: ''
   };
 }
 
-// Abre o formulário vazio, ou já preenchido (estorno, transferência, acerto).
+// Abre o formulário vazio, ou já preenchido (estorno, transferência, acerto, compra de um plano).
 export function novo(app, opcoes) {
   const f = formVazio(app);
   if (opcoes.tipo) f.tipo = opcoes.tipo;
@@ -34,12 +35,13 @@ export function novo(app, opcoes) {
     const it = itemPorCodigo(app, opcoes.estornoDe);
     Object.assign(f, {
       tipo: 'despesa', negativo: true, valorCent: Math.abs(it._c), nome: it.nome, categoria: it.categoria, conta: it.conta,
-      deQuem: it.deQuem, obs: 'estorno', estorno: true,
+      deQuem: it.deQuem, obs: 'estorno', estorno: true, plano: it.plano || '',
       divisao: divisaoDasLinhas(app, [it])
     });
   }
+  if (opcoes.plano) preencherDoPlano(app, f, opcoes.plano);
   if (f.tipo === 'acerto') preencherAcerto(app, f);
-  if (f.tipo === 'transferência' && !f.conta) f.conta = primeiraConta(app, app.pessoa);
+  if (f.tipo === 'transferência' && !f.conta) f.conta = primeiraConta(app, opcoes.dono || app.pessoa);
   if (!f.conta && f.tipo !== 'acerto') f.conta = primeiraConta(app, app.pessoa, f.tipo === 'despesa');
   app.form = f;
   app.ir('lancar');
@@ -71,6 +73,16 @@ export function opsDeRefazer(app, { codigo, modo, parcelas, valorCent, data, fat
 function primeiraConta(app, dono, aceitaCartao) {
   const l = listaDeContas(app, (c, ehCartao) => c.dono === dono && (aceitaCartao || !ehCartao) && !c.ehVR);
   return l.length ? l[0].valor : '';
+}
+
+// O que o gasto do plano já sabe: categoria, conta e de quem.
+function preencherDoPlano(app, f, codigo) {
+  const p = acharGasto(app.ctx, codigo);
+  f.plano = codigo;
+  if (!p) return;
+  Object.assign(f, { tipo: p._entra ? 'receita' : 'despesa', categoria: p.categoria, conta: p.conta, deQuem: p.deQuem });
+  if (p.deQuem === 'Casal') f.divisao = { modo: 'pct', pct: Math.round(p._fracE * 10000) / 100, parteECent: 0 };
+  f.tocado = { categoria: true, conta: !!p.conta, deQuem: true, divisao: true };
 }
 
 function preencherAcerto(app, f) {
@@ -108,9 +120,10 @@ function formDeEditar(app, codigo, modo) {
   Object.assign(f, {
     modo, codigo, original: it, tipo: R.TIPOS.indexOf(it.tipo) >= 0 ? it.tipo : 'despesa', valorCent: Math.abs(valor), negativo: valor < 0,
     nome: it.nome, data: R.ehData(it.data) ? it.data : app.hoje, categoria: it.categoria, conta: it.conta, destino: it.destino,
-    deQuem: it.deQuem || 'Casal', obs: it.obs, recorrencia: it.recorrencia, compra: it.compra,
+    deQuem: it.deQuem || 'Casal', obs: it.obs, recorrencia: it.recorrencia, compra: it.compra, plano: planoDaLinha(app, it),
     divisao: it._e !== undefined ? divisaoDasLinhas(app, [it]) : { modo: 'padrao', pct: 50, parteECent: 0 }
   });
+  f.planoAntes = f.plano;
   // Linha com problema: se as partes não fecham com o valor, a divisão volta ao padrão e a pessoa ajusta.
   if (it.motivos && (it.tipo === 'despesa' || it.tipo === 'receita')) {
     const fecha = R.ehNumero(it.parteE) && R.ehNumero(it.parteG) && R.cent(it.parteE) + R.cent(it.parteG) === valor;
@@ -129,6 +142,13 @@ function formDeEditar(app, codigo, modo) {
     f.antes = fotoDaCompra(f);
   }
   return f;
+}
+
+// O gasto do plano que este lançamento é. O confirmado antes de existirem os planos só tem a
+// ligação do outro lado.
+function planoDaLinha(app, it) {
+  const p = !it.plano && app.ctx.planejados.find(x => x.lancamento && (x.lancamento === it.codigo || x.lancamento === it.compra));
+  return p ? p.codigo : it.plano || '';
 }
 
 // O que, mudado na compra inteira, obriga a refazer as parcelas. O resto (nome,
@@ -364,6 +384,29 @@ function campoCategoria(app, f) {
       <button class="cat-op nova" data-acao="nova-categoria"><span class="bola" aria-hidden="true">${ICONE.mais}</span><span>Nova</span></button></div></div>`;
 }
 
+// Em "É de um plano?" não entra o que se repete, nem uma parcela sozinha: a marca é da compra.
+const podeMarcar = (app, f) => podeMexer() && !f.repete && (f.modo === 'novo' || f.modo === 'compra' || (f.modo === 'linha' && !f.original.recorrencia && !ehParcela(app, f.original)));
+const planosDoForm = (app, f) => (podeMarcar(app, f) ? paraMarcar(app, f, f.plano) : []);
+function planoDoForm(app, f) {
+  // A marca de um plano que não existe mais fica como está.
+  if (!podeMarcar(app, f) || (f.plano && !acharGasto(app.ctx, f.plano) && !acharPlano(app.ctx, f.plano))) return f.modo === 'mes' || f.modo === 'adiante' || f.repete ? '' : (f.original || {}).plano || '';
+  return planosDoForm(app, f).some(o => o.valor === f.plano) ? f.plano : '';
+}
+
+function dicaDoPlano(app, f) {
+  const o = f.original, ls = f.modo === 'compra' ? f.parcelasOriginais : o ? [o] : [];
+  const jaEra = f.plano && f.plano === f.planoAntes ? ls.reduce((s, l) => s + Math.abs(R.cent(l.valor)) * (f.negativo ? -1 : 1), 0) : 0;
+  return dicaDoMarcado(app, f.plano, f.negativo ? -f.valorCent : f.valorCent, jaEra);
+}
+
+// Só aparece com um plano valendo que tenha onde marcar.
+function campoPlano(app, f) {
+  const lista = planosDoForm(app, f);
+  if (!lista.length) return '';
+  const atual = planoDoForm(app, f), p = acharGasto(app.ctx, atual), juntar = acharPlano(app.ctx, atual);
+  return campoSelect('É de um plano?', 'plano', p ? noPlano(p) : juntar ? juntar.nome : '', opcoesSelect(lista, atual, 'Não'), 'Não', atual ? `<span data-dica="plano">${esc(dicaDoPlano(app, f))}</span>` : '');
+}
+
 // Quem fica com o gasto (ou com a receita) e, no do casal, quanto é de cada um.
 function campoDeQuem(app, f) {
   const dica = f.deQuem === 'Casal' ? textoDivisao(app, f) : f.deQuem === app.pessoa ? 'Fica só com você.' : `Fica só com ${app.outra === 'Geovana' ? 'a Geovana' : 'o Eduardo'}.`;
@@ -404,6 +447,7 @@ function camposDoGasto(app, f, c, mostraParcelas) {
     ${campoCategoria(app, f)}
     ${campoSelect(f.volta ? 'Voltou para' : f.tipo === 'receita' ? 'Entra em' : 'Conta ou cartão', 'conta', f.conta, opcoesSelect(contas, f.conta, 'Escolha'), 'Escolha', ajuda)}
     ${mostraParcelas ? campoParcelas(app, f) : ''}
+    ${campoPlano(app, f)}
     ${f.negativo && f.modo === 'novo' ? campoDeQuem(app, f) + parte + data : data + campoDeQuem(app, f) + parte}
     ${podeRepetir(app, f) ? chave('repete', f.repete, 'Repete todo mês', mesesDesde(app, f)) : ''}
     ${f.repete ? camposDoFim(app, f, f.data, 'mensal', f.valorCent) : ''}
@@ -435,6 +479,7 @@ function camposDaTroca(app, f, c) {
   return `${ehAcerto ? `<p class="de-para">${de === 'Geovana' ? 'Da Geovana para o Eduardo' : 'Do Eduardo para a Geovana'}</p>` : ''}
     ${campoSelect(ehAcerto ? 'Sai de' : 'De', 'conta', f.conta, opcoesSelect(origem, f.conta, 'Escolha'), 'Escolha')}
     ${campoSelect(ehAcerto ? 'Entra em' : 'Para', 'destino', f.destino, opcoesSelect(destinos, f.destino, 'Escolha'), 'Escolha')}
+    ${ehAcerto ? '' : campoPlano(app, f)}
     ${campoData(f)}${avisoDataDaConta(app, f)}${campoObs(f)}
     <p class="nota-form">${ehAcerto ? 'O acerto abate o que um deve ao outro e não conta como gasto.' : 'Transferência entre contas da mesma pessoa não conta como gasto nem como receita. Entre vocês dois, use o acerto.'}</p>`;
 }
@@ -585,6 +630,8 @@ export function aoDigitar(app, alvo, ev) {
     if (dp) dp.innerHTML = dicaParcelas(app, f);
     const dd = raiz.querySelector('[data-dica="divisao"]');
     if (dd && f.deQuem === 'Casal') dd.textContent = textoDivisao(app, f);
+    const dpl = raiz.querySelector('[data-dica="plano"]');
+    if (dpl) dpl.textContent = dicaDoPlano(app, f);
     refazerResumo(app, raiz);
     const parte = raiz.querySelector('[data-parte]');
     if (parte) parte.innerHTML = campoParteDoOutro(app, f);
@@ -621,7 +668,8 @@ export function aoDigitar(app, alvo, ev) {
     deQuemDaReceita(app, f);
     app.redesenhar(); return;
   }
-  if (campo === 'destino') { f.destino = alvo.value; f.destinoTocado = true; app.redesenhar(); }
+  if (campo === 'destino') { f.destino = alvo.value; f.destinoTocado = true; app.redesenhar(); return; }
+  if (campo === 'plano') { f.plano = alvo.value; app.redesenhar(); }
 }
 
 function refazerResumo(app, raiz) {
@@ -658,13 +706,13 @@ function novaCategoria(app) {
 
 // Despesa que era receita, ou o contrário, num lançamento que já existe. O que estava em
 // cada tipo fica guardado: quem toca no outro e volta encontra tudo como deixou.
-const DO_TIPO = ['conta', 'categoria', 'deQuem', 'parcelas', 'fat1', 'repete'];
+const DO_TIPO = ['conta', 'categoria', 'deQuem', 'parcelas', 'fat1', 'repete', 'plano'];
 function trocarTipo(app, f, tipo) {
   if (f.tipo === tipo) return;
   f._doTipo = Object.assign({}, f._doTipo, { [f.tipo]: Object.fromEntries(DO_TIPO.map(k => [k, f[k]])) });
   f.tipo = tipo; f.erro = ''; f.erroCampo = '';
   if (f._doTipo[tipo]) { Object.assign(f, f._doTipo[tipo]); return; }
-  Object.assign(f, { parcelas: 1, fat1: '', repete: false });
+  Object.assign(f, { parcelas: 1, fat1: '', repete: false, plano: '' });
   if ((app.ctx.categorias[f.categoria] || {}).tipo !== tipo) f.categoria = '';
   const c = contaObj(app, f.conta);
   if (tipo === 'receita' && (!c || c.ehCartao)) f.conta = primeiraConta(app, c ? c.dono : app.pessoa);
@@ -703,7 +751,7 @@ export const acoes = {
     f.tipo = alvo.dataset.valor;
     f.volta = false; f.negativo = false;
     f.erro = ''; f.erroCampo = '';
-    f.repete = false;
+    f.repete = false; f.plano = '';
     f.parcelas = 1; f.fat1 = '';
     if (f.tipo === 'acerto') preencherAcerto(app, f);
     else if (f.tipo === 'transferência') { f.nome = ''; f.conta = primeiraConta(app, app.pessoa); f.destino = ''; }
@@ -861,6 +909,11 @@ function validar(app, f) {
     if (rec && R.ehData(f.original.data) && R.periodo(rec, f.data) !== R.periodo(rec, f.original.data)) {
       return aviso('data', 'Escolha uma data em ' + (rec.frequencia === 'anual' ? f.original.data.slice(0, 4) : nomeMes(R.mesDe(f.original.data)).toLowerCase()) + ', que é quando esta recorrência cai.');
     }
+    // O gasto de todo mês de um plano, também.
+    const doPlano = f.modo === 'linha' && f.plano && f.plano === f.planoAntes ? acharGasto(app.ctx, f.plano) : null;
+    if (doPlano && doPlano.jeito === R.TODO_MES && R.ehData(f.original.data) && R.mesDe(f.data) !== R.mesDe(f.original.data)) {
+      return aviso('data', 'Escolha uma data em ' + nomeMes(R.mesDe(f.original.data)).toLowerCase() + ', que é o mês desta vez.');
+    }
     const semFim = f.repete && erroDoFim(f, f.data);
     if (semFim) return semFim;
     const outro = parteDoOutro(app, f);
@@ -911,8 +964,10 @@ function montarOps(app, f) {
   const pagador = c ? c.dono : app.pessoa;
   const base = {
     tipo: f.tipo, nome: f.nome.trim() || (f.tipo === 'acerto' ? 'Acerto (Pix)' : f.tipo === 'transferência' ? 'Transferência' : ''),
-    categoria: dm ? f.categoria : '', conta: f.conta, destino: dm ? '' : f.destino, deQuem: dm ? f.deQuem : '', obs: f.obs.trim()
+    categoria: dm ? f.categoria : '', conta: f.conta, destino: dm ? '' : f.destino, deQuem: dm ? f.deQuem : '', plano: planoDoForm(app, f), obs: f.obs.trim()
   };
+  // O gasto do plano guarda o código do que foi lançado, ou o da compra. Estorno não conta.
+  const marcar = lancamento => (podeMarcar(app, f) && !f.negativo ? opsDeMarcar(ctx, { de: f.planoAntes, para: base.plano, lancamento, g }) : []);
   const situacaoPelaData = (data) => (!ehCartao && data > app.hoje ? 'previsto' : 'efetivado');
 
   if (f.modo === 'novo') {
@@ -935,7 +990,7 @@ function montarOps(app, f) {
         .map(p => op('inserir', 'lancamentos', linha(Object.assign({}, base, {
           codigo: R.novoCodigo('L'), data: p.data, valor: p.valor, parteE: p.parteE, parteG: p.parteG, fatura: p.fatura,
           parcela: p.parcela, compra, situacao: 'efetivado'
-        })), g));
+        })), g)).concat(marcar(compra));
     }
     const l = linha(Object.assign({}, base, dm ? partes(app, f, valorCent, pagador) : {}, {
       codigo: R.novoCodigo('L'), data: f.data, valor: R.real(valorCent), situacao: situacaoPelaData(f.data), fatura: faturaDoForm(app, f)
@@ -946,16 +1001,12 @@ function montarOps(app, f) {
       codigo: R.novoCodigo('L'), data: f.data, tipo: 'acerto', nome: 'Acerto (Pix)', valor: R.real(outro.cent), conta: f.conta, destino: outro.destino,
       situacao: l.situacao, obs: 'parte ' + (outro.para === 'Geovana' ? 'da Geovana' : 'do Eduardo') + ' em ' + base.nome
     });
-    return [op('inserir', 'lancamentos', l, g)].concat(acerto ? [op('inserir', 'lancamentos', acerto, g)] : []);
+    return [op('inserir', 'lancamentos', l, g)].concat(acerto ? [op('inserir', 'lancamentos', acerto, g)] : [], marcar(l.codigo));
   }
-
-  // O planejado que virou lançamento aponta para o código dele, ou para o da compra.
-  const religarPlanejado = (de, para) => ctx.planejados.filter(p => de && p.lancamento === de)
-    .map(p => Dados.op.alterar('planejados', p.codigo, Object.assign({}, p._bruta, { lancamento: para }), g, p._bruta));
 
   // Compra à vista que virou parcelada: a linha dela passa a ser a primeira parcela,
   // com o mesmo código, e as outras entram junto. Apagar e lançar de novo soltaria
-  // o planejado que nasceu dela.
+  // o gasto do plano que ela é.
   if (f.modo === 'linha' && f.parcelas > 1 && podeParcelar(app, f)) {
     const o = f.original, compra = R.novoCodigo('C');
     const ops = R.gerarParcelas({ data: f.data, valor: R.real(valorCent), n: f.parcelas, cartao: c, fracE: fracaoE(app, f), pagador, fatura1: faturaDoForm(app, f) }).map((p, k) => {
@@ -966,7 +1017,7 @@ function montarOps(app, f) {
       }));
       return k ? op('inserir', 'lancamentos', dados, g) : op('alterar', 'lancamentos', dados, g, sobre(o));
     });
-    return ops.concat(religarPlanejado(o.codigo, compra));
+    return ops.concat(marcar(compra));
   }
 
   if (f.modo === 'linha') {
@@ -980,9 +1031,8 @@ function montarOps(app, f) {
     }));
     if (o.tipo === 'pagamento de fatura' || o.tipo === 'ajuste') { l.tipo = o.tipo; l.destino = o.destino; l.categoria = ''; l.deQuem = ''; l.parteE = ''; l.parteG = ''; }
     // Compra que voltou a 1x numa versão antiga ficou com o código de compra: ele sai.
-    const antiga = o.compra && !ehParcela(app, o) ? religarPlanejado(o.compra, o.codigo) : null;
-    if (antiga) l.compra = '';
-    const muda = [op('alterar', 'lancamentos', l, g, sobre(o))].concat(antiga || []);
+    if (o.compra && !ehParcela(app, o)) l.compra = '';
+    const muda = [op('alterar', 'lancamentos', l, g, sobre(o))].concat(marcar(o.codigo));
     if (!f.repete || !podeRepetir(app, f)) return muda;
     // Passou a se repetir: este lançamento é o primeiro mês, com o mesmo código, e os que
     // já tinham sido lançados à mão nos meses seguintes entram na recorrência como estão.
@@ -999,9 +1049,9 @@ function montarOps(app, f) {
       const frac = fracaoE(app, f);
       return parcelas.map(l => {
         const p = agora.divisao === f.antes.divisao ? null : R.dividir(R.cent(l.valor), frac, pagador);
-        return op('alterar', 'lancamentos', linha(Object.assign({}, l._bruta, { nome: base.nome, categoria: base.categoria },
+        return op('alterar', 'lancamentos', linha(Object.assign({}, l._bruta, { nome: base.nome, categoria: base.categoria, plano: base.plano },
           base.obs === f.original.obs ? {} : { obs: base.obs }, p ? { deQuem: f.deQuem, parteE: R.real(p.e), parteG: R.real(p.g) } : {})), g, sobre(l));
-      });
+      }).concat(marcar(f.compra));
     }
     const ops = parcelas.map(l => op('apagar', 'lancamentos', { codigo: l.codigo }, g, sobre(l)));
     // De volta a 1x, deixa de ser parcelada: sem o código de compra e sem os botões de parcela.
@@ -1011,7 +1061,7 @@ function montarOps(app, f) {
         codigo: R.novoCodigo('L'), data: p.data, valor: p.valor, parteE: p.parteE, parteG: p.parteG,
         fatura: ehCartao ? p.fatura : '', parcela: p.parcela, compra, situacao: ehCartao ? 'efetivado' : situacaoPelaData(p.data)
       })), g)));
-    return compra ? ops : ops.concat(religarPlanejado(f.compra, ops[ops.length - 1].chave));
+    return ops.concat(marcar(compra || ops[ops.length - 1].chave));
   }
 
   const rec = f.rec;

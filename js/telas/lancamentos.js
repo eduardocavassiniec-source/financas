@@ -79,7 +79,8 @@ function grupo(app, titulo, itens, opcoes = {}) {
 
 function quandoVem(app, it) {
   const data = R.dataCurta(it.data);
-  if (it.planejado || it._ehCartao) return (it._ehCartao ? 'no cartão, ' : '') + data;
+  if (it.verba) return 'o que falta da verba';
+  if (it.planejado || it._ehCartao) return (it._ehCartao ? 'no cartão, ' : '') + (it.mesSo && !it.parcela ? 'sem dia marcado' : data);
   if (it.auto) return 'entra sozinha em ' + data;
   if (it.tipo === 'receita') return (it.data < app.hoje ? 'era para ' : 'recebe ') + data;
   if (it.tipo === 'despesa') return (it.data < app.hoje ? 'venceu ' : 'vence ') + data;
@@ -97,7 +98,7 @@ function corpo(app, r) {
   let h = Object.keys(porDia).sort().reverse().map(d => grupo(app, d === '0000-00-00' ? 'Sem data' : rotuloDoDia(d, app.hoje), porDia[d].sort(maisNovo))).join('');
   if (previstos.length) {
     previstos.sort((a, b) => (a.it.data < b.it.data ? -1 : 1));
-    h += grupo(app, app.mes < app.hoje.slice(0, 7) ? 'Falta confirmar' : 'Ainda vai acontecer', previstos, { sub: it => esc(quandoVem(app, it) + ' · ' + it.conta) });
+    h += grupo(app, app.mes < app.hoje.slice(0, 7) ? 'Falta confirmar' : 'Ainda vai acontecer', previstos, { sub: it => esc([quandoVem(app, it), it.conta].filter(Boolean).join(' · ')) });
   }
   if (!h) {
     const nada = f.grupo === 'entradas' ? 'Nada entrou' : f.grupo === 'saidas' ? 'Nada saiu' : f.grupo === 'contas' ? 'Nada passou de uma conta para outra' : 'Nenhum lançamento';

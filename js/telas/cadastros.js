@@ -4,12 +4,13 @@ import { R, esc, moeda, dataBR, lerNumero, ICONE } from '../formato.js';
 import { campoValor, paraCampo } from '../valor.js';
 import { topoVolta, nadaAqui, opcoesSelect, opConfig } from './comum.js';
 import { opPelaMedia } from './categoria.js';
+import { ondeCorrigir } from '../planos.js';
 import * as Avisos from '../avisos.js';
 import * as Dados from '../dados.js';
 
 export function ehFormulario(app) { return app.rota === 'conta' || app.rota === 'cartao' || app.rota === 'configuracoes'; }
 
-const NOMES_ABAS = { lancamentos: 'lançamentos', recorrencias: 'recorrências', contas: 'contas', cartoes: 'cartões', categorias: 'categorias', orcamentos: 'orçamentos', planejados: 'planejados', conferencia: 'conferência' };
+const NOMES_ABAS = { lancamentos: 'lançamentos', recorrencias: 'recorrências', contas: 'contas', cartoes: 'cartões', categorias: 'categorias', orcamentos: 'orçamentos', planejados: 'planejados', planos: 'planos', conferencia: 'conferência' };
 
 /* ------------------------------------------------------------- categorias */
 
@@ -288,9 +289,13 @@ export function oferecerDataDasContas(app) {
 /* -------------------------------------------------------------- problemas */
 
 function problemas(app) {
-  const ps = app.ctx.problemas;
+  const ps = app.ctx.problemas, abre = p => {
+    if (p.aba === 'lancamentos' && p.chave) return `data-acao="abrir-item" data-codigo="${esc(p.chave)}"`;
+    const rota = p.aba === 'recorrencias' && p.chave ? 'recorrencia/' + p.chave : p.aba === 'planejados' || p.aba === 'planos' ? ondeCorrigir(app.ctx, p.aba, p.chave) : '';
+    return rota && `data-acao="ir" data-rota="${esc(rota)}"`;
+  };
   return `<div class="tela sem-barra">${topoVolta('Problemas da planilha', 'mais')}
-    ${ps.length ? `<p class="explica">Estas linhas ficam fora das contas até serem corrigidas, na planilha ou aqui. As de lançamento, de recorrência e de planejado dá para abrir e corrigir no app.</p><div class="lista opcoes">${ps.map(p => `<button class="item" ${p.aba === 'lancamentos' && p.chave ? `data-acao="abrir-item" data-codigo="${esc(p.chave)}"` : p.aba === 'recorrencias' && p.chave ? `data-acao="ir" data-rota="recorrencia/${esc(p.chave)}"` : p.aba === 'planejados' && p.chave ? `data-acao="ir" data-rota="planejado/${esc(p.chave)}"` : ''}>
+    ${ps.length ? `<p class="explica">Estas linhas ficam fora das contas até serem corrigidas, na planilha ou aqui. As de lançamento, de recorrência e de plano dá para abrir e corrigir no app.</p><div class="lista opcoes">${ps.map(p => `<button class="item" ${abre(p)}>
       <span class="meio"><span class="nome">${esc(p.nome || p.chave || '(sem nome)')}</span><span class="lbl">aba ${esc(NOMES_ABAS[p.aba])}, linha ${p.linha || '?'}: ${esc(p.motivos.join('; '))}</span></span></button>`).join('')}</div>` : nadaAqui('Nenhum problema. Tudo o que está na planilha entra nas contas.')}
   </div>`;
 }

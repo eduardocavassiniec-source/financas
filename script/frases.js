@@ -76,6 +76,8 @@ var Frases = (function () {
     var p = ls[0], x = Object.assign({}, p, { c: 0, e: 0, g: 0, n: ls.length });
     if (p.recorrencia && Regras.statusDoItem(p, ctx.hoje) !== 'efetivado') return null;
     ls.forEach(function (l) { x.c += l._c; x.e += l._e; x.g += l._g; });
+    // O mês que não vem fica lançado em zero, e aí ninguém pagou nem recebeu nada.
+    if (p.recorrencia && !x.c) return null;
     return x;
   }
 
@@ -254,11 +256,15 @@ var Frases = (function () {
   /* -------------------------------------------------------- contas a pagar */
 
   // O que a pessoa tem de pagar até hoje: o mesmo que está em Falta pagar, no Início,
-  // saindo de conta ou de cartão dela. O que entra sozinho não está lá.
+  // saindo de conta ou de cartão dela. O que entra sozinho não está lá. O gasto de um plano que
+  // ainda não tem conta lembra os dois, ou só quem é dono dele, e o que se guarda para um plano
+  // lembra cada um da parte dele, no último dia do mês.
+  function valorPara(it, pessoa) { return it.juntar ? parteDe({ e: it._e, g: it._g }, pessoa) : it._c; }
+
   function contasParaPagar(ctx, pessoa) {
     var hoje = ctx.hoje, mes = Regras.mesDe(hoje);
-    var itens = Regras.faltaPagarReceber(ctx, mes).filter(function (it) { return it.tipo !== 'receita' && it._dono === pessoa && it.data <= hoje; }).map(function (it) {
-      return { nome: it.nome || it.tipo, valor: it._c, data: it.data, conta: it.conta, destino: it.destino, ehCartao: it._ehCartao, cerca: !!it.estimado, planejado: !!it.planejado, tipo: it.tipo,
+    var itens = Regras.faltaPagarReceber(ctx, mes).filter(function (it) { return it.tipo !== 'receita' && Regras.ehDe(it, pessoa) && it.data <= hoje && valorPara(it, pessoa); }).map(function (it) {
+      return { nome: (it.juntar ? 'guardar para ' : '') + (it.nome || it.tipo), valor: valorPara(it, pessoa), mesSo: !!it.mesSo, juntar: !!it.juntar, data: it.data, conta: it.conta, destino: it.destino, ehCartao: it._ehCartao, cerca: !!it.estimado, planejado: !!it.planejado, tipo: it.tipo,
         rota: 'pagar/' + encodeURIComponent(it.codigo) };
     });
     // Quem paga a fatura é o dono da conta de onde ela sai, mesmo que o cartão seja do outro.
@@ -284,7 +290,11 @@ var Frases = (function () {
     var c = contas[0], quanto = ', ' + cerca + dinheiro(c.valor), nome = cortar(c.nome, 40), passou = c.data < hoje;
     var dia = !passou ? 'hoje' : Regras.difDias(c.data, hoje) === 1 ? 'ontem' : 'em ' + Regras.dataCurta(c.data);
     var sai = c.conta ? 'Sai ' + (c.ehCartao ? 'do seu cartão ' : 'da sua conta ') + soNome(c.conta) + '. ' : '';
-    if (c.planejado) return { titulo: nome + ', planejado para ' + dia.replace(/^em /, '') + quanto, texto: sai + 'Se já comprou, toque aqui para confirmar.', rota: c.rota };
+    if (c.juntar) return { titulo: 'Falta ' + nome + quanto, texto: 'É o que o plano pede para este mês. Toque aqui para lançar a transferência.', rota: c.rota };
+    if (c.planejado) {
+      var mesDele = Regras.mesDe(c.data) === Regras.mesDe(hoje) ? 'este mês' : Regras.MESES[+c.data.slice(5, 7) - 1];
+      return { titulo: nome + ', planejado para ' + (c.mesSo ? mesDele : dia.replace(/^em /, '')) + quanto, texto: sai + 'Se já ' + (c.ehCartao ? 'comprou' : 'pagou') + ', toque aqui para confirmar.', rota: c.rota };
+    }
     if (c.tipo === 'transferência' || c.tipo === 'acerto') {
       return { titulo: passou ? nome + ' era para ' + dia.replace(/^em /, '') + quanto : 'Hoje tem ' + nome + quanto,
         texto: 'Da sua conta ' + soNome(c.conta) + ' para ' + c.destino + '. Depois de fazer, toque aqui para confirmar.', rota: c.rota };

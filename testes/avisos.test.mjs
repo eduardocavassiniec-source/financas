@@ -286,6 +286,19 @@ test('recorrência que só foi cadastrada, mês que ainda vem e a que entra sozi
   assert.deepEqual(c.doisMinutos(), []);
 });
 
+test('a conta que não vem num mês não é avisada como paga', () => {
+  const c = montar(), rec = regra({ inicio: '2026-11-04' }), zero = gasto({ nome: 'Internet', categoria: 'Moradia', valor: 0, parteE: 0, parteG: 0, recorrencia: rec.codigo });
+  c.regra('Eduardo', rec); c.doisMinutos();
+  c.por('Eduardo', zero);
+  assert.deepEqual(c.doisMinutos(), [], 'marcada com Não tem este mês');
+  c.muda('Eduardo', zero, { valor: 110, parteE: 55, parteG: 55 });
+  so(c.doisMinutos(), 'Geovana', 'Eduardo pagou Internet, R$ 110,00', 'Do casal, sua parte é R$ 55,00. Agora você deve R$ 55,00 a ele.');
+  c.muda('Eduardo', zero, { valor: 0, parteE: 0, parteG: 0 });
+  so(c.doisMinutos(), 'Geovana', 'Eduardo apagou Internet, R$ 110,00', 'Sua parte era R$ 55,00. Agora ninguém deve nada a ninguém.');
+  c.apaga('Eduardo', zero);
+  assert.deepEqual(c.doisMinutos(), [], 'desfeita, o mês só volta a esperar');
+});
+
 test('mexer direto na planilha não avisa', () => {
   const c = montar(), l = gasto({});
   c.por('Eduardo', l); c.doisMinutos();
@@ -649,6 +662,38 @@ test('o que entra sozinho, o que vai receber e o planejado desligado não são l
   assert.deepEqual(manha(c, '2026-12-10'), []);
   c.gravar('Eduardo', { aba: 'planejados', tipo: 'inserir', chave: 'P2', dados: plano({ codigo: 'P2', nome: 'Viagem', valor: 800, parcelas: 1, data: '2026-12-11', ligado: 'sim' }) });
   so(manha(c, '2026-12-11'), 'Eduardo', 'Viagem, planejado para hoje, R$ 800,00', 'Sai do seu cartão Nubank. Se já comprou, toque aqui para confirmar.', '#/pagar/~p~P2~1');
+});
+
+test('gasto de um plano: sem conta lembra os dois ou só o dono dele, e sem dia lembra no fim do mês', () => {
+  const c = montar(), g = (codigo, o) => ({ aba: 'planejados', tipo: 'inserir', chave: codigo, dados: Object.assign({ codigo, nome: 'Frete', categoria: 'Compras', valor: 800, data: '', conta: '', parcelas: 1, deQuem: 'Casal', pctE: '', obs: '', ligado: 'não', lancamento: '', plano: 'NMUDANCA0', jeito: 'uma vez', sentido: 'sai', meses: '' }, o) });
+  c.gravar('Eduardo', { aba: 'planos', tipo: 'inserir', chave: 'NMUDANCA0', dados: { codigo: 'NMUDANCA0', nome: 'Mudança', tipo: 'organizar', situacao: 'simulação', mes: '2026-12', deQuem: 'Casal' } }, g('PFRETE000', { data: '2026-12-10' }));
+  assert.deepEqual(manha(c, '2026-12-10'), [], 'na simulação, ninguém é lembrado');
+  const plano = c.pedir({ quem: 'Eduardo', acao: 'ler', grupos: { planos: {} } }).abas.planos.linhas[0];
+  c.gravar('Eduardo', { aba: 'planos', tipo: 'alterar', chave: 'NMUDANCA0', dados: Object.assign({}, plano, { situacao: 'valendo' }) });
+  c.amb.definirAgora('2026-12-10T10:20:00');
+  const as = manha(c, '2026-12-11');
+  assert.deepEqual(as.map(a => [a.para, a.titulo, a.texto, a.abre]), ['Eduardo', 'Geovana'].map(q => [q, 'Frete, planejado para ontem, R$ 800,00', 'Se já pagou, toque aqui para confirmar.', '#/pagar/~p~PFRETE000~1']));
+  c.gravar('Eduardo', { aba: 'planejados', tipo: 'apagar', chave: 'PFRETE000' }, g('PLIMPEZA0', { nome: 'Limpeza', valor: 300, data: '2026-12-12', deQuem: 'Geovana' }));
+  so(manha(c, '2026-12-12'), 'Geovana', 'Limpeza, planejado para hoje, R$ 300,00', 'Se já pagou, toque aqui para confirmar.');
+  // A verba não é lembrada: as compras é que vão abatendo.
+  c.gravar('Eduardo', { aba: 'planejados', tipo: 'apagar', chave: 'PLIMPEZA0' }, g('PMOVEIS00', { nome: 'Móveis', valor: 2000, conta: 'Nubank', meses: 0 }), g('PTINTA000', { nome: 'Tinta', valor: 90, jeito: 'verba', meses: 0 }));
+  assert.deepEqual(manha(c, '2026-12-30'), [], 'só com o mês, espera ele acabar');
+  so(manha(c, '2026-12-31'), 'Eduardo', 'Móveis, planejado para este mês, R$ 2.000,00', 'Sai do seu cartão Nubank. Se já comprou, toque aqui para confirmar.', '#/pagar/~p~PMOVEIS00~1');
+  so(manha(c, '2027-01-02'), 'Eduardo', 'Móveis, planejado para dezembro, R$ 2.000,00', 'Sai do seu cartão Nubank. Se já comprou, toque aqui para confirmar.');
+});
+
+test('juntar para um plano: no fim do mês, cada um é lembrado do que falta guardar da parte dele', () => {
+  const c = montar(), dados = { codigo: 'NFESTA000', nome: 'Festa de junho', tipo: 'juntar', situacao: 'valendo', mes: '2026-12', valor: 6000, data: '2027-06-10', deQuem: 'Casal', pctE: 60 };
+  c.gravar('Geovana', { aba: 'planos', tipo: 'inserir', chave: 'NFESTA000', dados });
+  assert.deepEqual(manha(c, '2026-12-30'), []);
+  const as = manha(c, '2026-12-31'), texto = 'É o que o plano pede para este mês. Toque aqui para lançar a transferência.';
+  assert.deepEqual(as.map(a => [a.para, a.titulo, a.texto, a.abre]), [['Eduardo', 'Falta guardar para Festa de junho, R$ 600,00', texto, '#/pagar/~g~NFESTA000'], ['Geovana', 'Falta guardar para Festa de junho, R$ 400,00', texto, '#/pagar/~g~NFESTA000']]);
+  c.gravar('Eduardo', { aba: 'contas', tipo: 'inserir', chave: 'Reserva E', dados: { nome: 'Reserva E', tipo: 'Reserva', dono: 'Eduardo', saldoInicial: 0, dataSaldo: '2026-12-01', ativa: 'sim' } });
+  c.por('Eduardo', gasto({ tipo: 'transferência', nome: 'Transferência', categoria: '', deQuem: '', parteE: '', parteG: '', valor: 600, conta: 'Inter', destino: 'Reserva E', data: '2026-12-31', plano: 'NFESTA000' }));
+  c.amb.definirAgora('2027-01-30T09:20:00'); c.chegou();
+  assert.deepEqual(manha(c, '2027-01-30'), []);
+  // O que faltou guardar em dezembro se divide pelos meses que restam.
+  assert.deepEqual(manha(c, '2027-01-31').map(a => [a.para, a.titulo]), [['Eduardo', 'Falta guardar para Festa de junho, R$ 648,00'], ['Geovana', 'Falta guardar para Festa de junho, R$ 432,00']]);
 });
 
 test('quem não ligou os avisos não é lembrado, e sem ninguém ligado a rotina nem lê a planilha', () => {

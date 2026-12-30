@@ -155,12 +155,12 @@ with sync_playwright() as pw:
     ok('julho de 2027, previsto: entra' in (edu.get_attribute('[data-acao="lt-mes"][data-mes="2027-07"]', 'aria-label') or ''), 'cada mês do gráfico se descreve para o leitor de tela')
     edu.screenshot(path=f'{SAIDA}/01-cascata.png', full_page=True)
 
-    # Desligar a viagem tira os R$ 100.000 da saída de julho.
-    edu.click('.lt-plan [data-acao="ligar"][data-codigo="PVIAGEM23"]'); esperar_salvar(edu)
+    # A viagem de volta à simulação tira os R$ 100.000 da saída de julho.
+    ir(edu, 'plano-editar/PVIAGEM23'); edu.click('[data-acao="simular"]'); esperar_salvar(edu); ir(edu, 'linha-do-tempo')
     jul2 = next(m for m in meses_da_lista(edu) if m[0] == '2027-07')
     ok(jul[3] - jul2[3] == 10000000 and jul2[2] == jul[2], 'sem a viagem, julho sai R$ 100.000,00 a menos')
     fecha(edu, 'Casal sem a viagem', 1171250)
-    edu.click('.lt-plan [data-acao="ligar"][data-codigo="PVIAGEM23"]'); esperar_salvar(edu)
+    ir(edu, 'plano/PVIAGEM23'); edu.click('[data-acao="vamos-fazer"]'); esperar_salvar(edu); ir(edu, 'linha-do-tempo')
 
     # Visão Eu das duas pessoas.
     edu.click('[data-acao="visao"][data-valor="eu"]'); edu.wait_for_timeout(400)

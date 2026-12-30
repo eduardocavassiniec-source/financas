@@ -664,7 +664,7 @@ var Conferir = (function () {
     e.contas.forEach(function (nome) {
       var ehCartao = !!R.buscarContaOuCartao(ctx, nome).ehCartao;
       var ls = ehCartao ? R.ocorrenciasVirtuais(ctx, R.somaDias(hoje, -DIAS_DIFERENTE), ate, daqui(nome)) : R.pendentes(ctx, de, ate, daqui(nome));
-      if (ehCartao) R.planejadosQueContam(ctx, daqui(nome)).forEach(function (p) { if (p.data >= de && p.data <= ate) ls.push(R.itemDoPlanejado(ctx, p)); });
+      if (ehCartao) ls = ls.concat(R.planosParaConfirmar(ctx, de, ate, daqui(nome)));
       ls.forEach(function (it) { pend.push({ it: it, conta: nome, n: it.parcelas || 1, c: ehCartao ? it._c : R.efeito(it, nome), data: it.data, nome: it.nome }); });
     });
     if (!pend.length) return;
@@ -673,7 +673,9 @@ var Conferir = (function () {
     function deOutra(b, nome) { var sabe = nomeAprendido(e, b); return !!sabe && sabe.certeza && sabe.nome !== nome; }
     melhoresPares(movs, pend, function (b, p) {
       if (b.conta !== p.conta || b.n !== p.n || !mesmoSinal(b, p)) return Infinity;
-      var d = dias(b.data, p.data), nome = combina(e, b.lido, p.nome), dif = Math.abs(valorDe(b) - p.c) / Math.abs(p.c);
+      var nome = combina(e, b.lido, p.nome), dif = Math.abs(valorDe(b) - p.c) / Math.abs(p.c);
+      // Do gasto de um plano que só tem o mês, qualquer dia dele serve, com o nome ou com o valor exato.
+      var d = p.it.mesSo && R.mesDe(b.data) === R.mesDe(p.data) ? QUASE_NO_DIA + 1 : dias(b.data, p.data);
       if (dif === 0 && d <= 7) return d + (nome >= 0.5 ? 0 : 5);
       if (nome >= 0.5 && d <= 15 && dif <= 0.5) return 10 + d + dif * 20;
       // Na primeira vez, o banco dá um nome que ninguém conhece: vale o valor quase igual
@@ -1159,12 +1161,13 @@ var Conferir = (function () {
     return achou;
   }
 
-  // Um mês de recorrência continua no mês dele (no ano, na anual): em outro, o de origem
-  // voltaria a esperar o Paguei.
+  // Um mês de recorrência, ou de um gasto de todo mês de um plano, continua no mês dele (no
+  // ano, na anual): em outro, o de origem voltaria a esperar o Paguei.
   function noPeriodo(ctx, l, data) {
-    var rec = l.recorrencia && ctx.recsPorCodigo[l.recorrencia];
-    if (!rec || R.periodo(rec, data) === R.periodo(rec, l.data)) return data;
-    var per = R.periodo(rec, l.data), anual = per.length === 4, inicio = per + (anual ? '-01-01' : '-01');
+    var rec = l.recorrencia && ctx.recsPorCodigo[l.recorrencia], todoMes = l.todoMes || ctx.planejados.some(function (p) { return p.codigo === l.plano && p.jeito === R.TODO_MES; });
+    var per = rec ? R.periodo(rec, l.data) : todoMes ? R.mesDe(l.data) : '';
+    if (!per || (rec ? R.periodo(rec, data) : R.mesDe(data)) === per) return data;
+    var anual = per.length === 4, inicio = per + (anual ? '-01-01' : '-01');
     return data < inicio ? inicio : anual ? per + '-12-31' : R.ultimoDiaDoMes(per);
   }
 

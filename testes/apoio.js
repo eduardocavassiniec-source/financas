@@ -21,7 +21,8 @@ function abasBase(ponto, dividaInicial) {
     recorrencias: [],
     lancamentos: [],
     orcamentos: [],
-    planejados: []
+    planejados: [],
+    planos: []
   };
 }
 
@@ -95,7 +96,22 @@ function plan(abas, o) {
   return x;
 }
 
+// Plano: nasce como simulação, como no app. A opção é um plano do tipo "opção", com o código
+// do plano de escolher em "plano".
+function plano(abas, o) {
+  const x = Object.assign({ codigo: R.novoCodigo('N'), nome: 'Plano', tipo: 'organizar', plano: '', situacao: o.tipo === 'opção' ? '' : 'simulação', mes: '', categoria: '',
+    opcao: '', valor: '', data: '', guardado: '', deQuem: 'Casal', pctE: '', obs: '' }, o);
+  x._linha = abas.planos.length + 2;
+  abas.planos.push(x);
+  return x;
+}
+
+// Gasto de um plano: sem conta e sem data, até alguém escolher.
+function gasto(abas, dono, o) {
+  return plan(abas, Object.assign({ nome: 'Gasto', data: '', conta: '', parcelas: '', plano: dono.codigo, jeito: 'uma vez', sentido: 'sai', meses: 0, troca: '', encerrada: '' }, o));
+}
+
 const ctx = (abas, hoje) => R.criarContexto(abas, hoje);
 const reais = c => Math.round(c) / 100;
 
-module.exports = { R, abasBase, lanc, parcelada, rec, orc, plan, ctx, reais, dono };
+module.exports = { R, abasBase, lanc, parcelada, rec, orc, plan, plano, gasto, ctx, reais, dono };

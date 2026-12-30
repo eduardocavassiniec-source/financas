@@ -21,9 +21,11 @@ export function textoDeCentavos(cent) {
 export function paraCampo(numero) { return R.ehNumero(numero) ? textoDeCentavos(R.cent(numero)) : ''; }
 
 // O input pronto. "atributos" é HTML (data-campo, aria-label); "negativo" põe o
-// botão que troca o sinal, porque o teclado de números não tem o menos.
-export function campoValor({ classe = 'entrada num', valor = '', atributos = '', negativo = false }) {
-  const campo = `<input class="${classe}" type="text" inputmode="numeric" autocomplete="off" data-valor="" ${atributos} value="${esc(valor)}" placeholder="0,00">`;
+// botão que troca o sinal, porque o teclado de números não tem o menos; "cifra"
+// mostra o R$ dentro do campo.
+export function campoValor({ classe = 'entrada num', valor = '', atributos = '', negativo = false, cifra = false }) {
+  const antes = cifra ? 'R$ ' : '', texto = valor && cifra && !/^-?R\$/.test(valor) ? antes + valor : valor;
+  const campo = `<input class="${classe}" type="text" inputmode="numeric" autocomplete="off" data-valor="${cifra ? 'R$' : ''}" ${atributos} value="${esc(texto)}" placeholder="${antes}0,00">`;
   if (!negativo) return campo;
   // O input vem antes no HTML: dentro de um label, o toque no rótulo vai para o
   // primeiro controle, e tem de ser o campo. Na tela, o botão fica à esquerda.

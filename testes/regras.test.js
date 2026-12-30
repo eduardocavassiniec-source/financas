@@ -873,7 +873,7 @@ test('linha do tempo do casal: contas correntes sem o VR, recorrências, faturas
   assert.deepEqual(meses(lt).slice(6, 8), [['2027-06', 35100], ['2027-07', 23100]]);
   // O último gasto lançado que não é recorrência é a viagem, em julho: a linha para ali.
   assert.deepEqual([lt.meses.length, lt.meses[lt.meses.length - 1].mes], [8, '2027-07']);
-  assert.deepEqual([lt.apertado.mes, lt.negativo, lt.planejados], ['2026-12', null, 0]);
+  assert.deepEqual([lt.apertado.mes, lt.negativo, lt.planos], ['2026-12', null, 0]);
   // Sem orçamento, o fim deste mês é o mesmo da tela Contas.
   assert.equal(R.saldoPrevisto(c, '2026-12', null), R.saldoFimDoMes(c, 'Inter Eduardo') + R.saldoFimDoMes(c, 'Nubank Geovana'));
   // Desligar a viagem tira os R$ 16.000 de julho em diante.
@@ -891,14 +891,14 @@ test('linha do tempo: mês mais apertado, primeiro negativo e os planejados que 
   plan(abas, { nome: 'Sofá', valor: 3000, data: '2027-09-10', ligado: 'sim' });
   const c = ctx(abas, '2026-12-10');
   const lt = R.linhaDoTempo(c, null);
-  assert.deepEqual([lt.apertado.mes, reais(lt.apertado.saldo), lt.negativo.mes, lt.planejados], ['2027-03', -4000, '2027-03', 1]);
+  assert.deepEqual([lt.apertado.mes, reais(lt.apertado.saldo), lt.negativo.mes, lt.planos], ['2027-03', -4000, '2027-03', 1]);
   // Na visão de cada um: a viagem sai da conta do Eduardo, e a metade da Geovana entra como acertada.
   const e = R.linhaDoTempo(c, 'Eduardo'), g = R.linhaDoTempo(c, 'Geovana');
   assert.deepEqual([reais(e.hoje), reais(g.hoje)], [5000, 3000]);
   assert.equal(reais(R.saldoPrevisto(c, '2027-03', 'Eduardo')), 5000 + 4000 - 16000 + 8000);
   assert.equal(reais(R.saldoPrevisto(c, '2027-03', 'Geovana')), 3000 - 8000);
   // Para a Geovana, sem receita, o sofá de setembro deixa setembro ainda mais apertado.
-  assert.deepEqual([g.negativo.mes, g.apertado.mes, reais(g.apertado.saldo), g.planejados], ['2027-03', '2027-09', -6500, 2]);
+  assert.deepEqual([g.negativo.mes, g.apertado.mes, reais(g.apertado.saldo), g.planos], ['2027-03', '2027-09', -6500, 2]);
   e.meses.forEach((x, k) => assert.equal(x.saldo + g.meses[k].saldo, lt.meses[k].saldo, x.mes));
 });
 

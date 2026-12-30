@@ -289,7 +289,7 @@ def parte_valor(nav):
     ok(p.input_value(L) == '10.000,00', f'limite aparece com ponto e vírgula ({p.input_value(L)})')
     p.evaluate("location.hash = '#/inicio'"); p.wait_for_timeout(500)
     soltos = []
-    for rota in ['recorrencia/nova', 'planejado/novo', 'conta/nova', 'cartao/novo', 'configuracoes', 'ponto']:
+    for rota in ['recorrencia/nova', 'plano-criar/juntar', 'conta/nova', 'cartao/novo', 'configuracoes', 'ponto']:
         c2, q = celular(nav); ir(q, rota)
         soltos += [f'{rota}: {x}' for x in q.evaluate("""() => [...document.querySelectorAll('input[inputmode="decimal"]')].map(e => e.dataset.campo || e.dataset.folha)""")]
         c2.close()
@@ -615,7 +615,7 @@ def parte_volta(nav):
 def parte_textos(nav):
     c, p = celular(nav)
     vistos = {}
-    for rota in ['inicio', 'lancamentos', 'contas', 'mais', 'linha-do-tempo', 'mes', 'planejados', 'recorrencias', 'recorrencias/todas', 'recorrencia/nova', 'planejado/novo', 'configuracoes', 'cadastro', 'conta/nova', 'cartao/novo', 'categorias', 'categoria/Compras', 'divida', 'problemas', 'ponto']:
+    for rota in ['inicio', 'lancamentos', 'contas', 'mais', 'linha-do-tempo', 'mes', 'planos', 'recorrencias', 'recorrencias/todas', 'recorrencia/nova', 'plano-novo', 'plano-criar/juntar', 'configuracoes', 'cadastro', 'conta/nova', 'cartao/novo', 'categorias', 'categoria/Compras', 'divida', 'problemas', 'ponto']:
         ir(p, rota); vistos[rota] = T(p, '#app')
     ir(p, 'inicio'); p.click('[data-acao="lancar"]'); p.wait_for_timeout(400); p.click('[data-acao="tipo"][data-valor="receita"]'); p.wait_for_timeout(200); p.click('[data-acao="volta"][data-valor="1"]'); p.wait_for_timeout(200)
     vistos['lancar'] = T(p, '#app')

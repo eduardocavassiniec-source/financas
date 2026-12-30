@@ -396,13 +396,13 @@ def parte_pressa(nav):
     p.fill('[data-campo="obs"]', 'plano novo'); salvar_regra(p, 'proximos')
     r = recs('Celular')[0]
     ok((r['obs'], r['lancadaAte']) == ('plano novo', '2026-12-18'), f"o script marcou o mês enquanto a tela estava aberta: a mudança entra e a marca fica ({r['obs']!r}, {r['lancadaAte']})")
-    # Planejado mudado e ligado em seguida.
+    # O gasto de um plano mudado, e o plano valendo em seguida.
     gravar(ins('planejados', dict(codigo='PVIAGEM', nome='Viagem de julho', categoria='Lazer', valor=5000, data='2027-07-10', conta=CE, parcelas=1, deQuem='Casal', pctE=50, obs='', ligado='não', lancamento='')))
     atualizar(p); atraso(1500)
-    ir(p, 'planejados'); p.click('.item:has-text("Viagem de julho")'); p.wait_for_timeout(400); tocar(p, '[data-campo="valor"]'); p.keyboard.type('700000'); p.click('[data-acao="salvar"]'); p.wait_for_timeout(500)
-    p.click('[data-acao="ligar"]'); p.wait_for_timeout(4500)
+    ir(p, 'plano/PVIAGEM'); p.click('.li:has-text("Viagem de julho")'); p.wait_for_timeout(400); tocar(p, '[data-campo="valor"]'); p.keyboard.type('700000'); p.click('[data-acao="salvar"]'); p.wait_for_timeout(500)
+    p.click('[data-acao="vamos-fazer"]'); p.wait_for_timeout(4500)
     x = abas()['planejados'][0]
-    ok((x['valor'], x['ligado']) == (7000, 'sim'), f"planejado com valor novo e ligado em seguida: os dois ficam ({x['valor']}, {x['ligado']})")
+    ok((x['valor'], x['ligado']) == (7000, 'sim'), f"gasto com valor novo e plano valendo em seguida: os dois ficam ({x['valor']}, {x['ligado']})")
     atraso(300)
     # A outra pessoa muda outra coisa na mesma linha.
     l = linha_lanc(data='2026-12-20', nome='Farmácia', categoria='Saúde', valor=50, conta=CE); gravar(ins('lancamentos', l)); atualizar(p)

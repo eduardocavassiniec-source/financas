@@ -4,6 +4,7 @@
 
 import { R, esc, moeda, dataCurta } from './formato.js';
 import { itemLista } from './telas/comum.js';
+import { acharPlano, acharGasto } from './planos.js';
 import * as Acoes from './acoes.js';
 import * as Dados from './dados.js';
 
@@ -205,17 +206,19 @@ function abrirConta(app, codigo, mes) {
     else Acoes.pagarFatura(app, codigo, mes);
     return;
   }
-  const it = Acoes.itemPorCodigo(app, codigo), feita = jaPaga(app, codigo, it);
-  if (feita) app.recado('A conta ' + feita.nome + ' já foi paga em ' + dataCurta(feita.data) + '.', 5000);
+  const it = Acoes.itemPorCodigo(app, codigo), feita = jaPaga(app, codigo, it), juntar = codigo.startsWith('~g~') && !it && acharPlano(app.ctx, codigo.slice(3));
+  if (juntar) app.recado('O que era para guardar este mês em ' + juntar.nome + ' já foi guardado.', 5000);
+  else if (feita) app.recado('A conta ' + feita.nome + ' já foi paga em ' + dataCurta(feita.data) + '.', 5000);
   else if (it) Acoes.confirmar(app, it);
   else falta(app, 'Essa conta não está mais em Falta pagar.');
 }
 
 function jaPaga(app, codigo, it) {
   if (codigo.startsWith('~p~')) {
-    const plano = app.ctx.planejados.find(p => p.codigo === codigo.split('~')[2]);
-    return plano && plano._lancado ? plano : null;
+    const [, , gasto, mes] = codigo.split('~'), p = !it || it._gasto._lancado ? acharGasto(app.ctx, gasto) : null;
+    return p && (R.lancadosDoGasto(app.ctx, p).find(l => p.jeito !== R.TODO_MES || R.mesDe(l.data) === R.mesDe(mes)) || (p._lancado ? p : null));
   }
+  if (codigo.startsWith('~g~')) return null;
   if (codigo.startsWith('~')) return it ? null : Acoes.lancadoNoMes(app, { virtual: true, recorrencia: codigo.split('~')[1], data: codigo.split('~')[2] });
   return it && it.situacao !== 'previsto' ? it : null;
 }

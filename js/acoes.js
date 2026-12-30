@@ -6,19 +6,16 @@ import { campoValor, textoDeCentavos } from './valor.js';
 import * as Lancar from './telas/lancar.js';
 import { listaDeContas, opcoesSelect, bolaDoItem, valorComSinal, itemLista, nadaAqui, naoVem, textoNaoVem } from './telas/comum.js';
 import * as Dados from './dados.js';
+import * as Planos from './planos.js';
 import { opsDeEncerrar, versaoDeHoje } from './mudar-recorrencia.js';
 import { partesNoValor } from './divisao.js';
 import { vezDoItem } from './repeticao.js';
 
 export function itemPorCodigo(app, codigo) {
   const ctx = app.ctx;
-  // Planejado: "~p~código~0" é a compra inteira; "~p~código~2", a segunda parcela.
-  if (codigo.indexOf('~p~') === 0) {
-    const [, , cod, k] = codigo.split('~');
-    const plano = ctx.planejados.find(p => p.codigo === cod);
-    if (!plano) return null;
-    return +k === 0 ? R.itemDoPlanejado(ctx, plano) : (R.itensDoPlanejado(ctx, plano)[+k - 1] || null);
-  }
+  // O gasto de um plano, e o que falta guardar no mês para um plano de juntar.
+  if (codigo.indexOf('~p~') === 0) return R.itemPlanejado(ctx, codigo);
+  if (codigo.indexOf('~g~') === 0) return R.faltaPagarReceber(ctx, R.mesDe(app.hoje)).find(it => it.codigo === codigo) || null;
   if (codigo.charAt(0) === '~') {
     const [, rec, data] = codigo.split('~');
     return R.ocorrenciasVirtuais(ctx, data, data, r => r.codigo === rec)[0] || null;
@@ -59,13 +56,14 @@ function abrirRecorrencia(app, rec) {
 // valor inteiro, com o sinal. Embaixo dele, a categoria e de quem é.
 function cabecaDoItem(app, it, detalhe) {
   const valor = R.cent(it.valor), dm = (it.tipo === 'despesa' || it.tipo === 'receita') && !it.motivos;
-  const quando = it.planejado ? 'planejado para ' + dataBR(it.data) : it.virtual ? 'previsto para ' + dataBR(it.data) : dataBR(it.data);
+  const quando = (it.virtual ? 'previsto para ' : '') + dataBR(it.data);
   const onde = it.tipo === 'transferência' || it.tipo === 'acerto' ? (it.conta || '?') + ' para ' + (it.destino || '?') : it.conta || 'sem conta';
   const minha = app.pessoa === 'Eduardo' ? it._e : it._g, vez = it.motivos ? null : vezDoItem(app.ctx, it);
   const deQuem = dm ? [it.categoria, rotuloDeQuem(it), it.deQuem === 'Casal' && it._e !== undefined ? 'sua parte ' + moeda(Math.abs(minha)) : ''].filter(Boolean).join(' · ') : '';
+  const gasto = it.plano && !it.virtual && Planos.acharGasto(app.ctx, it.plano), junta = it.plano && Planos.acharPlano(app.ctx, it.plano), plano = gasto ? Planos.noPlano(gasto) : junta ? junta.nome : '';
   return `<div class="cabeca-item">${bolaDoItem(it, !it.motivos && R.statusDoItem(it, app.hoje) === 'previsto')}
       <div class="meio"><h2>${esc(it.nome || '(sem nome)')}</h2><p class="lbl">${esc(detalhe || quando + ' · ' + onde + (it.parcela ? ' · parcela ' + it.parcela : '') + (vez ? ' · ' + vez.n + ' de ' + vez.total + ' vezes' : ''))}</p></div></div>
-    <div class="valor-item">${valorComSinal(it, valor)}${deQuem ? `<p class="lbl">${esc(deQuem)}</p>` : ''}${it.obs ? `<p class="lbl">${esc(it.obs)}</p>` : ''}</div>`;
+    <div class="valor-item">${valorComSinal(it, valor)}${deQuem ? `<p class="lbl">${esc(deQuem)}</p>` : ''}${plano ? `<p class="lbl">Do plano ${esc(plano)}</p>` : ''}${it.obs ? `<p class="lbl">${esc(it.obs)}</p>` : ''}</div>`;
 }
 
 function botao(acao, texto, classe = 'botao-borda') {
@@ -81,7 +79,8 @@ function opcao(acao, texto) {
 export function folhaDoItem(app, codigo) {
   const it = itemPorCodigo(app, codigo);
   if (!it) { app.recado('Esse lançamento não está mais na planilha.'); return; }
-  if (it.planejado) { folhaDoPlanejado(app, it); return; }
+  if (it.juntar) { app.fecharFolha(); app.ir('plano/' + encodeURIComponent(it.juntar)); return; }
+  if (it.planejado) { folhaDoGasto(app, it); return; }
   const rec = it.recorrencia ? app.ctx.recsPorCodigo[it.recorrencia] : null;
   const contaPrevista = !it._ehCartao && (it.virtual || it.situacao === 'previsto');
   let html = cabecaDoItem(app, it);
@@ -220,7 +219,8 @@ function oQueConfirma(app, it) {
 }
 
 export function confirmar(app, it) {
-  if (it.planejado) { confirmarPlanejado(app, it._plano); return; }
+  if (it.juntar) { guardar(app, it.juntar); return; }
+  if (it.planejado) { confirmarGasto(app, it); return; }
   const valorInicial = textoDeCentavos(R.cent(it.valor));
   const rec = regraDoItem(app, it);
   const recebe = it.tipo === 'receita', diz = oQueConfirma(app, it);
@@ -280,8 +280,8 @@ function marcarQueNaoVem(app, it) {
 const avisarQueJaFoi = (app, it, feito) => app.recado(it.nome + ' já foi lançado em ' + dataCurta(feito.data) + ', por ' + moeda(R.cent(feito.valor)) + '.', 5000);
 
 // O Paguei e o Recebi das listas: a recorrência de valor fixo é confirmada na hora, com o
-// valor e o dia previstos, e dá para desfazer. A que varia, o planejado e o que é de um mês
-// que ainda vem abrem a folha.
+// valor e o dia previstos, e dá para desfazer. A que varia, o gasto de um plano e o que é de um
+// mês que ainda vem abrem a folha.
 export function confirmarNoToque(app, codigo) {
   const it = itemPorCodigo(app, codigo);
   if (!it) { app.render(false); return; }
@@ -299,7 +299,7 @@ export function salvarComDesfazer(app, ops, recado, volta) {
   app.recado(recado, 6000, {
     rotulo: 'Desfazer',
     fazer: () => {
-      const g = app.grupo(), listas = { lancamentos: app.ctx.todas, recorrencias: app.ctx.todasRecs, planejados: app.ctx.planejados, conferencia: Dados.vista().conferencia };
+      const g = app.grupo(), listas = { lancamentos: app.ctx.todas, recorrencias: app.ctx.todasRecs, planejados: app.ctx.todosPlanejados, planos: app.ctx.todosPlanos, conferencia: Dados.vista().conferencia };
       app.salvar(feitas.map(({ aba, tipo, chave, antes }) => {
         const x = listas[aba].find(l => l.codigo === chave), agora = x && (x._bruta || x);
         if (tipo === 'apagar') return agora ? null : Dados.op.inserir(aba, antes, g);
@@ -338,7 +338,7 @@ export function opsDeConfirmacao(app, it, valorCent, data) {
   return [{ aba: 'lancamentos', tipo: 'alterar', chave: it.codigo, dados: linha(dados), base: it._bruta, fp: it._bruta._fp || '', grupo: g }];
 }
 
-const CAMPOS_L = ['codigo', 'data', 'tipo', 'nome', 'categoria', 'valor', 'conta', 'destino', 'fatura', 'deQuem', 'parteE', 'parteG', 'situacao', 'parcela', 'compra', 'recorrencia', 'obs'];
+const CAMPOS_L = ['codigo', 'data', 'tipo', 'nome', 'categoria', 'valor', 'conta', 'destino', 'fatura', 'deQuem', 'parteE', 'parteG', 'situacao', 'parcela', 'compra', 'recorrencia', 'plano', 'obs'];
 export function linha(o) {
   const l = {};
   CAMPOS_L.forEach(c => { l[c] = o[c] === undefined || o[c] === null ? '' : o[c]; });
@@ -412,13 +412,13 @@ export function opDoPagamento(app, { data, valor, conta, cartao, mes }) {
 
 export function ajustarFatura(app, nome, mes) {
   const f = R.faturaDoCartao(app.ctx, nome, mes);
-  // O banco só mostra o que já aconteceu: recorrência que ainda vai cair e
-  // planejado que ainda não virou compra ficam fora da comparação.
+  // O banco só mostra o que já aconteceu: recorrência que ainda vai cair e gasto
+  // de um plano que ainda não virou compra ficam fora da comparação.
   const naoAconteceu = it => it.virtual && (it.data > app.hoje || it.planejado);
   const futuras = f.itens.filter(naoAconteceu);
   const ateHoje = f.itens.filter(it => !naoAconteceu(it)).reduce((s, it) => s + it._c, 0);
   const foraTexto = futuras.length
-    ? `<p class="lbl">Fica fora da comparação o que ainda vai cair: ${futuras.map(it => esc(it.nome) + (it.planejado ? ', planejado para ' : ' em ') + dataCurta(it.data) + ', ' + moeda(it._c)).join('; ')}.</p>` : '';
+    ? `<p class="lbl">Fica fora da comparação o que ainda vai cair: ${futuras.map(it => esc(it.nome) + (it.verba ? ', verba' : (it.planejado ? ', planejado para ' : ' em ') + (it.mesSo ? mesCurto(R.mesDe(it.data)) : dataCurta(it.data))) + ', ' + moeda(it._c)).join('; ')}.</p>` : '';
   app.abrirFolha({
     manter: true,
     html: `<div><h2>Ajustar a fatura de ${mesCurto(mes)}</h2><p class="lbl">${esc(nome)} · no app, ${moeda(ateHoje)}${futuras.length ? ' até hoje' : ''}</p></div>
@@ -510,114 +510,145 @@ export function itensDaFatura(app, nome, mes) {
   });
 }
 
-/* ------------------------------------------------------- gasto planejado */
+/* ---------------------------------------------------- gasto de um plano */
 
-// Toque num planejado (em falta pagar, em Lançamentos ou numa fatura):
-// confirmar, editar o planejado ou desligar.
-function folhaDoPlanejado(app, it) {
-  const plano = it._plano;
-  const total = R.itemDoPlanejado(app.ctx, plano);
-  const detalhe = 'planejado para ' + dataBR(plano.data) + ' · ' + plano.conta + (plano._n > 1 ? ', em ' + plano._n + 'x' : '');
+const quandoVem = it => (it.verba ? 'verba de ' : 'planejado para ') + (it.mesSo || it.verba ? nomeMes(R.mesDe(it._gasto.data)).toLowerCase() : dataBR(it.data));
+
+// Toque num gasto de um plano, em Falta pagar, em Lançamentos ou numa fatura.
+function folhaDoGasto(app, it) {
+  const p = it._gasto, plano = p._plano, todo = it.parcela ? R.itemDoPlanejado(app.ctx, p) : it;
+  if (it.verba) { folhaDaVerba(app, p); return; }
+  const detalhe = [plano.solto ? '' : plano.nome, quandoVem(todo), (it.conta || 'conta a escolher') + (Planos.vezes(p) && ', ' + Planos.vezes(p))].filter(Boolean).join(' · ');
+  const b = Planos.podeMexer() ? [opcao('editar', 'Editar o gasto'), aberto(app, plano) ? '' : opcao('plano', 'Abrir o plano')] : [];
+  if (plano.solto) b.push(opcao('simular', 'Voltar para simulação'));
   app.abrirFolha({
-    html: `${cabecaDoItem(app, total, detalhe)}
+    html: `${cabecaDoItem(app, todo, detalhe)}
       ${it.parcela && !it.inteiro ? `<p class="lbl">Esta é a parcela ${esc(it.parcela)}, de <span class="sem-quebra">${moeda(it._c)}</span>.</p>` : ''}
-      ${botao('confirmar', plano._ehCartao ? 'Confirmar a compra' : 'Confirmar que pagou', 'botao medio')}
-      <div class="opcoes-folha">${opcao('editar', 'Editar o planejado')}${opcao('desligar', 'Desligar o planejado')}</div>`,
+      ${botao('confirmar', diz(app, it).titulo, 'botao medio')}
+      <div class="opcoes-folha">${b.join('')}</div>`,
     acoes: {
-      confirmar: () => confirmarPlanejado(app, plano),
-      editar: () => { app.fecharFolha(); app.ir('planejado/' + encodeURIComponent(plano.codigo)); },
-      desligar: () => {
-        app.fecharFolha();
-        if (!Dados.scriptConhece('planejados')) { app.recado('Os planejados chegam com a versão nova do script da planilha.'); return; }
-        app.salvar([Dados.op.alterar('planejados', plano.codigo, Object.assign({}, plano._bruta, { ligado: 'não' }), app.grupo(), plano._bruta)], 'Planejado desligado');
-      }
+      confirmar: () => confirmarGasto(app, todo),
+      editar: () => { app.fecharFolha(); app.ir(Planos.rota('gasto', plano.codigo, p.codigo)); },
+      plano: () => { app.fecharFolha(); app.ir(Planos.rota('plano', plano.codigo)); },
+      simular: () => { app.fecharFolha(); app.salvar(Planos.opsDeSituacao(app, plano, false), 'Voltou para simulação'); }
     }
   });
 }
 
-// Confirmar um planejado: corrige o valor, a data e, no cartão, as parcelas, e
-// cria o lançamento de verdade. Antes da data planejada, a data vem como hoje.
-export function confirmarPlanejado(app, plano) {
-  if (!Dados.scriptConhece('planejados')) { app.recado('Os planejados chegam com a versão nova do script da planilha.'); return; }
-  const cartao = plano._ehCartao;
-  let data = plano.data <= app.hoje ? plano.data : app.hoje;
-  const dica = (valorCent, n, d) => {
-    if (!cartao || !R.ehData(d)) return '';
-    const fat = R.faturaDaData(plano._conta, d);
-    return n > 1 ? `${moeda(Math.floor(valorCent / n))} cada, a primeira na fatura de ${mesCurto(fat)}` : `na fatura de ${mesCurto(fat)}`;
-  };
+const aberto = (app, plano) => app.rota === 'plano' && (app.partes[0] === plano.codigo || plano.gastos.some(g => g.codigo === app.partes[0]));
+
+// A verba de um plano: quanto sobra, as compras que já abateram e o que dá para fazer com ela.
+export function folhaDaVerba(app, p) {
+  const plano = p._plano, compras = R.lancadosDoGasto(app.ctx, p).slice().sort((a, b) => (a.data > b.data ? -1 : 1)), mexe = Planos.podeMexer();
+  const resta = p._resto < 0 ? `Passou ${moeda(-p._resto)}` : `${p.encerrada ? 'Encerrada, sobraram' : 'Sobram'} ${moeda(p._resto)}`;
+  const encerrar = sim => { app.fecharFolha(); salvarComDesfazer(app, [Planos.mudarGasto(p, { encerrada: sim ? 'sim' : '' }, app.grupo())], sim ? 'Verba encerrada' : 'Verba aberta de novo', sim ? 'Verba aberta de novo' : 'Verba encerrada'); };
+  app.abrirFolha({
+    html: `<div><h2>${esc(p.nome)}</h2><p class="lbl">${esc(plano.solto ? '' : plano.nome + ' · ')}verba de <span class="sem-quebra">${moeda(p._c)}</span></p></div>
+      <p class="forte${p._resto < 0 ? ' passa-texto' : ''}">${resta}</p>
+      ${p.encerrada || !plano._vale ? '' : botao('lancar', 'Lançar uma compra', 'botao medio')}
+      ${compras.length ? `<div class="lista">${compras.map(l => itemLista(app, l, { inteiro: true, sub: esc(dataCurta(l.data) + ' · ' + l.conta) })).join('')}</div>` : '<p class="lbl">Nenhuma compra lançada nela ainda.</p>'}
+      ${mexe ? `<div class="opcoes-folha">${opcao('editar', 'Editar a verba')}${p.encerrada ? opcao('abrir', 'Abrir a verba de novo') : p._resto > 0 && plano._vale ? opcao('encerrar', 'Encerrar a verba, sem gastar o resto') : ''}${aberto(app, plano) ? '' : opcao('plano', 'Abrir o plano')}</div>` : ''}`,
+    acoes: {
+      lancar: () => { app.fecharFolha(); Lancar.novo(app, { plano: p.codigo }); },
+      editar: () => { app.fecharFolha(); app.ir(Planos.rota('gasto', plano.codigo, p.codigo)); },
+      plano: () => { app.fecharFolha(); app.ir(Planos.rota('plano', plano.codigo)); },
+      encerrar: () => encerrar(true),
+      abrir: () => encerrar(false)
+    }
+  });
+}
+
+// Num mês que ainda vem, o gasto de todo mês fica na data dele, como nas recorrências. Nos
+// outros, confirmar antes da data quer dizer que já aconteceu.
+function dataDoGasto(app, it) {
+  if (it.todoMes && R.mesDe(it.data) !== R.mesDe(app.hoje)) return it.data;
+  return it.mesSo ? app.hoje : R.menor(it.data, app.hoje);
+}
+
+function diz(app, it, cartao = it._ehCartao) {
+  const entra = it.tipo === 'receita';
+  if (it.todoMes && dataDoGasto(app, it) > app.hoje) return entra ? { titulo: 'Confirmar a entrada', quando: 'Quando entra' } : { titulo: 'Confirmar a conta', quando: 'Quando sai' };
+  if (entra) return { titulo: 'Confirmar que recebeu', quando: 'Quando entrou' };
+  return cartao ? { titulo: 'Confirmar a compra', quando: 'Quando comprou' } : { titulo: 'Confirmar que pagou', quando: 'Quando saiu' };
+}
+
+// Confirmar um gasto de um plano: corrige o valor, a data e, no cartão, as parcelas, e cria o
+// lançamento de verdade. A conta que tinha ficado para depois é escolhida aqui.
+export function confirmarGasto(app, it) {
+  const { ctx } = app, p = it._gasto, entra = it.tipo === 'receita', escolhe = !it._conta, umaVez = p.jeito === R.UMA_VEZ;
+  if (!Planos.podeLigar()) { app.recado(Planos.SEM_SCRIPT, 5000); return; }
+  const cats = ctx.listaCategorias.filter(c => c.ativa && c.tipo === it.tipo).map(c => c.nome);
+  let data = dataDoGasto(app, it), conta = it._conta, categoria = it.categoria;
+  const linhaDe = (campo, rotulo, valor, opcoes) => `<label class="campo"><span class="rot">${rotulo}</span><span class="val"><span data-folha="${campo}-texto">${esc(valor || 'Escolha')}</span></span>
+      <select class="sobre" data-folha="${campo}" aria-label="${rotulo}">${opcoesSelect(opcoes, valor, 'Escolha')}</select></label>`;
   app.abrirFolha({
     manter: true,
-    html: `<div><h2>${cartao ? 'Confirmar a compra' : 'Confirmar que pagou'}</h2>
-      <p class="lbl">${esc(plano.nome)} · ${esc(plano.conta)} · valor planejado <span class="sem-quebra">${moeda(plano._c)}</span></p></div>
-      <label class="campo-coluna"><span class="lbl">Valor de verdade${cartao ? ', o total da compra' : ''}</span>
-      ${campoValor({ atributos: 'data-folha="valor"', valor: textoDeCentavos(plano._c) })}</label>
+    html: `<div><h2 data-folha="titulo"></h2>
+      <p class="lbl">${esc([p.nome, p._plano.solto ? '' : p._plano.nome, it.conta].filter(Boolean).join(' · '))} · previsto <span class="sem-quebra">${moeda(it._c)}</span></p></div>
+      <label class="campo-coluna"><span class="lbl" data-folha="rotulo"></span>
+      ${campoValor({ atributos: 'data-folha="valor"', valor: textoDeCentavos(it._c) })}</label>
       <div class="form">
-        <label class="campo"><span class="rot">${cartao ? 'Quando comprou' : 'Quando saiu'}</span>
-          <span class="val"><span data-folha="data-texto">${esc(rotuloData(data, app.hoje))}</span><span class="ajuda">planejado para ${esc(dataCurta(plano.data))}</span></span>
-          <input class="sobre" type="date" data-folha="data" value="${esc(data)}" aria-label="${cartao ? 'Quando comprou' : 'Quando saiu'}"></label>
-        ${cartao ? `<label class="campo"><span class="rot">Parcelas</span><input class="texto num" inputmode="numeric" data-folha="parcelas" value="${plano._n}" style="max-width:80px"></label>` : ''}
+        ${escolhe ? linhaDe('conta', entra ? 'Entrou em' : 'Conta ou cartão', '', listaDeContas(app, (c, ehCartao) => !entra || !ehCartao)) : ''}
+        ${categoria ? '' : linhaDe('categoria', 'Categoria', '', cats)}
+        <label class="campo"><span class="rot" data-folha="quando"></span>
+          <span class="val"><span data-folha="data-texto"></span><span class="ajuda">${esc(quandoVem(it))}</span></span>
+          <input class="sobre" type="date" data-folha="data" value="${esc(data)}" aria-label="Data"></label>
+        ${umaVez && !entra ? `<label class="campo" data-folha="linha-parcelas"><span class="rot">Parcelas</span><input class="texto num" inputmode="numeric" data-folha="parcelas" value="${p._n}" style="max-width:80px"></label>` : ''}
       </div>
-      ${cartao ? `<p class="lbl" data-folha="dica">${esc(dica(plano._c, plano._n, data))}</p>` : ''}
+      <p class="lbl" data-folha="dica"></p>
       <p class="erro-texto" data-folha="erro"></p>
       <button class="botao" data-acao="sim">Confirmar</button>`,
     aoMontar: el => {
-      const v = el.querySelector('[data-folha="valor"]'); v.focus();
+      const ver = campo => el.querySelector(`[data-folha="${campo}"]`);
       const atualizar = () => {
-        const d = el.querySelector('[data-folha="dica"]');
-        if (!d) return;
-        const n = parseInt(el.querySelector('[data-folha="parcelas"]').value, 10) || 1;
-        const valor = lerNumero(v.value);
-        d.textContent = dica(valor === null ? plano._c : R.cent(valor), n, data);
+        const cartao = !!conta && conta.ehCartao, textos = diz(app, it, cartao), parcelas = ver('linha-parcelas'), n = parcelas && cartao ? parseInt(ver('parcelas').value, 10) || 1 : 1;
+        const lido = lerNumero(ver('valor').value), valor = lido === null ? it._c : R.cent(lido);
+        ver('titulo').textContent = textos.titulo;
+        ver('quando').textContent = textos.quando;
+        ver('data-texto').textContent = rotuloData(data, app.hoje);
+        ver('rotulo').textContent = 'Valor de verdade' + (cartao && umaVez ? ', o total da compra' : '');
+        if (parcelas) parcelas.hidden = !cartao;
+        ver('dica').hidden = !cartao;
+        ver('dica').textContent = !cartao ? '' : (n > 1 ? moeda(Math.floor(valor / n)) + ' cada, a primeira ' : '') + 'na fatura de ' + mesCurto(R.faturaDaData(conta, data));
       };
-      el.querySelector('[data-folha="data"]').addEventListener('change', ev => {
-        if (!R.ehData(ev.target.value)) return;
-        data = ev.target.value;
-        el.querySelector('[data-folha="data-texto"]').textContent = rotuloData(data, app.hoje);
-        atualizar();
-      });
-      el.querySelectorAll('[data-folha="valor"], [data-folha="parcelas"]').forEach(i => i.addEventListener('input', atualizar));
+      ver('data').addEventListener('change', ev => { if (R.ehData(ev.target.value)) { data = ev.target.value; ver('erro').textContent = ''; atualizar(); } });
+      if (escolhe) ver('conta').addEventListener('change', ev => { conta = ctx.contas[ev.target.value] || ctx.cartoes[ev.target.value] || null; ver('conta-texto').textContent = conta ? conta.nome : 'Escolha'; ver('erro').textContent = ''; atualizar(); });
+      if (ver('categoria')) ver('categoria').addEventListener('change', ev => { categoria = ev.target.value; ver('categoria-texto').textContent = categoria || 'Escolha'; ver('erro').textContent = ''; });
+      ['valor', 'parcelas'].forEach(campo => { if (ver(campo)) ver(campo).addEventListener('input', atualizar); });
+      atualizar();
+      ver('valor').focus();
     },
     acoes: {
       sim: (alvo, ev, el) => {
-        const erro = el.querySelector('[data-folha="erro"]');
-        const n = lerNumero(el.querySelector('[data-folha="valor"]').value);
-        const campoN = el.querySelector('[data-folha="parcelas"]');
-        const parcelas = campoN ? parseInt(campoN.value, 10) : 1;
-        if (n === null || R.cent(n) <= 0) { erro.textContent = 'Digite o valor, por exemplo 1.200,00.'; return; }
-        if (!R.ehData(data)) { erro.textContent = 'Escolha a data.'; return; }
-        if (!(parcelas >= 1 && parcelas <= 48)) { erro.textContent = 'As parcelas vão de 1 a 48.'; return; }
+        const falha = texto => { el.querySelector('[data-folha="erro"]').textContent = texto; };
+        const n = lerNumero(el.querySelector('[data-folha="valor"]').value), campoN = el.querySelector('[data-folha="parcelas"]');
+        const parcelas = conta && conta.ehCartao && campoN ? parseInt(campoN.value, 10) : 1;
+        if (n === null || R.cent(n) <= 0) { falha('Digite o valor, por exemplo 1.200,00.'); return; }
+        if (!conta) { falha(entra ? 'Escolha em qual conta entrou.' : 'Escolha a conta ou o cartão.'); return; }
+        if (!categoria) { falha('Escolha a categoria.'); return; }
+        if (!(parcelas >= 1 && parcelas <= 48)) { falha('As parcelas vão de 1 a 48.'); return; }
+        // No de todo mês, cada vez fica no mês dela, senão ele voltaria a ficar pendente.
+        if (it.todoMes && R.mesDe(data) !== R.mesDe(it.data)) { falha('Escolha uma data em ' + nomeMes(R.mesDe(it.data)).toLowerCase() + ', que é o mês desta vez.'); return; }
         app.fecharFolha();
-        const agora = app.ctx.planejados.find(p => p.codigo === plano.codigo);
-        if (agora && agora._lancado) { app.recado(plano.nome + ' já foi confirmado.', 5000); return; }
-        app.salvar(opsDoPlanejado(app, plano, R.cent(n), data, parcelas), cartao ? 'Compra lançada' : 'Confirmado');
+        const agora = R.itemPlanejado(app.ctx, it.codigo);
+        if (!agora || agora._gasto._lancado) { app.recado(p.nome + ' já foi confirmado.', 5000); return; }
+        app.salvar(Planos.opsDeConfirmar(app, agora, { valorCent: R.cent(n), data, parcelas, conta: conta.nome, categoria }), conta.ehCartao ? 'Compra lançada' : 'Confirmado');
       }
     }
   });
 }
 
-// O lançamento de verdade (as parcelas, no cartão) e, no mesmo grupo, o
-// planejado com o código do que foi lançado: ele sai das previsões.
-export function opsDoPlanejado(app, plano, valorCent, data, n) {
-  const g = app.grupo();
-  const base = { tipo: 'despesa', nome: plano.nome, categoria: plano.categoria, conta: plano.conta, destino: '', deQuem: plano.deQuem, obs: plano.obs, situacao: 'efetivado' };
-  const ops = [];
-  let feito;
-  if (plano._ehCartao && n > 1) {
-    feito = R.novoCodigo('C');
-    R.gerarParcelas({ data, valor: R.real(valorCent), n, cartao: plano._conta, fracE: plano._fracE, pagador: plano._dono }).forEach(p => {
-      const codigo = R.novoCodigo('L');
-      ops.push({ aba: 'lancamentos', tipo: 'inserir', chave: codigo, grupo: g, dados: linha(Object.assign({}, base, {
-        codigo, data: p.data, valor: p.valor, parteE: p.parteE, parteG: p.parteG, fatura: p.fatura, parcela: p.parcela, compra: feito
-      })) });
-    });
-  } else {
-    feito = R.novoCodigo('L');
-    const p = R.dividir(valorCent, plano._fracE, plano._dono);
-    ops.push({ aba: 'lancamentos', tipo: 'inserir', chave: feito, grupo: g, dados: linha(Object.assign({}, base, {
-      codigo: feito, data, valor: R.real(valorCent), parteE: R.real(p.e), parteG: R.real(p.g), fatura: plano._ehCartao ? R.faturaDaData(plano._conta, data) : ''
-    })) });
-  }
-  ops.push(Dados.op.alterar('planejados', plano.codigo, Object.assign({}, plano._bruta, { lancamento: feito }), g, plano._bruta));
-  return ops;
+// O que falta guardar no mês para um plano de juntar: abre a transferência para a reserva já
+// preenchida e marcada. Cada um guarda a parte dele, a não ser que só um tenha reserva.
+export function guardar(app, codigo) {
+  const { ctx } = app, plano = Planos.acharPlano(ctx, codigo), mes = R.mesDe(app.hoje);
+  if (!plano) { app.recado('Esse plano não está mais na planilha.'); return; }
+  const donos = R.PESSOAS.filter(q => ctx.listaContas.some(c => c.ativa && c.ehReserva && c.dono === q));
+  if (!donos.length) { app.recado('Falta uma conta do tipo Reserva para guardar. Crie em Mais, Contas e cartões.', 6000); return; }
+  const dono = [plano.deQuem, app.pessoa, donos[0]].find(q => donos.includes(q));
+  const falta = q => (R.juntarNoMes(ctx, mes, q).find(x => x.plano === plano) || { v: 0 }).v;
+  Lancar.novo(app, {
+    tipo: 'transferência', dono, destino: ctx.listaContas.find(c => c.ativa && c.ehReserva && c.dono === dono).nome, plano: codigo,
+    valorCent: (donos.length > 1 && falta(dono)) || falta()
+  });
 }

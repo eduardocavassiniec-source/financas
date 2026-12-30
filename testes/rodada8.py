@@ -131,8 +131,8 @@ with sync_playwright() as pw:
     ok(casal['2027-07'] == -1014124 and 'jul/2027mais apertado' in T(edu, '[aria-label="Saldo de cada mês"]'), 'julho negativo e marcado como o mais apertado')
     cab = T(edu, '.lt-cab')
     ok('Saldo de hoje, sem o VR' in T(edu, '[aria-label="Saldo de hoje"]') and 'fim de out/2027' in cab and cent(cab.split('fim de out/2027')[1]) == casal['2027-10'], 'em cima: hoje e o fim do último mês')
-    plan = T(edu, '[aria-label="Gastos planejados"]')
-    ok('Viagem de julho' in plan and 'Sofá' in plan and 'Presente' not in plan, 'planejados: os que pesam nestes meses, sem o desligado que passou da data')
+    plan = T(edu, '[aria-label="Planos"]')
+    ok('Viagem de julho' in plan and 'Sofá' not in plan and 'Ver os meses com as simulações' in plan and 'Ver todos os planos' in plan, f'planos: só os que estão valendo, e os caminhos para os outros ({plan!r})')
     edu.screenshot(path=f'{SAIDA}/02-linha.png', full_page=True)
 
     # Tocar numa barra mostra o mês em cima.
@@ -141,17 +141,18 @@ with sync_playwright() as pw:
     ok('fim de jul/2027' in cab and cent(cab.split('fim de jul/2027')[1]) == casal['2027-07'], 'tocar em julho mostra julho em cima')
     ok(edu.get_attribute('[data-acao="lt-mes"][data-mes="2027-07"]', 'aria-pressed') == 'true', 'a barra tocada fica marcada')
 
-    # Desligar a viagem aqui mesmo: julho volta a ficar positivo e o aviso some.
-    edu.click('.lt-plan [data-acao="ligar"][data-codigo="PVIAGEM23"]'); esperar_salvar(edu)
-    ok(plano_na_planilha('PVIAGEM23')['ligado'] == 'não', 'desligar na linha do tempo grava "não"')
+    # A viagem volta para simulação, pelo plano: julho volta a ficar positivo e o aviso some.
+    edu.click('[aria-label="Planos"] .pl:has-text("Viagem de julho")'); edu.wait_for_timeout(450); edu.click('[data-rota="plano-editar/PVIAGEM23"]'); edu.wait_for_timeout(450)
+    edu.click('[data-acao="simular"]'); esperar_salvar(edu)
+    ok(plano_na_planilha('PVIAGEM23')['ligado'] == 'não', 'voltar para simulação grava "não"')
+    ir(edu, 'linha-do-tempo')
     sem = lista_meses(edu)
     ok(sem['2027-07'] - casal['2027-07'] == 10000000 and sem['2027-06'] == casal['2027-06'], 'sem a viagem, julho em diante sobe R$ 100.000,00')
     edu.screenshot(path=f'{SAIDA}/03-sem-viagem.png', full_page=True)
     ir(edu, 'inicio')
     ok('deve terminar negativo' not in (T(edu, '[aria-label="Avisos"]') if edu.query_selector('[aria-label="Avisos"]') else ''), 'sem a viagem, o aviso some')
-    ir(edu, 'linha-do-tempo')
-    edu.click('.lt-plan [data-acao="ligar"][data-codigo="PVIAGEM23"]'); esperar_salvar(edu)
-    ok(plano_na_planilha('PVIAGEM23')['ligado'] == 'sim' and lista_meses(edu) == casal, 'ligar de novo volta ao que era')
+    ir(edu, 'plano/PVIAGEM23'); edu.click('[data-acao="vamos-fazer"]'); esperar_salvar(edu); ir(edu, 'linha-do-tempo')
+    ok(plano_na_planilha('PVIAGEM23')['ligado'] == 'sim' and lista_meses(edu) == casal, 'valendo de novo, volta ao que era')
 
     # Mês a mês: tocar abre o mês em detalhe, e dele se vai ao Início, com o mesmo saldo.
     edu.click('[data-acao="abrir-mes"][data-mes="2027-07"]'); edu.wait_for_timeout(600)

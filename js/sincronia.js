@@ -3,16 +3,17 @@
 
 const R = () => globalThis.Regras;
 
-export const ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados', 'configuracoes', 'conferencia'];
-export const CHAVE = { lancamentos: 'codigo', recorrencias: 'codigo', contas: 'nome', cartoes: 'nome', categorias: 'nome', orcamentos: 'codigo', planejados: 'codigo', configuracoes: 'chave', conferencia: 'codigo' };
+export const ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados', 'planos', 'configuracoes', 'conferencia'];
+export const CHAVE = { lancamentos: 'codigo', recorrencias: 'codigo', contas: 'nome', cartoes: 'nome', categorias: 'nome', orcamentos: 'codigo', planejados: 'codigo', planos: 'codigo', configuracoes: 'chave', conferencia: 'codigo' };
 export const CAMPOS = {
-  lancamentos: ['codigo', 'data', 'tipo', 'nome', 'categoria', 'valor', 'conta', 'destino', 'fatura', 'deQuem', 'parteE', 'parteG', 'situacao', 'parcela', 'compra', 'recorrencia', 'obs'],
+  lancamentos: ['codigo', 'data', 'tipo', 'nome', 'categoria', 'valor', 'conta', 'destino', 'fatura', 'deQuem', 'parteE', 'parteG', 'situacao', 'parcela', 'compra', 'recorrencia', 'plano', 'obs'],
   recorrencias: ['codigo', 'nome', 'tipo', 'categoria', 'conta', 'deQuem', 'pctE', 'frequencia', 'inicio', 'fim', 'valor', 'valorE', 'anterior', 'lancadaAte', 'automatica', 'obs'],
   contas: ['nome', 'tipo', 'dono', 'saldoInicial', 'dataSaldo', 'ativa'],
   cartoes: ['nome', 'dono', 'limite', 'fechamento', 'vencimento', 'contaPaga', 'ativo'],
   categorias: ['nome', 'tipo', 'ativa'],
   orcamentos: ['codigo', 'categoria', 'dono', 'limite', 'desde', 'ate'],
-  planejados: ['codigo', 'nome', 'categoria', 'valor', 'data', 'conta', 'parcelas', 'deQuem', 'pctE', 'obs', 'ligado', 'lancamento'],
+  planejados: ['codigo', 'nome', 'categoria', 'valor', 'data', 'conta', 'parcelas', 'deQuem', 'pctE', 'obs', 'ligado', 'lancamento', 'plano', 'jeito', 'sentido', 'meses', 'troca', 'encerrada'],
+  planos: ['codigo', 'nome', 'tipo', 'plano', 'situacao', 'mes', 'categoria', 'opcao', 'valor', 'data', 'guardado', 'deQuem', 'pctE', 'obs'],
   configuracoes: ['chave', 'valor', 'explicacao'],
   // O que veio do banco desta pessoa e o que ela já decidiu. O script não manda o da outra.
   conferencia: ['codigo', 'dono', 'tipo', 'conta', 'dados']
@@ -115,7 +116,8 @@ export function opRenomear(estado, aba, de, para, grupo) {
 const JUNTOS = {
   lancamentos: [['valor', 'parteE', 'parteG', 'deQuem'], ['conta', 'destino', 'data', 'fatura', 'situacao'], ['tipo', 'categoria']],
   recorrencias: [['valor', 'valorE'], ['deQuem', 'pctE'], ['frequencia', 'inicio'], ['tipo', 'categoria']],
-  planejados: [['deQuem', 'pctE'], ['conta', 'parcelas']],
+  planejados: [['deQuem', 'pctE'], ['conta', 'parcelas'], ['data', 'meses'], ['jeito', 'sentido']],
+  planos: [['deQuem', 'pctE'], ['situacao', 'opcao'], ['valor', 'data']],
   contas: [['saldoInicial', 'dataSaldo']],
   cartoes: [['dono', 'contaPaga'], ['fechamento', 'vencimento']]
 };
@@ -281,7 +283,7 @@ export function concluirEnvio(estado, resp) {
 
 function renomearLocal(mapas, aba, de, para) {
   const alvos = aba === 'categorias'
-    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']], ['planejados', ['categoria']]]
+    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']], ['planejados', ['categoria']], ['planos', ['categoria']]]
     : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']], ['planejados', ['conta']], ['conferencia', ['conta']]];
   alvos.forEach(([a, campos]) => {
     Object.keys(mapas[a]).forEach(k => {
@@ -321,5 +323,5 @@ export function vista(estado) {
 }
 
 export function abasParaRegras(v) {
-  return { config: v.config, categorias: v.categorias, contas: v.contas, cartoes: v.cartoes, recorrencias: v.recorrencias, lancamentos: v.lancamentos, orcamentos: v.orcamentos, planejados: v.planejados };
+  return { config: v.config, categorias: v.categorias, contas: v.contas, cartoes: v.cartoes, recorrencias: v.recorrencias, lancamentos: v.lancamentos, orcamentos: v.orcamentos, planejados: v.planejados, planos: v.planos };
 }

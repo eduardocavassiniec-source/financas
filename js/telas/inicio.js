@@ -141,9 +141,10 @@ function avisos(app, r, naLista) {
   const mesHoje = app.hoje.slice(0, 7), linhas = [];
   if (app.mes !== mesHoje) return '';
   linhas.push(...Conferencia.avisos(app).map(t => linhaAviso(esc(t), 'data-acao="ir" data-rota="conferir"')), ...DoMes.avisosDeDobro(app));
-  R.avisos(app.ctx, app.quemVe).filter(a => !naLista.has(a.item ? a.item.codigo : a.cartao + '|' + a.mes)).forEach(a => {
+  R.avisos(app.ctx, app.quemVe).filter(a => !naLista.has(a.item ? a.item.codigo : a.plano ? '~g~' + a.plano : a.cartao + '|' + a.mes)).forEach(a => {
     // Aviso de fatura leva até o cartão dele, já na fatura do aviso.
     linhas.push(linhaAviso(`${esc(a.destaque)} ${esc(a.texto)}: ${valor(a.valor)}`, a.item ? `data-acao="abrir-item" data-codigo="${esc(a.item.codigo)}"`
+      : a.plano ? `data-acao="ir" data-rota="plano/${esc(encodeURIComponent(a.plano))}"`
       : a.cartao ? `data-acao="ver-cartao" data-cartao="${esc(a.cartao)}" data-mes="${esc(a.mes)}"` : 'data-acao="ir" data-rota="contas"'));
   });
   // O primeiro mês da previsão que termina negativo, na visão da tela.
@@ -168,35 +169,44 @@ function avisos(app, r, naLista) {
 const PERTO = 3;
 const vezDe = (app, it) => { const v = vezDoItem(app.ctx, it); return v ? v.n + '/' + v.total : ''; };
 
-// "vence amanhã" ou "venceu 10/12". Longe do dia, a folhinha já basta.
-function prazo(app, data, verbo) {
+// "vence amanhã", "venceu 10/12" ou, no gasto de um plano, "para daqui a 2 dias". Longe do
+// dia, a folhinha já basta.
+function prazo(app, { data, verbo, mesSo }) {
   const d = R.difDias(app.hoje, data);
-  if (d < 0) return `<span class="perto-texto">${verbo === 'vence' ? 'venceu ' : 'era para '}${dataCurta(data)}</span>`;
+  if (d < 0) return `<span class="perto-texto">${verbo === 'vence' ? 'venceu ' : 'era para '}${mesSo ? esc(soNome(R.mesDe(data))) : dataCurta(data)}</span>`;
+  if (mesSo) return d <= PERTO ? '<span class="perto-texto">para este mês</span>' : '';
   const quando = R.quando(app.hoje, data);
-  return d <= PERTO ? `<span class="perto-texto">${verbo} ${verbo === 'planejado para' ? quando.replace(/^em /, 'daqui a ') : quando}</span>` : '';
+  return d <= PERTO ? `<span class="perto-texto">${verbo} ${verbo === 'para' ? quando.replace(/^em /, 'daqui a ') : quando}</span>` : '';
 }
 
 function linhaFalta(app, x) {
   const atrasado = x.data < app.hoje;
   return `<div class="falta${x.recebe ? ' entra' : ''}"><button class="meio" ${x.abrir}>
-      <span class="dia${atrasado ? ' atrasado' : ''}"><small>${x.data.slice(0, 7) === app.mes ? 'dia' : esc(R.mesCurto(x.data.slice(0, 7)).split('/')[0])}</small><strong>${+x.data.slice(8)}</strong></span>
+      <span class="dia${atrasado ? ' atrasado' : ''}"><small>${x.data.slice(0, 7) === app.mes ? (x.mesSo ? 'até' : 'dia') : esc(R.mesCurto(x.data.slice(0, 7)).split('/')[0])}</small><strong>${+x.data.slice(8)}</strong></span>
       <span class="texto"><span class="nome">${esc(x.nome)}${x.tag ? `<span class="tag">${esc(x.tag)}</span>` : ''}</span>
-        <span class="lbl quanto">${x.zero ? '' : `<span class="num">${moeda(x.valor)}</span>`}${prazo(app, x.data, x.verbo)}${x.notas.map(n => `<span>${esc(n)}</span>`).join('')}${x.onde ? `<span class="onde">${esc(x.onde)}</span>` : ''}</span></span></button>
+        <span class="lbl quanto">${x.zero ? '' : `<span class="num">${moeda(x.valor)}</span>`}${prazo(app, x)}${x.notas.map(n => `<span>${esc(n)}</span>`).join('')}${x.onde ? `<span class="onde">${esc(x.onde)}</span>` : ''}</span></span></button>
     ${x.botao ? `<button class="botao-borda pilula" ${x.fazer} aria-label="${esc(x.botao + ': ' + x.nome)}">${x.botao}</button>` : ''}</div>`;
 }
 
-// O que falta no mês da tela, na visão da tela: as contas que esperam
-// confirmação, o que ainda vai entrar e as faturas, que entram no dia em que vencem.
+// O que falta guardar no mês para um plano de juntar. Cada um guarda a parte dele.
+function linhaDeGuardar(app, it) {
+  return { recebe: false, data: it.data, mesSo: true, nome: it.nome, valor: app.quemVe === 'Eduardo' ? it._e : app.quemVe ? it._g : it._c, verbo: 'para', chave: it.codigo, tag: 'plano', notas: [], onde: 'para guardar',
+    abrir: `data-acao="ir" data-rota="plano/${esc(encodeURIComponent(it.juntar))}"`, fazer: `data-acao="confirmar" data-codigo="${esc(it.codigo)}"`, botao: app.mes > app.hoje.slice(0, 7) ? '' : 'Guardei' };
+}
+
+// O que falta no mês da tela, na visão da tela: as contas que esperam confirmação, o que
+// ainda vai entrar, os gastos dos planos e as faturas, que entram no dia em que vencem.
 function oQueFalta(app) {
   const futuro = app.mes > app.hoje.slice(0, 7);
-  const itens = R.faltaPagarReceber(app.ctx, app.mes).filter(it => !app.quemVe || it._dono === app.quemVe).map(it => {
+  const itens = R.faltaPagarReceber(app.ctx, app.mes).filter(it => R.ehDe(it, app.quemVe)).map(it => {
+    if (it.juntar) return linhaDeGuardar(app, it);
     const recebe = it.tipo === 'receita', cod = `data-codigo="${esc(it.codigo)}"`;
     // O valor é o que sai ou entra na conta. Na visão Eu, a parte da pessoa vai junto quando é diferente.
     const parte = app.quemVe && (it.tipo === 'despesa' || recebe) ? (app.quemVe === 'Eduardo' ? it._e : it._g) : null;
     // A entrada que não espera ninguém diz por que está sem botão.
     const regra = app.ctx.recsPorCodigo[it.recorrencia], certa = it.situacao === 'previsto' ? '' : naoVem(it) ? textoNaoVem(app, it) : regra && regra._auto ? 'entra sozinha' : 'já confirmada';
-    return { recebe, data: it.data, nome: it.nome, valor: it._c, zero: naoVem(it), verbo: it.planejado ? 'planejado para' : recebe ? 'recebe' : 'vence', chave: it.codigo,
-      tag: it.planejado ? 'planejado' : [vezDe(app, it), it.estimado ? 'estimado' : ''].filter(Boolean).join(' · '), onde: it.conta + (it.inteiro ? ', em ' + it.parcelas + 'x' : ''),
+    return { recebe, data: it.data, mesSo: it.mesSo, nome: it.nome, valor: it._c, zero: naoVem(it), verbo: it.planejado ? 'para' : recebe ? 'recebe' : 'vence', chave: it.codigo,
+      tag: it.planejado ? 'plano' : [vezDe(app, it), it.estimado ? 'estimado' : ''].filter(Boolean).join(' · '), onde: [it.conta, it.inteiro ? 'em ' + it.parcelas + 'x' : ''].filter(Boolean).join(', '),
       notas: [certa, parte !== null && parte !== it._c ? 'sua parte ' + moeda(parte) : ''].filter(Boolean),
       abrir: `data-acao="abrir-item" ${cod}`, fazer: `data-acao="confirmar" ${cod}`, botao: certa ? '' : recebe ? (futuro ? 'Confirmar' : 'Recebi') : futuro ? '' : 'Paguei' };
   });
@@ -206,7 +216,7 @@ function oQueFalta(app) {
       tag: '', notas: f.pago ? [moeda(f.pago) + ' já pago'] : f.estado === 'aberta' ? ['fecha ' + dataCurta(f.fechamento)] : [], onde: f.cartao.contaPaga || '',
       abrir: `data-acao="ver-fatura" ${dados}`, fazer: `data-acao="pagar-fatura" ${dados}`, botao: f.estado === 'fechada' ? 'Pagar' : '' };
   });
-  return itens.concat(faturas).sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
+  return itens.filter(x => x.valor || x.zero).concat(faturas).sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
 }
 
 const FALTAS_A_VISTA = 4;

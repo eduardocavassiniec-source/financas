@@ -158,7 +158,7 @@ export function tagsDoItem(app, it) {
   if (it.parcela) t += `<span class="tag">${esc(it.parcela)}</span>`;
   if (vez) t += `<span class="tag" aria-label="${vez.n} de ${vez.total} vezes">${vez.n}/${vez.total}</span>`;
   if (it.recorrencia) t += `<span class="repete" role="img" aria-label="recorrência">${ICONE.repete}</span>`;
-  if (it.planejado) t += '<span class="tag">planejado</span>';
+  if (it.planejado) t += `<span class="tag">${it.verba ? 'verba' : 'plano'}</span>`;
   if (it.estimado) t += '<span class="tag">estimado</span>';
   if (naoVem(it)) t += `<span class="tag">${textoNaoVem(app, it)}</span>`;
   if ((!it._ehCartao || it.planejado) && it.situacao === 'previsto' && it.data < hoje) t += '<span class="tag alerta">atrasado</span>';

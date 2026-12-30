@@ -230,11 +230,17 @@ function criarAmbiente(opcoes = {}) {
     ScriptApp: { AuthMode: { FULL: 'FULL' }, requireAllScopes(modo) { if (modo !== 'FULL' || !rede.autorizada) throw new Error('Faltou marcar: https://www.googleapis.com/auth/script.external_request'); },
       getProjectTriggers: () => gatilhos.slice(), deleteTrigger: g => { gatilhos.splice(gatilhos.indexOf(g), 1); }, newTrigger: gatilho }
   };
-  const contexto = vm.createContext(ambiente);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../script/Codigo.gs'), 'utf8'), contexto, { filename: 'Codigo.gs' });
-  contexto.agoraReal = () => new Date(agoraMs);
+  let contexto;
+  // Colar outro texto no Apps Script: a planilha, a chave e os gatilhos continuam os mesmos.
+  function colarScript(caminho) {
+    contexto = vm.createContext(Object.assign({}, ambiente));
+    vm.runInContext(fs.readFileSync(caminho || path.join(__dirname, '../script/Codigo.gs'), 'utf8'), contexto, { filename: 'Codigo.gs' });
+    contexto.agoraReal = () => new Date(agoraMs);
+  }
+  colarScript(opcoes.codigo);
   return {
-    planilha, props, cache, gatilhos, ui, contexto, rede, respostasUI,
+    planilha, props, cache, gatilhos, ui, rede, respostasUI, colarScript,
+    get contexto() { return contexto; },
     definirAgora(a) { agoraMs = parseDate(a, '', "yyyy-MM-dd'T'HH:mm:ss").getTime(); },
     // Deixa o tempo passar, em segundos, rodando na hora certa os gatilhos marcados.
     passar(segundos) {

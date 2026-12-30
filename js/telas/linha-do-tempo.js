@@ -1,15 +1,14 @@
 // Mês a mês, na visão do casal ou na de quem está com o celular: o saldo de hoje
 // no alto, a cascata do saldo previsto (cada mês começa no saldo do anterior, sobe
-// com o que entra e desce com o que sai), a lista mês a mês, que abre o mês em
-// detalhe, e os planejados, que ligam e desligam aqui mesmo, para ver o ano com e
-// sem cada um. Tocar num mês mostra em cima do gráfico o saldo e o que entra e sai.
-// O período escolhido no alto vale para o gráfico e para a lista.
+// com o que entra e desce com o que sai), os planos que estão valendo e a lista mês a
+// mês, que abre o mês em detalhe. Tocar num mês mostra em cima do gráfico o saldo e o
+// que entra e sai. O período escolhido no alto vale para o gráfico e para a lista.
 
 import { R, esc, moeda, mesCurto } from '../formato.js';
 import { topoVolta, seletorVisao, emLista, opcoesSelect } from './comum.js';
 import { textoDeCentavos } from '../valor.js';
-import * as Dados from '../dados.js';
-import * as Planejados from './planejados.js';
+import { separar } from '../planos.js';
+import { linhaDoPlano } from './planos.js';
 
 const ALTO = 190;
 
@@ -82,24 +81,14 @@ function cartaoGrafico(app, lt) {
   </section>`;
 }
 
-// Os planejados que ainda podem pesar nos meses: os ligados que não viraram
-// lançamento e os desligados de hoje em diante. Ligar um que passa do último mês
-// estica o gráfico até ele.
-function cartaoPlanejados(app) {
-  const lista = app.ctx.planejados.filter(p => !p._lancado && (p._ligado || p.data >= app.hoje))
-    .sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
-  const mexe = Dados.scriptConhece('planejados');
-  const linhas = lista.map(p => {
-    // Aqui a chave fica do lado do valor: as parcelas vão com o mês, para caber em 360.
-    const quando = mesCurto(p.data.slice(0, 7)) + (p._n > 1 ? ', em ' + p._n + 'x' : '');
-    const chave = mexe ? `<button class="chave-liga" role="switch" data-acao="ligar" data-codigo="${esc(p.codigo)}" aria-checked="${p._ligado}" aria-label="${esc((p._ligado ? 'Desligar ' : 'Ligar ') + p.nome)}"><span></span></button>` : '';
-    return `<div class="lt-plan"><div class="meio"><p class="nome">${esc(p.nome)}</p><p class="lbl">${esc(quando)}</p><p class="lbl">${esc(p.conta)}</p></div>
-      <p class="num">${moeda(p._c)}</p>${chave}</div>`;
-  }).join('');
-  return `<section class="cartao" aria-label="Gastos planejados">
-    <div><h2>Gastos planejados</h2><p class="lbl">${lista.length ? 'ligue e desligue para ver os meses com e sem cada um' : 'nenhum gasto planejado daqui para a frente'}</p></div>
-    ${linhas ? `<div class="lt-planos">${linhas}</div>` : ''}
-    <button class="botao-texto lt-todos" data-acao="ir" data-rota="planejados">${lista.length ? 'Ver todos os planejados' : 'Abrir Planejados'}</button>
+// Os planos que já contam nestes meses, e o caminho para ver os meses também com as simulações.
+function cartaoPlanos(app) {
+  const { simulacoes, valendo } = separar(app.ctx), botao = (rota, texto) => `<button class="botao-texto" data-acao="ir" data-rota="${rota}">${texto}</button>`;
+  if (!simulacoes.length && !valendo.length) return '';
+  return `<section class="cartao" aria-label="Planos">
+    <div><h2>Planos</h2><p class="lbl">${valendo.length ? 'os que estão valendo já contam nestes meses' : 'nenhum está valendo ainda'}</p></div>
+    ${valendo.length ? `<div>${valendo.map(p => linhaDoPlano(app, p)).join('')}</div>` : ''}
+    <div class="lt-links">${simulacoes.length ? botao('ver-os-meses', 'Ver os meses com as simulações') : ''}${botao('planos', 'Ver todos os planos')}</div>
   </section>`;
 }
 
@@ -151,7 +140,7 @@ export function render(app) {
   return `<div class="tela sem-barra">${topo}
     ${lt.todos.length > 1 ? periodo(app, lt) : ''}
     ${cartaoGrafico(app, lt)}
-    ${cartaoPlanejados(app)}
+    ${cartaoPlanos(app)}
     ${cartaoMeses(app, lt)}
   </div>`;
 }
@@ -185,6 +174,5 @@ export const acoes = {
   'abrir-mes'(app, alvo) {
     app.mes = alvo.dataset.mes;
     app.ir('mes');
-  },
-  ligar(app, alvo) { Planejados.acoes.ligar(app, alvo); }
+  }
 };

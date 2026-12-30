@@ -3,6 +3,8 @@
 // Rodar com: node testes/servidor-local.js  (porta 8787)
 // Com TELAS=/pasta, serve as telas dessa pasta (por exemplo, as da versão
 // publicada) com o script desta: é assim que se confere tela antiga com script novo.
+// Com CODIGO=/pasta/Codigo.gs, começa com esse script (por exemplo, o que está no ar), e
+// __teste/colar-script troca por outro, na mesma planilha, como quem publica uma versão.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -23,7 +25,7 @@ let amb, bancos = {};
 function pedir(corpo) { return JSON.parse(amb.contexto.doPost({ postData: { contents: JSON.stringify(corpo) } }).getContent()); }
 
 function semear() {
-  amb = criarAmbiente({ respostasUI: [CHAVE], agora: process.env.AGORA || '2026-12-04T09:00:00' });
+  amb = criarAmbiente({ respostasUI: [CHAVE], agora: process.env.AGORA || '2026-12-04T09:00:00', codigo: process.env.CODIGO });
   bancos = {};
   amb.contexto.preparar();
   amb.contexto.definirChave();
@@ -148,6 +150,7 @@ http.createServer((req, res) => {
         if (url.pathname === '/__teste/atraso') atrasoAtual = +o.ms;
         if (url.pathname === '/__teste/script-antigo') { scriptAntigo = !!o.ligado; abasQueFaltam = o.sem || ['orcamentos', 'planejados']; }
         if (url.pathname === '/__teste/semear') semear();
+        if (url.pathname === '/__teste/colar-script') amb.colarScript(o.caminho);
         // Avisos no celular: o celular do navegador, com as chaves que o teste conhece, a
         // internet do Google (com ou sem autorização) e o tempo que passa até o envio.
         if (url.pathname === '/__teste/celular') amb.rede.celulares[o.endereco] = Object.assign(celularCom(o.privada, o.segredo, o.endereco), { nome: o.nome });

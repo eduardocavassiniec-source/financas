@@ -8,6 +8,7 @@ import { partesNoValor } from '../divisao.js';
 import * as Conferencia from '../conferencia.js';
 import * as Lancar from './lancar.js';
 import * as Acoes from '../acoes.js';
+import * as Planos from '../planos.js';
 import * as Dados from '../dados.js';
 
 const C = () => Conferencia.contas();
@@ -304,7 +305,7 @@ function folhaDeLancar(app, x, s, { sub, outros = [], sim = 'Lançar', nao, naoF
 }
 
 function opsDaFolha(app, f, it) {
-  if (it && it.planejado) return Acoes.opsDoPlanejado(app, it._plano, f.valorCent, f.data, f.parcelas);
+  if (it && it.planejado) return Planos.opsDeConfirmar(app, it, { valorCent: f.valorCent, data: f.data, parcelas: f.parcelas, conta: f.conta, categoria: f.categoria });
   if (it) return Acoes.opsDeConfirmacao(app, it, f.valorCent, f.data);
   if (f.tipo === 'pagamento de fatura') return [Acoes.opDoPagamento(app, { data: f.data, valor: R.real(f.valorCent), conta: f.conta, cartao: f.destino, mes: f.fat1 })];
   return Lancar.opsDoForm(app, Object.assign({}, f, { mandou: false }));

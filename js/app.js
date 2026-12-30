@@ -15,7 +15,9 @@ import * as Cadastros from './telas/cadastros.js';
 import * as Ponto from './telas/ponto.js';
 import * as Entrada from './telas/entrada.js';
 import * as Categoria from './telas/categoria.js';
-import * as Planejados from './telas/planejados.js';
+import * as Planos from './telas/planos.js';
+import * as Plano from './telas/plano.js';
+import * as PlanoForm from './telas/plano-form.js';
 import * as LinhaDoTempo from './telas/linha-do-tempo.js';
 import * as MesAberto from './telas/mes-aberto.js';
 import * as Tetos from './telas/tetos.js';
@@ -29,7 +31,8 @@ const TELAS = {
   lancar: Lancar, editar: Lancar, recorrencias: Recorrencias, recorrencia: Recorrencias,
   categorias: Cadastros, cadastro: Cadastros, conta: Cadastros, cartao: Cadastros,
   configuracoes: Cadastros, problemas: Cadastros, ponto: Ponto, entrada: Entrada, categoria: Categoria,
-  planejados: Planejados, planejado: Planejados, 'linha-do-tempo': LinhaDoTempo, mes: MesAberto, tetos: Tetos, 'tetos-mudar': Tetos, conferir: Conferir
+  planos: Planos, 'plano-novo': Planos, 'ver-os-meses': Planos, plano: Plano, 'plano-criar': PlanoForm, 'plano-editar': PlanoForm, opcao: PlanoForm, gasto: PlanoForm,
+  'linha-do-tempo': LinhaDoTempo, mes: MesAberto, tetos: Tetos, 'tetos-mudar': Tetos, conferir: Conferir
 };
 const ABAS_DE_BAIXO = ['inicio', 'lancamentos', 'contas', 'mais'];
 
@@ -88,6 +91,20 @@ export const app = {
     if (this._profundidade > 0) history.back();
     else this.ir(padrao, { trocar: true });
   },
+  // Volta uma tela e põe outra no lugar dela: depois de criar, o Voltar não passa de novo pela
+  // pergunta nem pelo formulário.
+  _noLugar: '',
+  voltarPara(rota) {
+    if (this._profundidade < 1) { this.ir(rota, { trocar: true }); return; }
+    this._noLugar = rota;
+    history.back();
+  },
+  // Depois de apagar, volta até uma tela que não seja do que foi apagado.
+  _apagado: null,
+  sairDe(codigo, padrao) {
+    this._apagado = { codigo: encodeURIComponent(codigo), padrao };
+    this.voltar(padrao);
+  },
   aoMudarRota(manterRolagem) {
     const partes = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
     // Atalho do ícone no Android: abre direto num lançamento novo, com o Início por baixo.
@@ -106,6 +123,8 @@ export const app = {
       Avisos.abrir(this, partes);
       return;
     }
+    // Os endereços de antes dos planos continuam levando ao lugar certo.
+    if (partes[0] === 'planejados' || partes[0] === 'planejado') partes[0] = partes[1] && partes[1] !== 'novo' ? 'plano' : 'planos';
     this.rota = TELAS[partes[0]] ? partes[0] : 'inicio';
     this.partes = partes.slice(1);
     this.largarRascunhos();
@@ -119,7 +138,7 @@ export const app = {
   largarRascunhos() {
     if (this.rota !== 'conta' && this.rota !== 'cartao') this.formCad = null;
     if (this.rota !== 'configuracoes') this.formCfg = null;
-    if (this.rota !== 'planejado') this.formPlan = null;
+    if (TELAS[this.rota] !== PlanoForm) this.formPlano = null;
     if (this.rota !== 'recorrencia') this.formRec = null;
     if (this.rota !== 'tetos-mudar') this.formTetos = null;
     if (this.rota !== 'ponto' && this.formPonto) this.formPonto.c = {};
@@ -528,7 +547,7 @@ function puxarParaAtualizar() {
 
 const DE_QUE = {
   lancamentos: 'do lançamento', recorrencias: 'da recorrência', contas: 'da conta', cartoes: 'do cartão', categorias: 'da categoria',
-  orcamentos: 'do orçamento', planejados: 'do planejado', configuracoes: 'das configurações', conferencia: 'da conferência'
+  orcamentos: 'do orçamento', planejados: 'do gasto do plano', planos: 'do plano', configuracoes: 'das configurações', conferencia: 'da conferência'
 };
 
 // Diz o que não foi gravado e por quê, sem supor que foi a outra pessoa: a linha
@@ -673,7 +692,11 @@ async function comecar() {
   document.addEventListener('change', digitacaoGeral);
   window.addEventListener('popstate', () => {
     if (!enderecoDeAviso()) { app._profundidade = Math.max(0, app._profundidade - 1); app._entrada = 'entra-esquerda'; }
-    app.aoMudarRota();
+    const { _noLugar, _apagado } = app, aindaNele = _apagado && location.hash.includes(_apagado.codigo);
+    if (aindaNele && app._profundidade) { history.back(); return; }
+    app._noLugar = '';
+    app._apagado = null;
+    if (_noLugar || aindaNele) app.ir(_noLugar || _apagado.padrao, { trocar: true }); else app.aoMudarRota();
   });
   // Os iPhones mais novos abrem o aviso sozinhos, trocando o endereço do app aberto. Se o
   // popstate já levou para a tela certa, não há mais nada a fazer.

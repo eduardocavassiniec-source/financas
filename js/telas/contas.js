@@ -25,7 +25,8 @@ function linhaConta(c, hoje, fim) {
 function notaDaPrevisao(app, fim) {
   const mes = app.hoje.slice(0, 7), previsto = R.saldoPrevisto(app.ctx, mes, app.quemVe), eu = !!app.quemVe;
   if (previsto === null || previsto === fim) return '';
-  const orcamentos = R.saidaDosOrcamentos(app.ctx, mes, app.quemVe), guardar = R.faltaGuardar(app.ctx, mes, app.quemVe), media = R.saidaPelaMedia(app.ctx, mes, app.quemVe);
+  const orcamentos = R.saidaDosOrcamentos(app.ctx, mes, app.quemVe), guardar = R.faltaGuardar(app.ctx, mes, app.quemVe) + R.faltaJuntar(app.ctx, mes, app.quemVe), media = R.saidaPelaMedia(app.ctx, mes, app.quemVe);
+  const semConta = R.semContaDoMes(app.ctx, mes).reduce((s, it) => s + R.noSaldo(it, app.quemVe), 0);
   const tira = [], partes = [];
   if (orcamentos) tira.push(eu ? 'a sua parte do que falta gastar dos orçamentos' : 'o que falta gastar dos orçamentos');
   if (media) {
@@ -33,8 +34,10 @@ function notaDaPrevisao(app, fim) {
     tira.push(eu ? `a sua parte do gasto com ${esc(emLista(nomes))} previsto pela média` : `<span class="sem-quebra">${moeda(media)}</span> de ${esc(emLista(nomes))}, ${nomes.length > 1 ? 'previstos' : 'previsto'} pela média`);
   }
   if (guardar) tira.push(`<span class="sem-quebra">${moeda(guardar)}</span> que ${eu ? 'você ainda vai' : 'vocês ainda vão'} guardar`);
+  if (semConta < 0) tira.push(`<span class="sem-quebra">${moeda(-semConta)}</span> dos planos, que ainda não têm conta escolhida`);
   if (tira.length) partes.push('também tira ' + tira.join(' e '));
-  if (eu && previsto - fim + orcamentos + media + guardar) partes.push('conta o que um deve ao outro como acertado');
+  if (semConta > 0) partes.push(`soma <span class="sem-quebra">${moeda(semConta)}</span> que deve entrar pelos planos`);
+  if (eu && previsto - fim + orcamentos + media + guardar - semConta) partes.push('conta o que um deve ao outro como acertado');
   return `<p class="lbl">O Início mostra <span class="sem-quebra">${moeda(previsto)}</span> porque ${partes.join(' e ')}.</p>`;
 }
 

@@ -2,7 +2,7 @@
 // Rodar com: node --test testes/
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { R, abasBase, lanc, parcelada, rec, plan, ctx } = require('./apoio.js');
+const { R, abasBase, lanc, parcelada, rec, plan, plano, gasto, ctx } = require('./apoio.js');
 const C = require('../js/conferir.js');
 
 const CONTA = 'Inter Eduardo', CARTAO = 'Nubank Eduardo', HOJE = '2026-12-20';
@@ -497,6 +497,33 @@ test('planejado ligado que virou compra: falta confirmar o planejado', () => {
   plan(abas, { nome: 'Sofá', valor: 1200, data: '2026-12-18', conta: CARTAO, parcelas: 3, ligado: 'sim' });
   const r = conferir(abas, parcelas('2026-12-17', 1200, 3, 'LOJA*MOVEIS').concat(noCartao('2026-12-02', 5, 'CAFE MODELOSAO PAULOBRA')));
   assert.equal(r.falta[0].pendencia.nome, 'Sofá');
+});
+
+test('gasto de um plano que só tem o mês: qualquer dia dele serve, com o nome ou com o valor exato', () => {
+  const abas = abasBase(), p = plano(abas, { nome: 'Mudança', situacao: 'valendo', mes: '2026-12' });
+  cartao(abas, '2026-12-01', 5, 'Café');
+  gasto(abas, p, { nome: 'Frete Exemplo', valor: 800, conta: CONTA }); gasto(abas, p, { nome: 'Pintura', valor: 1234.56, conta: CONTA }); gasto(abas, p, { nome: 'Sem conta', valor: 77, conta: '' });
+  const achou = (...m) => conferir(abas, [noCartao('2026-12-01', 5, 'CAFE MODELOSAO PAULOBRA')].concat(m)).falta.map(f => f.pendencia && f.pendencia.nome).sort();
+  assert.deepEqual(achou(mov('2026-12-04', -820, 'PAGTO FRETE EXEMPLO'), mov('2026-12-09', -1234.56, 'FULANO DE TAL')), ['Frete Exemplo', 'Pintura']);
+  assert.deepEqual(achou(mov('2026-12-09', -1200, 'FULANO DE TAL')), [null], 'com outro nome e outro valor, é outro gasto');
+  assert.deepEqual(achou(mov('2026-12-09', -77, 'FULANO DE TAL')), [null], 'o que ainda não tem conta não é procurado em nenhuma');
+  const r = conferir(abas, [noCartao('2026-12-01', 5, 'CAFE MODELOSAO PAULOBRA'), mov('2026-12-04', -820, 'PAGTO FRETE EXEMPLO')]), s = C.sugerir(r, r.falta[0]);
+  assert.deepEqual([s.confirma.planejado, s.valorCent, s.data], [true, 82000, '2026-12-04']);
+});
+
+test('gasto de todo mês de um plano: a confirmação e a correção da data ficam no mês dele', () => {
+  const abas = abasBase(), p = plano(abas, { nome: 'Curso', situacao: 'valendo', mes: '2026-12' }), g = gasto(abas, p, { nome: 'Escola Exemplo', categoria: 'Lazer', valor: 150, conta: CONTA, data: '2026-12-30', meses: '', jeito: 'todo mês', parcelas: 2 });
+  let r = conferir(abas, [mov('2027-01-02', -150, 'ESCOLA EXEMPLO')], { hoje: '2027-01-05' });
+  assert.equal(r.falta[0].pendencia.nome, 'Escola Exemplo');
+  assert.equal(C.sugerir(r, r.falta[0]).data, '2026-12-31');
+  // Já lançado no dia combinado, e o banco cobrou no mês seguinte: a data não vai para lá.
+  conta(abas, '2026-12-30', 150, 'Escola Exemplo', { categoria: 'Lazer', plano: g.codigo });
+  r = conferir(abas, [mov('2027-01-04', -150, 'ESCOLA EXEMPLO')], { hoje: '2027-01-05' });
+  assert.ok(!r.diferente.some(d => (C.corrigir(r, d) || { linhas: [] }).linhas.some(l => 'data' in l.dados)), 'não sugere levar para janeiro');
+  // Um gasto que não é de todo mês pode mudar de mês à vontade.
+  g.jeito = 'uma vez'; g.lancamento = abas.lancamentos[0].codigo;
+  r = conferir(abas, [mov('2027-01-04', -150, 'ESCOLA EXEMPLO')], { hoje: '2027-01-05' });
+  assert.deepEqual(r.diferente.map(d => C.corrigir(r, d).linhas[0].dados.data), ['2027-01-04']);
 });
 
 /* -------------------------------------------------- o que ele sugere */

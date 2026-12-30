@@ -5,6 +5,7 @@
 import { R, esc, moeda, dataCurta, ICONE } from '../formato.js';
 import { textoDeCentavos } from '../valor.js';
 import { topoVolta, linhaMesVisao, nadaAqui, comArtigo, doDono } from './comum.js';
+import { acharGasto } from '../planos.js';
 import * as Acoes from '../acoes.js';
 
 const soNome = mes => R.nomeDoMes(mes).split(' de ')[0];
@@ -26,11 +27,13 @@ function oQueE(app, p, i) {
     const n = R.faturaDoCartao(app.ctx, i.cartao, i.fatura).itens.length;
     return [i.nome, `${dataCurta(i.data)} · ${n} ${n === 1 ? 'lançamento' : 'lançamentos'}`, `data-acao="ver-fatura" data-cartao="${esc(i.cartao)}" data-mes="${esc(i.fatura)}"`];
   }
+  if (i.juntar) return [i.nome, 'falta guardar para o plano', `data-acao="ir" data-rota="plano/${esc(encodeURIComponent(i.juntar))}"`];
   if (i.pessoa) return ['Falta guardar', `${i.guarda}% do que ${app.quemVe ? 'você' : comArtigo(i.pessoa)} recebe`, ''];
   if (i.divida) return [app.mes > app.hoje.slice(0, 7) ? 'Parcelas de compras já feitas' : p.lado === 'entra' ? `O que ${comArtigo(app.outra)} deve a você hoje` : `O que você deve ${app.outra === 'Geovana' ? 'à Geovana' : 'ao Eduardo'} hoje`, '', ''];
   if (!i.codigo) return [i.nome, '', ''];
   const parte = Math.abs(i.v) === Math.abs(i.inteiro) ? '' : p.nome !== 'Acerto entre vocês' ? 'sua parte de ' + moeda(Math.abs(i.inteiro)) : p.lado === 'entra' ? 'a parte ' + doDono(app.outra) : 'a sua parte';
-  return [i.nome, dataCurta(i.data) + ' · ' + (parte || i.conta), `data-acao="abrir-item" data-codigo="${esc(i.codigo)}"`];
+  const gasto = i.plano && acharGasto(app.ctx, i.plano), plano = gasto && !gasto._plano.solto ? gasto._plano.nome : '';
+  return [i.nome, [plano, i.mesSo ? '' : dataCurta(i.data), parte || (plano ? '' : i.conta)].filter(Boolean).join(' · '), `data-acao="abrir-item" data-codigo="${esc(i.codigo)}"`];
 }
 
 function item(app, p, i) {

@@ -25,7 +25,7 @@
 
 var FUSO = 'America/Sao_Paulo';
 var DONO_DA_PLANILHA = 'Eduardo';
-var VERSAO_DO_SCRIPT = '2026-12-29.1';
+var VERSAO_DO_SCRIPT = '2026-12-29.6';
 var CAMPOS_CARIMBO = ['criadoPor', 'criadoEm', 'alteradoPor', 'alteradoEm'];
 
 var DEF = {
@@ -35,7 +35,7 @@ var DEF = {
     ['conta', 'conta ou cartão', 'texto', 145], ['destino', 'destino', 'texto', 145], ['fatura', 'fatura', 'mes', 85],
     ['deQuem', 'de quem', 'texto', 85], ['parteE', 'parte Eduardo', 'numero', 100], ['parteG', 'parte Geovana', 'numero', 100],
     ['situacao', 'situação', 'texto', 85], ['parcela', 'parcela', 'texto', 70], ['compra', 'compra', 'texto', 95],
-    ['recorrencia', 'recorrência', 'texto', 95], ['obs', 'observação', 'texto', 180],
+    ['recorrencia', 'recorrência', 'texto', 95], ['plano', 'plano', 'texto', 95, 'opcional', 'depois'], ['obs', 'observação', 'texto', 180],
     ['criadoPor', 'criado por', 'texto', 90], ['criadoEm', 'criado em', 'momento', 135],
     ['alteradoPor', 'alterado por', 'texto', 90], ['alteradoEm', 'alterado em', 'momento', 135]
   ] },
@@ -68,12 +68,28 @@ var DEF = {
     ['criadoPor', 'criado por', 'texto', 90], ['criadoEm', 'criado em', 'momento', 135],
     ['alteradoPor', 'alterado por', 'texto', 90], ['alteradoEm', 'alterado em', 'momento', 135]
   ] },
-  // Gasto planejado: nasce desligado; "lançamento" guarda o código do que foi lançado quando ele se confirmou.
+  // Cada gasto dos planos. "lançamento" guarda o código do que foi lançado quando ele se confirmou.
+  // Com "plano" vazio, o gasto é um plano sozinho, e "ligado" diz se ele já vale: é como os
+  // Planejados de antes, que continuam nas linhas deles, sem mudança nenhuma.
   planejados: { aba: 'planejados', chave: 'codigo', prefixo: 'P', nova: true, colunas: [
     ['codigo', 'código', 'texto', 95], ['nome', 'nome', 'texto', 160], ['categoria', 'categoria', 'texto', 115],
     ['valor', 'valor estimado', 'numero', 110], ['data', 'data', 'data', 90], ['conta', 'conta ou cartão', 'texto', 145],
     ['parcelas', 'parcelas', 'numero', 75], ['deQuem', 'de quem', 'texto', 85], ['pctE', '% Eduardo', 'numero', 85],
     ['obs', 'observação', 'texto', 180], ['ligado', 'ligado', 'texto', 70], ['lancamento', 'lançamento', 'texto', 105],
+    ['plano', 'plano', 'texto', 95, 'opcional', 'depois'], ['jeito', 'como vai ser', 'texto', 95, 'opcional', 'depois'],
+    ['sentido', 'sai ou entra', 'texto', 90, 'opcional', 'depois'], ['meses', 'meses depois do plano', 'numero', 150, 'opcional', 'depois'],
+    ['troca', 'no lugar de', 'texto', 95, 'opcional', 'depois'], ['encerrada', 'encerrada', 'texto', 80, 'opcional', 'depois'],
+    ['criadoPor', 'criado por', 'texto', 90], ['criadoEm', 'criado em', 'momento', 135],
+    ['alteradoPor', 'alterado por', 'texto', 90], ['alteradoEm', 'alterado em', 'momento', 135]
+  ] },
+  // Os planos: juntam os gastos de uma decisão. A opção de um plano de escolher também é uma
+  // linha daqui, com o código dele em "plano". "Total", "data" e "já guardado" são do plano de juntar.
+  planos: { aba: 'planos', chave: 'codigo', prefixo: 'N', nova: true, colunas: [
+    ['codigo', 'código', 'texto', 95], ['nome', 'nome', 'texto', 180], ['tipo', 'tipo', 'texto', 85], ['plano', 'plano', 'texto', 95],
+    ['situacao', 'situação', 'texto', 90], ['mes', 'mês', 'mes', 85], ['categoria', 'categoria', 'texto', 115],
+    ['opcao', 'opção ligada', 'texto', 105], ['valor', 'total', 'numero', 110], ['data', 'data', 'data', 90],
+    ['guardado', 'já guardado', 'numero', 110], ['deQuem', 'de quem', 'texto', 85], ['pctE', '% Eduardo', 'numero', 85],
+    ['obs', 'observação', 'texto', 220],
     ['criadoPor', 'criado por', 'texto', 90], ['criadoEm', 'criado em', 'momento', 135],
     ['alteradoPor', 'alterado por', 'texto', 90], ['alteradoEm', 'alterado em', 'momento', 135]
   ] },
@@ -87,7 +103,7 @@ var DEF = {
     ['conta', 'conta ou cartão', 'texto', 145], ['dados', 'dados', 'segredo', 400], ['alteradoEm', 'alterado em', 'momento', 135]
   ] }
 };
-var ORDEM_ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados', 'configuracoes', 'conferencia'];
+var ORDEM_ABAS = ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados', 'planos', 'configuracoes', 'conferencia'];
 var CATEGORIAS_INICIAIS = [
   ['Moradia', 'despesa'], ['Alimentação', 'despesa'], ['Transporte', 'despesa'], ['Saúde', 'despesa'],
   ['Lazer', 'despesa'], ['Compras', 'despesa'], ['Assinaturas', 'despesa'], ['Salário', 'receita'], ['VR', 'receita']
@@ -203,14 +219,18 @@ function linhaVazia(arr, mapa, def) {
   return true;
 }
 
+// A impressão da linha não muda por causa de uma coluna "depois" vazia: assim, a coluna que
+// uma versão nova traz não faz as gravações na fila dos celulares virarem conflito.
 function objetoDaLinha(arr, mapa, def) {
-  var obj = {}, vals = [];
+  var obj = {}, vals = [], depois = [];
   def.colunas.forEach(function (c) {
     var idx = mapa[c[0]];
     var v = idx === undefined ? '' : paraTransporte(arr[idx], c[2], c[0]);
     obj[c[0]] = v;
-    vals.push(v);
+    if (c[5] !== 'depois') vals.push(v);
+    else if (v !== '') depois.push(c[0] + '=' + v);
   });
+  vals = vals.concat(depois);
   obj._fp = Regras.impressao(vals);
   return obj;
 }
@@ -250,7 +270,7 @@ function abasParaRegras(t) {
     config: Regras.configDasLinhas(t.configuracoes.linhas),
     categorias: t.categorias.linhas, contas: t.contas.linhas, cartoes: t.cartoes.linhas,
     recorrencias: t.recorrencias.linhas, lancamentos: t.lancamentos.linhas, orcamentos: t.orcamentos.linhas,
-    planejados: t.planejados.linhas
+    planejados: t.planejados.linhas, planos: t.planos.linhas
   };
 }
 
@@ -373,6 +393,22 @@ function preencherPlanejados(t, agora) {
   return mud.length > 0;
 }
 
+// Plano colado sem código ganha um; sem "situação", nasce como simulação.
+function preencherPlanos(t, agora) {
+  var usados = {}, vistos = {}, mud = [];
+  t.planos.linhas.forEach(function (p) { if (p.codigo) usados[p.codigo] = true; });
+  t.planos.linhas.forEach(function (p) {
+    function por(campo, valor) { p[campo] = valor; mud.push({ linha: p._linha, campo: campo, valor: valor }); }
+    if (!p.codigo || vistos[p.codigo]) por('codigo', codigoNovo('N', usados));
+    vistos[p.codigo] = true;
+    if (!p.situacao && p.tipo !== 'opção') por('situacao', 'simulação');
+    if (!p.criadoPor) { por('criadoPor', DONO_DA_PLANILHA); por('criadoEm', agora); }
+    if (!p.alteradoPor) { por('alteradoPor', DONO_DA_PLANILHA); por('alteradoEm', agora); }
+  });
+  escreverCampos(t.planos, mud);
+  return mud.length > 0;
+}
+
 function preencherCadastros(t) {
   var mudou = false;
   [['contas', 'ativa'], ['cartoes', 'ativo'], ['categorias', 'ativa']].forEach(function (par) {
@@ -394,7 +430,8 @@ function preencherTudo(t, hoje, agora) {
   var c = preencherLancamentos(t, cfg, contas, hoje, agora);
   var d = preencherOrcamentos(t, agora);
   var e = preencherPlanejados(t, agora);
-  return a || b || c || d || e;
+  var f = preencherPlanos(t, agora);
+  return a || b || c || d || e || f;
 }
 
 /* ------------------------------- recorrências que entram sozinhas, por dia */
@@ -463,12 +500,15 @@ function semInternos(l) {
 
 // Compara com as somas que o celular conhece e manda só os grupos que mudaram. "quem" é a
 // pessoa do celular: a conferência com o banco vai só para o dono dela, e só para a tela que
-// já conhece essa aba.
+// já conhece essa aba. A tela de antes dos planos também não recebe os gastos deles: ela
+// mostraria cada um como um planejado solto, e o que ainda não tem conta como problema.
 function montarDiferenca(t, conhecidos, quem) {
-  var abas = {};
+  var abas = {}, semPlanos = !(conhecidos && conhecidos.planos);
   ORDEM_ABAS.forEach(function (nome) {
     var grupos = {}, doDono = DEF[nome].soDoDono, linhasDaAba;
     if (doDono && !(conhecidos && conhecidos[nome])) return;
+    if (semPlanos && nome === 'planos') return;
+    if (semPlanos && nome === 'planejados') linhasDaAba = t.planejados.linhas.filter(function (l) { return !l.plano; });
     // Quem ainda não ligou o banco não faz a aba ser lida.
     if (doDono) linhasDaAba = ligacaoDe(quem) ? t[nome].linhas.filter(function (l) { return l.dono === quem; }) : [];
     (linhasDaAba || t[nome].linhas).forEach(function (l) {
@@ -705,6 +745,8 @@ function mesmoConteudo(atual, dados, def) {
     var campo = def.colunas[i][0];
     if (CAMPOS_CARIMBO.indexOf(campo) >= 0) continue;
     var a = atual[campo], b = dados[campo];
+    // A tela antiga não sabe desta coluna: não é ela que diz se a linha mudou.
+    if (b === undefined && def.colunas[i][5] === 'depois') continue;
     if (def.colunas[i][2] === 'segredo') { a = abrirSegredo(a); b = abrirSegredo(b); }
     if ((a === '' || a === undefined || a === null) && (b === '' || b === undefined || b === null)) continue;
     if (typeof a === 'number' || typeof b === 'number') { if (Math.abs(Regras.num(a, NaN) - Regras.num(b, NaN)) > 0.0001) return false; continue; }
@@ -744,7 +786,7 @@ function completarLinha(nome, dados, quem, agora, atual, t) {
 // Troca um nome de conta, cartão ou categoria em todas as linhas que o usam.
 function renomearReferencias(ss, abaOrigem, de, para, quem, agora) {
   var alvos = abaOrigem === 'categorias'
-    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']], ['planejados', ['categoria']]]
+    ? [['lancamentos', ['categoria']], ['recorrencias', ['categoria']], ['orcamentos', ['categoria']], ['planejados', ['categoria']], ['planos', ['categoria']]]
     : [['lancamentos', ['conta', 'destino']], ['recorrencias', ['conta']], ['cartoes', ['contaPaga']], ['planejados', ['conta']], ['conferencia', ['conta']]];
   alvos.forEach(function (alvo) {
     if (DEF[alvo[0]].soDoDono && !ss.getSheetByName(DEF[alvo[0]].aba)) return;
@@ -932,7 +974,7 @@ function editarAMao(e, sh, nome) {
     var ini = Math.max(2, r0), fim = r0 + n - 1;
     var mud = [];
 
-    if (nome === 'lancamentos' || nome === 'recorrencias' || nome === 'orcamentos' || nome === 'planejados') {
+    if (nome === 'lancamentos' || nome === 'recorrencias' || nome === 'orcamentos' || nome === 'planejados' || nome === 'planos') {
       var cfg = Regras.configDasLinhas(t.configuracoes.linhas), contas = mapaContas(t);
       var contagem = {}, usados = {};
       tab.linhas.forEach(function (l) { var k = l.codigo; if (k) { contagem[k] = (contagem[k] || 0) + 1; usados[k] = true; } });
@@ -954,6 +996,7 @@ function editarAMao(e, sh, nome) {
         por('alteradoEm', agora);
         // Planejado colado sem "ligado" nasce desligado, como no app.
         if (nome === 'planejados' && !l.ligado) por('ligado', 'não');
+        if (nome === 'planos' && !l.situacao && l.tipo !== 'opção') por('situacao', 'simulação');
         if (nome === 'lancamentos') {
           var dm = l.tipo === 'despesa' || l.tipo === 'receita';
           var pagador = contas.donos[l.conta] || 'Eduardo', div = Regras.num(cfg.divisaoPadrao, 50);
@@ -1039,7 +1082,7 @@ function formatoDoCampo(campo, tipo) {
   if (tipo === 'data') return 'dd/mm/yyyy';
   if (tipo === 'mes') return 'mmm/yyyy';
   if (tipo === 'momento') return 'dd/mm/yyyy hh:mm';
-  if (tipo === 'numero') return (campo === 'pctE' || campo === 'fechamento' || campo === 'vencimento' || campo === 'parcelas') ? '0' : '#,##0.00';
+  if (tipo === 'numero') return (campo === 'pctE' || campo === 'fechamento' || campo === 'vencimento' || campo === 'parcelas' || campo === 'meses') ? '0' : '#,##0.00';
   if (tipo === 'texto' || tipo === 'segredo') return '@';
   return null;
 }
@@ -1055,7 +1098,8 @@ var LISTAS_FIXAS = {
   cartoes: { dono: Regras.PESSOAS, ativo: ['sim', 'não'] },
   categorias: { tipo: ['despesa', 'receita'], ativa: ['sim', 'não'] },
   orcamentos: { dono: Regras.DONOS_ORCAMENTO },
-  planejados: { deQuem: ['Casal', 'Eduardo', 'Geovana'], ligado: ['sim', 'não'] }
+  planejados: { deQuem: ['Casal', 'Eduardo', 'Geovana'], ligado: ['sim', 'não'], jeito: Regras.JEITOS, sentido: ['sai', 'entra'], encerrada: ['sim', 'não'] },
+  planos: { tipo: Regras.TIPOS_PLANO.concat('opção'), situacao: Regras.SITUACOES_PLANO, deQuem: ['Casal', 'Eduardo', 'Geovana'] }
 };
 
 // Cabeçalho, formatos, larguras e listas fixas de uma aba. Cria a aba na
@@ -1157,6 +1201,7 @@ function atualizarListas(ss) {
   aplicar('orcamentos', 'categoria', catsDespesa);
   aplicar('planejados', 'categoria', catsDespesa);
   aplicar('planejados', 'conta', todas);
+  aplicar('planos', 'categoria', catsDespesa);
 }
 
 var COR_PROBLEMA = '#fbe3e1';
@@ -1175,7 +1220,7 @@ function destacarProblemas(ss, t, sempre) {
   var props = PropertiesService.getScriptProperties();
   if (!sempre && !algum && props.getProperty('LINHAS_VERMELHAS') === '0') return;
   var sobrouVermelha = false;
-  ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados'].forEach(function (nome) {
+  ['lancamentos', 'recorrencias', 'contas', 'cartoes', 'categorias', 'orcamentos', 'planejados', 'planos'].forEach(function (nome) {
     var sh = t[nome].sh, largura = Math.max(sh.getLastColumn(), 1), total = sh.getMaxRows() - 1;
     if (nome === 'lancamentos') tirarRegraDeCorAntiga(sh);
     if (total < 1) return;
@@ -1258,13 +1303,13 @@ function verProblemas() {
 
 function apagarDadosDeTeste() {
   var ui = SpreadsheetApp.getUi();
-  var r = ui.alert('Apagar dados de teste', 'Isso apaga todos os lançamentos, recorrências, orçamentos, planejados, contas e cartões e zera as configurações. As categorias ficam. Use só antes do ponto de partida. Continuar?', ui.ButtonSet.YES_NO);
+  var r = ui.alert('Apagar dados de teste', 'Isso apaga todos os lançamentos, recorrências, orçamentos, planos, contas e cartões e zera as configurações. As categorias ficam. Use só antes do ponto de partida. Continuar?', ui.ButtonSet.YES_NO);
   if (r !== ui.Button.YES) return;
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
-    ['lancamentos', 'recorrencias', 'orcamentos', 'planejados', 'contas', 'cartoes', 'conferencia'].forEach(function (n) {
+    ['lancamentos', 'recorrencias', 'orcamentos', 'planejados', 'planos', 'contas', 'cartoes', 'conferencia'].forEach(function (n) {
       var sh = ss.getSheetByName(DEF[n].aba);
       if (!sh) return;
       if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).clearContent();
